@@ -73,14 +73,15 @@ const StorageSetting: React.FC = () => {
     const [isImportDialogOpen, setIsImportDialogOpen] = React.useState(false);
     const [isImportingLearning, setIsImportingLearning] = React.useState(false);
     const [isSyncingCollections, setIsSyncingCollections] = React.useState(false);
+    const [showDiagnostics, setShowDiagnostics] = React.useState(false);
     const actionInFlightRef = React.useRef(false);
     const { data: compassStats, isLoading: compassStatsLoading } = useSWR<ContentCompassStatsVO>(
-        'content-compass/stats',
+        showDiagnostics ? 'content-compass/stats' : null,
         () => contentCompassApi.getStats({ days: 7 }),
         { revalidateOnFocus: false, shouldRetryOnError: false },
     );
     const { data: compassAttribution } = useSWR<AttributionVO>(
-        'content-compass/attribution',
+        showDiagnostics ? 'content-compass/attribution' : null,
         () => contentCompassApi.getAttribution({ days: 7 }),
         { revalidateOnFocus: false, shouldRetryOnError: false },
     );
@@ -537,64 +538,77 @@ const StorageSetting: React.FC = () => {
                             onClick={() => setIsClearLearningDialogOpen(true)}
                         />
                     </SettingField>
-                    <SettingField
-                        title={t('storage.learningData.recommendationTitle')}
-                        description={t('storage.learningData.recommendationDescription')}
+                    <details
+                        className="rounded-lg border border-border/50 bg-surface/40 px-3 py-2"
+                        open={showDiagnostics}
+                        onToggle={(event) => setShowDiagnostics(event.currentTarget.open)}
                     >
-                        <VStack gap={2} width="100%">
-                            {compassStatsLoading ? (
-                                <Text type="supporting" color="secondary">
-                                    {t('storage.learningData.recommendationLoading')}
-                                </Text>
-                            ) : compassStats && compassStats.shown > 0 ? (
-                                <HStack gap={6} vAlign="start" wrap="wrap">
-                                    <CompassStat
-                                        label={t('storage.learningData.recommendationShown')}
-                                        value={String(compassStats.shown)}
-                                    />
-                                    <CompassStat
-                                        label={t('storage.learningData.recommendationOpened')}
-                                        value={`${compassStats.opened} · ${formatRate(compassStats.openRate)}`}
-                                    />
-                                    <CompassStat
-                                        label={t('storage.learningData.recommendationDismissed')}
-                                        value={`${compassStats.dismissed} · ${formatRate(compassStats.dismissRate)}`}
-                                    />
-                                    <CompassStat
-                                        label={t('storage.learningData.recommendationReviewed')}
-                                        value={`${compassStats.reviewed} · ${formatRate(compassStats.reviewRate)}`}
-                                    />
-                                </HStack>
-                            ) : (
-                                <Text type="supporting" color="secondary">
-                                    {t('storage.learningData.recommendationEmpty')}
-                                </Text>
-                            )}
-                            {compassAttribution && compassAttribution.overall.counts.shown > 0 && (
-                                <VStack gap={1} data-testid="recommendation-attribution">
-                                    <Text type="supporting" color="secondary">
-                                        {t('storage.learningData.attributionTitle')}
-                                    </Text>
-                                    {compassAttribution.funnels.map((funnel) => (
-                                        <Text
-                                            key={funnel.reason}
-                                            type="supporting"
-                                            color="secondary"
-                                            className="tabular-nums"
-                                        >
-                                            {t('storage.learningData.attributionRow', {
-                                                reason: t(`storage.learningData.attributionReasons.${funnel.reason}`),
-                                                shown: funnel.counts.shown,
-                                                opened: funnel.counts.opened,
-                                                reviewed: funnel.counts.reviewed,
-                                                recalled: funnel.counts.recalled,
-                                            })}
+                        <summary className="cursor-pointer select-none text-sm font-medium text-secondary hover:text-primary">
+                            {t('storage.learningData.diagnosticsToggle', {
+                                defaultValue: '高级诊断 · 内容推荐效果',
+                            })}
+                        </summary>
+                        <div className="pt-3">
+                            <SettingField
+                                title={t('storage.learningData.recommendationTitle')}
+                                description={t('storage.learningData.recommendationDescription')}
+                            >
+                                <VStack gap={2} width="100%">
+                                    {compassStatsLoading ? (
+                                        <Text type="supporting" color="secondary">
+                                            {t('storage.learningData.recommendationLoading')}
                                         </Text>
-                                    ))}
+                                    ) : compassStats && compassStats.shown > 0 ? (
+                                        <HStack gap={6} vAlign="start" wrap="wrap">
+                                            <CompassStat
+                                                label={t('storage.learningData.recommendationShown')}
+                                                value={String(compassStats.shown)}
+                                            />
+                                            <CompassStat
+                                                label={t('storage.learningData.recommendationOpened')}
+                                                value={`${compassStats.opened} · ${formatRate(compassStats.openRate)}`}
+                                            />
+                                            <CompassStat
+                                                label={t('storage.learningData.recommendationDismissed')}
+                                                value={`${compassStats.dismissed} · ${formatRate(compassStats.dismissRate)}`}
+                                            />
+                                            <CompassStat
+                                                label={t('storage.learningData.recommendationReviewed')}
+                                                value={`${compassStats.reviewed} · ${formatRate(compassStats.reviewRate)}`}
+                                            />
+                                        </HStack>
+                                    ) : (
+                                        <Text type="supporting" color="secondary">
+                                            {t('storage.learningData.recommendationEmpty')}
+                                        </Text>
+                                    )}
+                                    {compassAttribution && compassAttribution.overall.counts.shown > 0 && (
+                                        <VStack gap={1} data-testid="recommendation-attribution">
+                                            <Text type="supporting" color="secondary">
+                                                {t('storage.learningData.attributionTitle')}
+                                            </Text>
+                                            {compassAttribution.funnels.map((funnel) => (
+                                                <Text
+                                                    key={funnel.reason}
+                                                    type="supporting"
+                                                    color="secondary"
+                                                    className="tabular-nums"
+                                                >
+                                                    {t('storage.learningData.attributionRow', {
+                                                        reason: t(`storage.learningData.attributionReasons.${funnel.reason}`),
+                                                        shown: funnel.counts.shown,
+                                                        opened: funnel.counts.opened,
+                                                        reviewed: funnel.counts.reviewed,
+                                                        recalled: funnel.counts.recalled,
+                                                    })}
+                                                </Text>
+                                            ))}
+                                        </VStack>
+                                    )}
                                 </VStack>
-                            )}
-                        </VStack>
-                    </SettingField>
+                            </SettingField>
+                        </div>
+                    </details>
                 </SettingSection>
 
                 <Divider />

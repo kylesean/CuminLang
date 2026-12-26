@@ -10,6 +10,7 @@ const mockRateReview = vi.fn();
 const mockListSavedSentences = vi.fn();
 const mockGetWordContexts = vi.fn();
 const mockUpdateSavedSentence = vi.fn();
+const mockRateSavedSentence = vi.fn();
 
 vi.mock('@/frontend/features/video-learning/videoLearningApi', () => ({
     videoLearningApi: {
@@ -30,6 +31,7 @@ vi.mock('../contextStudioApi', () => ({
         listSavedSentences: (...args: unknown[]) => mockListSavedSentences(...args),
         getWordContexts: (...args: unknown[]) => mockGetWordContexts(...args),
         updateSavedSentence: (...args: unknown[]) => mockUpdateSavedSentence(...args),
+        rateSavedSentence: (...args: unknown[]) => mockRateSavedSentence(...args),
         unsaveSentence: vi.fn().mockResolvedValue(true),
     },
 }));
@@ -88,6 +90,27 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
             card: { id: 1, word: 'serendipity' },
             status: 'familiar',
         });
+        mockRateSavedSentence.mockImplementation(async ({ sentenceKey, rating }: { sentenceKey: string; rating: string }) => ({
+            id: 10,
+            sentenceKey,
+            videoId: 'vid-1',
+            videoTitle: 'Steve Jobs Stanford',
+            fileHash: 'hash-1',
+            sentenceIndex: 12,
+            startTime: 45,
+            endTime: 50,
+            text: 'Stay hungry, stay foolish.',
+            textZh: '求知若饥，虚心若愚。',
+            note: '经典结语',
+            tag: 'expression',
+            reviewState: 'learning',
+            reviewReps: 1,
+            reviewLapses: rating === 'again' ? 1 : 0,
+            lastRating: rating,
+            dueAt: '2026-12-28T00:00:00Z',
+            createdAt: '2026-11-12T00:00:00Z',
+            updatedAt: '2026-12-27T00:00:00Z',
+        }));
         mockListSavedSentences.mockResolvedValue([
             {
                 id: 10,
@@ -397,16 +420,70 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
             );
 
             await waitFor(() => {
-                expect(screen.getByRole('button', { name: /导出/i })).toBeDefined();
+                expect(screen.getByRole('button', { name: '导出' })).toBeDefined();
             });
 
-            fireEvent.click(screen.getByRole('button', { name: /导出/i }));
+            fireEvent.click(screen.getByRole('button', { name: '导出' }));
 
             await waitFor(() => {
                 expect(anchorClicks).toHaveLength(1);
             });
             expect(anchorClicks[0]).toMatch(/\.xlsx$/);
             expect(capturedBlobs[0]?.type).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        } finally {
+            createSpy.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('exports current words and saved sentences as an Anki UTF-8 TSV blob download', async () => {
+        const capturedBlobs: Blob[] = [];
+        const createObjectURL = vi.fn((blob: Blob) => {
+            capturedBlobs.push(blob);
+            return 'blob:anki-tsv-url';
+        });
+        const revokeObjectURL = vi.fn();
+        vi.stubGlobal('URL', {
+            ...URL,
+            createObjectURL,
+            revokeObjectURL,
+        });
+
+        const anchorDownloads: string[] = [];
+        const origCreateElement = document.createElement.bind(document);
+        const createSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+            const el = origCreateElement(tagName);
+            if (tagName === 'a') {
+                el.click = () => {
+                    anchorDownloads.push((el as HTMLAnchorElement).download);
+                };
+            }
+            return el;
+        }) as typeof document.createElement);
+
+        try {
+            render(
+                <MemoryRouter initialEntries={['/context-studio']}>
+                    <ContextStudioPage />
+                </MemoryRouter>,
+            );
+
+            await waitFor(() => {
+                expect(screen.getByRole('heading', { name: 'serendipity' })).toBeDefined();
+            });
+
+            const ankiBtn = screen.getByRole('button', { name: '导出 Anki (.tsv)' });
+            fireEvent.click(ankiBtn);
+
+            expect(anchorDownloads).toEqual(['cuminlang-anki.tsv']);
+            expect(capturedBlobs).toHaveLength(1);
+            expect(capturedBlobs[0]?.type).toBe('text/tab-separated-values;charset=utf-8');
+            expect(revokeObjectURL).toHaveBeenCalledWith('blob:anki-tsv-url');
+
+            const content = await capturedBlobs[0].text();
+            expect(content).toContain('#separator:tab\n#html:false\n#tags column:4\n');
+            expect(content).toContain('serendipity\tn. 机缘巧合\t\tcuminlang cuminlang::word cuminlang::status::learning');
+            expect(content).toContain('Stay hungry, stay foolish.\t求知若饥，虚心若愚。\t经典结语 | Steve Jobs Stanford [00:45-00:50]\tcuminlang cuminlang::sentence cuminlang::tag::expression');
         } finally {
             createSpy.mockRestore();
             vi.unstubAllGlobals();
@@ -480,13 +557,21 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
         fireEvent.click(screen.getByRole('button', { name: /显示英文表达/i }));
         expect(screen.getByText('Stay hungry, stay foolish.')).toBeDefined();
         fireEvent.click(screen.getByRole('button', { name: '脱口而出' }));
-        expect(screen.getByText('从第一性原理出发思考。')).toBeDefined();
+        expect(await screen.findByText('从第一性原理出发思考。')).toBeDefined();
+        expect(mockRateSavedSentence).toHaveBeenCalledWith({
+            sentenceKey: 'hash-1:12',
+            rating: 'good',
+        });
 
         // 在下一张金句卡上支持 Space 翻开 + 数字键 3 评分进入完成态
         fireEvent.keyDown(window, { code: 'Space', key: ' ' });
         expect(screen.getByText('Think from first principles.')).toBeDefined();
         fireEvent.keyDown(window, { key: '3' });
         expect(await screen.findByText('本轮金句表达回忆完成')).toBeDefined();
+        expect(mockRateSavedSentence).toHaveBeenCalledWith({
+            sentenceKey: 'hash-2:3',
+            rating: 'good',
+        });
     });
 
     it('直达 /context-studio?view=review 时等待资产加载完成后正确呈现待复习卡片', async () => {

@@ -244,12 +244,12 @@ const AppearanceSetting: React.FC = () => {
                                         <CardRadio key={opt.value} value={opt.value} className="h-16">
                                             <HStack vAlign="center" justify="center" gap={2} height="100%">
                                                 <span
-                                                    className="h-3.5 w-3.5 shrink-0 rounded-[50%] shadow-xs ring-1 ring-border"
+                                                    className="h-3.5 w-3.5 shrink-0 rounded-full shadow-xs ring-1 ring-border"
                                                     style={{ backgroundColor: opt.previewColor }}
                                                 />
                                                 <Text
                                                     type="body"
-                                                    weight={isSelected ? 'bold' : 'medium'}
+                                                    weight={isSelected ? 'semibold' : 'medium'}
                                                     color={isSelected ? 'primary' : 'secondary'}
                                                 >
                                                     {opt.label}
@@ -273,28 +273,30 @@ const AppearanceSetting: React.FC = () => {
                         title={t('appearance.themeTitle')}
                         description={isDarkOnlyTheme ? undefined : t('appearance.themeDescription')}
                     >
-                        <SegmentedControl
-                            label={t('appearance.themeTitle')}
-                            value={selectedThemeMode}
-                            onChange={(val) => {
-                                setValue('theme', val as AppearanceFormValues['theme'], {
-                                    shouldDirty: true,
-                                    shouldTouch: true,
-                                });
-                            }}
-                            size="sm"
-                            isDisabled={isDarkOnlyTheme}
-                            disabledMessage={isDarkOnlyTheme ? t('appearance.darkOnlyThemeHint') : undefined}
-                        >
-                            {themeOptions.map((opt) => (
-                                <SegmentedControlItem
-                                    key={opt.value}
-                                    value={opt.value}
-                                    label={opt.label}
-                                    icon={<Icon icon={opt.icon} size="sm" />}
-                                />
-                            ))}
-                        </SegmentedControl>
+                        <div className="shrink-0">
+                            <SegmentedControl
+                                label={t('appearance.themeTitle')}
+                                value={selectedThemeMode}
+                                onChange={(val) => {
+                                    setValue('theme', val as AppearanceFormValues['theme'], {
+                                        shouldDirty: true,
+                                        shouldTouch: true,
+                                    });
+                                }}
+                                size="sm"
+                                isDisabled={isDarkOnlyTheme}
+                                disabledMessage={isDarkOnlyTheme ? t('appearance.darkOnlyThemeHint') : undefined}
+                            >
+                                {themeOptions.map((opt) => (
+                                    <SegmentedControlItem
+                                        key={opt.value}
+                                        value={opt.value}
+                                        label={opt.label}
+                                        icon={<Icon icon={opt.icon} size="sm" />}
+                                    />
+                                ))}
+                            </SegmentedControl>
+                        </div>
                     </SettingField>
                 </SettingSection>
 
@@ -334,25 +336,27 @@ const AppearanceSetting: React.FC = () => {
                         title={t('appearance.fontSizeTitle')}
                         description={t('appearance.fontSizeDescription')}
                     >
-                        <SegmentedControl
-                            label={t('appearance.fontSizeTitle')}
-                            value={currentFontSize}
-                            onChange={(val) => {
-                                setValue('fontSize', val as AppearanceFormValues['fontSize'], {
-                                    shouldDirty: true,
-                                    shouldTouch: true,
-                                });
-                            }}
-                            size="sm"
-                        >
-                            {APPEARANCE_FONT_SIZES.map((size) => (
-                                <SegmentedControlItem
-                                    key={size}
-                                    value={size}
-                                    label={fontSizeOptions[size]}
-                                />
-                            ))}
-                        </SegmentedControl>
+                        <div className="shrink-0">
+                            <SegmentedControl
+                                label={t('appearance.fontSizeTitle')}
+                                value={currentFontSize}
+                                onChange={(val) => {
+                                    setValue('fontSize', val as AppearanceFormValues['fontSize'], {
+                                        shouldDirty: true,
+                                        shouldTouch: true,
+                                    });
+                                }}
+                                size="sm"
+                            >
+                                {APPEARANCE_FONT_SIZES.map((size) => (
+                                    <SegmentedControlItem
+                                        key={size}
+                                        value={size}
+                                        label={fontSizeOptions[size]}
+                                    />
+                                ))}
+                            </SegmentedControl>
+                        </div>
                     </SettingField>
 
                     <Divider variant="subtle" />

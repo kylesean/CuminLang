@@ -92,6 +92,10 @@ export default class WatchHistoryController implements Controller {
         return this.watchHistoryService.setPodcastModePreference(videoId, podcastMode);
     }
 
+    public async openDemoClip(): Promise<{ videoId: string; videoPath: string; srtPath: string }> {
+        return this.watchHistoryService.openDemoClip();
+    }
+
     registerRoutes(): void {
         registerRoute('watch-history/list', (p) => this.list(p), {
             schema: z.string().optional(),
@@ -140,5 +144,6 @@ export default class WatchHistoryController implements Controller {
                 podcastMode: z.boolean(),
             }),
         });
+        registerRoute('watch-history/open-demo', () => this.openDemoClip());
     }
 }

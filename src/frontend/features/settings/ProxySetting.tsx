@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import useSWR from 'swr';
 import SettingsPageShell from '@/frontend/features/settings/components/form/SettingsPageShell';
 import {
@@ -6,24 +6,30 @@ import {
     SettingSection,
     SettingsLoadingSkeleton,
 } from '@/frontend/features/settings/components/form';
-import { Globe } from 'lucide-react';
+import { Activity, AlertCircle, CheckCircle2, Globe } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { useAutoSaveSettingsForm } from '@/frontend/features/settings/useAutoSaveSettingsForm';
 import {
     SETTINGS_DETAIL_SWR_OPTIONS,
     settingsApi,
 } from '@/frontend/features/settings/settingsApi';
-import type { ProxySettingDetailVO } from '@/common/contracts/proxy-setting-vo';
+import type {
+    ProxyConnectivityTestResult,
+    ProxySettingDetailVO,
+} from '@/common/contracts/proxy-setting-vo';
 import {
     type ProxyUrlValidationCode,
     validateCustomProxyUrl,
 } from '@/common/utils/proxy-url';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Divider } from '@astryxdesign/core/Divider';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 
@@ -67,7 +73,11 @@ const VALIDATION_CODE_TO_I18N_KEY: Record<Exclude<ProxyUrlValidationCode, 'empty
  * @returns 代理设置 JSX 元素。
  */
 const ProxySetting: React.FC = () => {
-    const { t } = useI18nTranslation('settings');
+    const { t, i18n } = useI18nTranslation('settings');
+    const tr = (key: string, fallback: string, options?: Record<string, unknown>): string =>
+        (typeof i18n?.exists === 'function' && i18n.exists(key, { ns: 'settings' })
+            ? t(key, { ...options, defaultValue: fallback })
+            : fallback);
 
     const { data: settings, error: loadError } = useSWR<ProxySettingDetailVO>(
         'settings/proxy/detail',
@@ -122,6 +132,36 @@ const ProxySetting: React.FC = () => {
             });
         },
     });
+
+    const [testingConnectivity, setTestingConnectivity] = useState(false);
+    const [connectivityResult, setConnectivityResult] = useState<ProxyConnectivityTestResult | null>(null);
+
+    const handleTestConnectivity = async () => {
+        if (testingConnectivity) {
+            return;
+        }
+        setTestingConnectivity(true);
+        setConnectivityResult(null);
+        try {
+            await flush();
+        } catch {
+            // flush 失败时 autoSaveError Banner 已展示具体原因，此处不再探测旧代理配置。
+            setTestingConnectivity(false);
+            return;
+        }
+        try {
+            const result = await settingsApi.testProxyConnectivity();
+            setConnectivityResult(result);
+        } catch (error) {
+            setConnectivityResult({
+                ok: false,
+                latencyMs: 0,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            setTestingConnectivity(false);
+        }
+    };
 
     useEffect(() => {
         if (!settings) {
@@ -198,25 +238,27 @@ const ProxySetting: React.FC = () => {
                         title={t('proxy.modeTitle')}
                         description={t('proxy.modeDescription')}
                     >
-                        <SegmentedControl
-                            label={t('proxy.modeTitle')}
-                            value={currentMode}
-                            onChange={(value) => {
-                                setValue('mode', value as ProxyFormValues['mode'], {
-                                    shouldDirty: true,
-                                    shouldTouch: true,
-                                });
-                            }}
-                            size="sm"
-                        >
-                            {modeOptions.map((option) => (
-                                <SegmentedControlItem
-                                    key={option.value}
-                                    value={option.value}
-                                    label={option.label}
-                                />
-                            ))}
-                        </SegmentedControl>
+                        <div className="shrink-0">
+                            <SegmentedControl
+                                label={t('proxy.modeTitle')}
+                                value={currentMode}
+                                onChange={(value) => {
+                                    setValue('mode', value as ProxyFormValues['mode'], {
+                                        shouldDirty: true,
+                                        shouldTouch: true,
+                                    });
+                                }}
+                                size="sm"
+                            >
+                                {modeOptions.map((option) => (
+                                    <SegmentedControlItem
+                                        key={option.value}
+                                        value={option.value}
+                                        label={option.label}
+                                    />
+                                ))}
+                            </SegmentedControl>
+                        </div>
                     </SettingField>
 
                     {currentMode === 'custom' && (
@@ -274,6 +316,63 @@ const ProxySetting: React.FC = () => {
                             </SettingField>
                         </>
                     )}
+
+                    <Divider variant="subtle" />
+                    <SettingField
+                        title={tr('proxy.connectivityTitle', '连通性自检')}
+                        description={(
+                            <VStack gap={1}>
+                                <Text type="supporting" color="secondary" className="break-words">
+                                    {tr('proxy.connectivityDescription', '使用当前代理配置探测 YouTube 是否可达')}
+                                </Text>
+                                {connectivityResult && (
+                                    <HStack gap={1.5} vAlign="center" data-testid="proxy-connectivity-result">
+                                        {connectivityResult.ok ? (
+                                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-text" />
+                                        ) : (
+                                            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-error-text" />
+                                        )}
+                                        <span
+                                            className={`text-sm break-words ${
+                                                connectivityResult.ok ? 'text-success-text' : 'text-error-text'
+                                            }`}
+                                        >
+                                            {connectivityResult.ok
+                                                ? tr(
+                                                      'proxy.connectivitySuccess',
+                                                      `YouTube 可达（${connectivityResult.latencyMs} ms）`,
+                                                      { latencyMs: connectivityResult.latencyMs },
+                                                  )
+                                                : (() => {
+                                                      const reason = connectivityResult.error
+                                                          ?? (connectivityResult.statusCode
+                                                              ? `HTTP ${connectivityResult.statusCode}`
+                                                              : tr('common.testFailed', '测试连接失败'));
+                                                      return tr(
+                                                          'proxy.connectivityFailed',
+                                                          `连接失败：${reason}`,
+                                                          { reason },
+                                                      );
+                                                  })()}
+                                        </span>
+                                    </HStack>
+                                )}
+                            </VStack>
+                        )}
+                    >
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            label={testingConnectivity
+                                ? tr('common.testing', '测试中...')
+                                : tr('proxy.testYoutubeButton', '测试 YouTube 连通性')}
+                            icon={<Icon icon={Activity as unknown as IconType} size="sm" />}
+                            isLoading={testingConnectivity}
+                            isDisabled={testingConnectivity || Boolean(urlValidationError)}
+                            onClick={() => void handleTestConnectivity()}
+                        />
+                    </SettingField>
                 </SettingSection>
             </SettingsPageShell>
         </form>

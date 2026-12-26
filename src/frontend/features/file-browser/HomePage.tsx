@@ -21,6 +21,7 @@ import { apiPath } from '@/frontend/lib/swr-util';
 import {
     ChevronsDown,
     Clock,
+    Headphones,
     Play,
     RotateCcw,
 } from 'lucide-react';
@@ -48,6 +49,23 @@ const HomePage = () => {
     const changeSideBar = useLayout((s) => s.changeSideBar);
     const sidebarCollapsed = useLayout((s) => s.sidebarCollapsed);
     const navigatingRef = React.useRef(false);
+    const [openingDemo, setOpeningDemo] = React.useState(false);
+
+    async function handleOpenDemoClip(): Promise<void> {
+        if (openingDemo || navigatingRef.current) return;
+        setOpeningDemo(true);
+        try {
+            const result = await fileBrowserApi.openDemoClip();
+            await handleClickById(result.videoId);
+        } catch (error) {
+            logger.warn('failed to open demo clip', {
+                error: error instanceof Error ? error.message : String(error),
+            });
+            toast.error(error instanceof Error ? error.message : tc('openMediaFailed'));
+        } finally {
+            setOpeningDemo(false);
+        }
+    }
 
     async function handleClickById(vId: string) {
         if (navigatingRef.current) return;
@@ -307,11 +325,38 @@ const HomePage = () => {
                             )}
                         </VStack>
                     ) : (
-                        /* 无播放历史时的专属初始场景：保留学习脉冲与 YouTube 优先动线 */
+                        /* 无播放历史时的专属初始场景：保留学习脉冲与 YouTube 优先动线，并提供零等待示范片段体验 */
                         <VStack gap={4} width="100%" className="h-full">
                             <DailyStudyPulse />
                             <Center height="100%" minHeight={420}>
-                                <YoutubeImportHero />
+                                <VStack gap={4} hAlign="center" width="100%" maxWidth={560}>
+                                    <YoutubeImportHero />
+                                    <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/75 px-4 py-3">
+                                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                                            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
+                                                <Headphones className="h-4 w-4" />
+                                            </span>
+                                            <div className="min-w-0 space-y-0.5">
+                                                <div className="text-sm font-medium text-primary">
+                                                    {tc('demoClip.title', { defaultValue: '手头暂无素材？试试内置示范片段' })}
+                                                </div>
+                                                <p className="text-metadata text-secondary">
+                                                    {tc('demoClip.desc', { defaultValue: '纯本地 20 秒双轨示例，直接体验点词查词、原声循环与跟读' })}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <Button
+                                            data-testid="home-demo-clip-btn"
+                                            variant="secondary"
+                                            size="sm"
+                                            icon={<Play className="h-3.5 w-3.5" />}
+                                            isLoading={openingDemo}
+                                            isDisabled={openingDemo}
+                                            label={tc('demoClip.tryNow', { defaultValue: '先用示范片段体验（10 秒上手）' })}
+                                            onClick={() => { void handleOpenDemoClip(); }}
+                                        />
+                                    </div>
+                                </VStack>
                             </Center>
                         </VStack>
                     )}

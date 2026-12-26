@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { CircleX, Copy, PlayCircle, RotateCcw } from 'lucide-react';
+import { CircleX, Copy, Globe, KeyRound, PlayCircle, RotateCcw } from 'lucide-react';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Card } from '@astryxdesign/core/Card';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -33,8 +34,12 @@ const displayIdentity = (url: string): string => url.replace(/^https?:\/\//, '')
  * 保证中英文界面一致。
  */
 const YoutubeImportTaskRow = ({ entry }: YoutubeImportTaskRowProps) => {
-    const { t } = useTranslation('youtubeImport');
+    const { t, i18n } = useTranslation('youtubeImport');
+    const tr = (key: string, fallback: string) =>
+        (typeof i18n?.exists === 'function' && i18n.exists(key, { ns: 'youtubeImport' }) ? t(key) : fallback);
+    const navigate = useNavigate();
     const task = useDpTaskCenter((state) => state.tasks.get(entry.taskId));
+    const setOpen = useYoutubeImportUi((state) => state.setOpen);
     const requestPlay = useYoutubeImportUi((state) => state.requestPlay);
     const retryTask = useYoutubeImportUi((state) => state.retryTask);
     const [cancelling, setCancelling] = useState(false);
@@ -92,6 +97,17 @@ const YoutubeImportTaskRow = ({ entry }: YoutubeImportTaskRowProps) => {
     })();
 
     const failureReason = taskView?.progressMeta?.params?.reason;
+    const needsCookiesGuide = failureReason === 'needCookies';
+    const needsProxyGuide =
+        failureReason === 'regionBlocked'
+        || failureReason === 'rateLimited'
+        || failureReason === 'generic'
+        || failureReason === undefined;
+
+    const navigateToSetting = (targetPath: '/settings/import' | '/settings/proxy') => {
+        setOpen(false);
+        navigate(targetPath);
+    };
 
     const errorSummary = (() => {
         switch (failureReason) {
@@ -210,7 +226,25 @@ const YoutubeImportTaskRow = ({ entry }: YoutubeImportTaskRowProps) => {
                             status="error"
                             title={errorSummary}
                             endContent={(
-                                <HStack gap={1}>
+                                <HStack gap={1} className="flex-wrap justify-end">
+                                    {needsCookiesGuide && (
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            label={tr('dialog.configureCookies', '配置 Cookies')}
+                                            icon={<Icon icon={KeyRound as unknown as IconType} size="sm" />}
+                                            onClick={() => navigateToSetting('/settings/import')}
+                                        />
+                                    )}
+                                    {needsProxyGuide && (
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            label={tr('dialog.checkProxy', '检查代理')}
+                                            icon={<Icon icon={Globe as unknown as IconType} size="sm" />}
+                                            onClick={() => navigateToSetting('/settings/proxy')}
+                                        />
+                                    )}
                                     <Button
                                         variant="ghost"
                                         size="sm"

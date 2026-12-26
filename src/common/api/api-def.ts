@@ -5,7 +5,12 @@ import type {
     DesktopLyricsStatePayload,
     DesktopLyricsWindowState,
 } from '@/common/contracts/desktop-lyrics';
-import type { YoutubeImportSettingDetailVO, YoutubeImportSettingSaveVO, YoutubeImportStartResult } from '@/common/contracts/youtube-import';
+import type {
+    YoutubeImportMode,
+    YoutubeImportSettingDetailVO,
+    YoutubeImportSettingSaveVO,
+    YoutubeImportStartResult,
+} from '@/common/contracts/youtube-import';
 import type { LocalEmbeddingStatus } from '@/common/contracts/local-ai';
 import type { ModelDownloadPhase } from '@/common/contracts/model-download-phase';
 import type { ResourceStatusSnapshot } from '@/common/contracts/resource-status';
@@ -114,7 +119,11 @@ import type {
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
 import type { TranscriptionEngine } from '@/common/contracts/transcription-engine';
 import type { ShortcutSettingDetailVO, ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
-import type { ProxySettingDetailVO, ProxySettingSaveVO } from '@/common/contracts/proxy-setting-vo';
+import type {
+    ProxyConnectivityTestResult,
+    ProxySettingDetailVO,
+    ProxySettingSaveVO,
+} from '@/common/contracts/proxy-setting-vo';
 import type { AppearanceSettingVO } from '@/common/contracts/appearance-setting-vo';
 import type { StorageSettingVO } from '@/common/contracts/storage-setting-vo';
 import type {
@@ -136,6 +145,7 @@ import type { AttributionVO } from '@/common/learning/compassAttribution';
 import type {
     ExportReaderMarkdownInput,
     ExportReaderMarkdownResult,
+    RateSavedSentenceInput,
     ReaderDocumentSummary,
     SavedSentenceVO,
     SaveSentenceInput,
@@ -336,6 +346,10 @@ interface WatchHistoryDef {
         params: { videoId: string, podcastMode: boolean },
         return: void
     };
+    'watch-history/open-demo': {
+        params: void,
+        return: { videoId: string; videoPath: string; srtPath: string }
+    };
 }
 
 interface SubtitleControllerDef {
@@ -455,6 +469,7 @@ interface SettingsDef {
     'settings/storage/save': { params: StorageSettingVO, return: void };
     'settings/proxy/detail': { params: void, return: ProxySettingDetailVO };
     'settings/proxy/save': { params: ProxySettingSaveVO, return: void };
+    'settings/proxy/test': { params: void, return: ProxyConnectivityTestResult };
     'settings/mobile-access/detail': { params: void, return: MobileAccessSettingDetailVO };
     'settings/mobile-access/save': { params: MobileAccessSettingSaveVO, return: void };
     'settings/mobile-access/regenerate-token': { params: void, return: string };
@@ -488,7 +503,7 @@ interface SpeakerDiarizationModelDef {
 }
 
 interface YoutubeImportDef {
-    'youtube-import/start': { params: { url: string }, return: YoutubeImportStartResult };
+    'youtube-import/start': { params: { url: string; mode?: YoutubeImportMode }, return: YoutubeImportStartResult };
     'youtube-import/cancel': { params: { taskId: number }, return: { cancelled: boolean } };
     'youtube-import/setting-detail': { params: void, return: YoutubeImportSettingDetailVO };
     'youtube-import/setting-save': { params: YoutubeImportSettingSaveVO, return: YoutubeImportSettingDetailVO };
@@ -760,6 +775,7 @@ interface ContextStudioDef {
     'context-studio/list-saved-sentences': { params: void; return: SavedSentenceVO[] };
     'context-studio/list-saved-keys': { params: { videoId: string }; return: string[] };
     'context-studio/update-saved-sentence': { params: UpdateSavedSentenceInput; return: SavedSentenceVO | null };
+    'context-studio/rate-saved-sentence': { params: RateSavedSentenceInput; return: SavedSentenceVO | null };
     'context-studio/get-word-contexts': { params: { word: string }; return: WordContextOccurrence[] };
     'context-studio/list-reader-documents': { params: void; return: ReaderDocumentSummary[] };
     'context-studio/export-reader-markdown': {
@@ -855,6 +871,7 @@ export const API_ROUTE_KEYS = [
     'context-studio/list-reader-documents',
     'context-studio/list-saved-keys',
     'context-studio/list-saved-sentences',
+    'context-studio/rate-saved-sentence',
     'context-studio/save-sentence',
     'context-studio/unsave-sentence',
     'context-studio/update-saved-sentence',
@@ -926,6 +943,7 @@ export const API_ROUTE_KEYS = [
     'settings/mobile-access/save',
     'settings/proxy/detail',
     'settings/proxy/save',
+    'settings/proxy/test',
     'settings/resource-status/detail',
     'settings/runtime/detail',
     'settings/runtime/save',
@@ -1012,6 +1030,7 @@ export const API_ROUTE_KEYS = [
     'watch-history/group-delete',
     'watch-history/list',
     'watch-history/list/basic',
+    'watch-history/open-demo',
     'watch-history/player-detail',
     'watch-history/player-subtitle',
     'watch-history/progress/update',

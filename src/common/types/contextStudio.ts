@@ -5,6 +5,8 @@
  * 彻底摆脱对物理切片文件的依赖，直接通过时间戳引用原视频。
  */
 
+import type { ReviewCardState, ReviewRating } from '@/common/types/review';
+
 /** 收藏金句的分类标签。 */
 export type SavedSentenceTag = 'expression' | 'pronunciation' | 'grammar' | 'general';
 
@@ -30,8 +32,22 @@ export interface SavedSentenceVO {
     textZh: string;
     note: string;
     tag: SavedSentenceTag;
+    reviewState?: ReviewCardState;
+    dueAt?: string | null;
+    reviewReps?: number;
+    reviewLapses?: number;
+    reviewStability?: number;
+    reviewDifficulty?: number;
+    lastReviewAt?: string | null;
+    lastRating?: ReviewRating | null;
     createdAt: string;
     updatedAt: string;
+}
+
+/** 提交金句主动回忆评分的入参。 */
+export interface RateSavedSentenceInput {
+    sentenceKey: string;
+    rating: ReviewRating;
 }
 
 /** 收藏或更新金句的入参。 */

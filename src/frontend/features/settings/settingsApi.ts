@@ -39,6 +39,13 @@ export const settingsApi = {
     saveProxy: (settings: ProxySettingSaveVO) => backendClient.call('settings/proxy/save', settings),
 
     /**
+     * 测试当前代理配置对 YouTube 的连通性与延迟。
+     *
+     * @returns 连通性自检结果。
+     */
+    testProxyConnectivity: () => backendClient.call('settings/proxy/test'),
+
+    /**
      * 查询手机访问设置、运行状态与可用地址。
      *
      * @returns 当前手机访问详情。

@@ -135,7 +135,8 @@ class FakeYtDlpGateway implements YtDlpGateway {
                 return;
             }
             setTimeout(() => {
-                const videoPath = path.join(request.outputDir, `${VIDEO_BASE_NAME}.mp4`);
+                const ext = request.mode === 'audio' ? '.m4a' : '.mp4';
+                const videoPath = path.join(request.outputDir, `${VIDEO_BASE_NAME}${ext}`);
                 const srtPaths = this.mode === 'success'
                     ? [
                         path.join(request.outputDir, `${VIDEO_BASE_NAME}.en.srt`),
@@ -448,6 +449,51 @@ describe('YouTube 导入服务', () => {
             await waitForTerminalTask(dpTaskService, taskId);
 
             expect(ytDlpGateway.downloads[0].cookiesFilePath).toBeUndefined();
+            expect(ytDlpGateway.downloads[0].mode).toBe('video');
+        });
+
+        it('音频模式透传 mode=audio，将纯音频产物入库并挂载英语字幕', async () => {
+            const { taskId } = await service.start(VIDEO_URL, 'audio');
+            const task = await waitForTerminalTask(dpTaskService, taskId);
+
+            expect(task.status).toBe(DpTaskState.DONE);
+            expect(ytDlpGateway.downloads[0].mode).toBe('audio');
+            const targetPath = `/storage/videos/YouTube/${VIDEO_BASE_NAME}.m4a`;
+            expect(watchHistoryService.createdPaths[0]).toEqual([targetPath]);
+            expect(watchHistoryService.attached[0]).toEqual({
+                videoPath: targetPath,
+                srtPath: `/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`,
+            });
+            expect(JSON.parse(task.result ?? '{}')).toMatchObject({
+                fileName: `${VIDEO_BASE_NAME}.m4a`,
+                attachedSrtFileName: `${VIDEO_BASE_NAME}.en.srt`,
+            });
+        });
+
+        it('库内已有纯音频产物时，音频模式直接复用且不重复下载；视频模式仍会下载完整视频', async () => {
+            const base = `/storage/videos/YouTube/${VIDEO_BASE_NAME}`;
+            const audioPath = `${base}.m4a`;
+            const srtPath = `${base}.en.srt`;
+            fsGateway.files.set(path.normalize(audioPath), 'audio');
+            fsGateway.files.set(path.normalize(srtPath), 'srt');
+
+            const audioImport = await service.start(VIDEO_URL, 'audio');
+            const audioTask = await waitForTerminalTask(dpTaskService, audioImport.taskId);
+            expect(audioTask.status).toBe(DpTaskState.DONE);
+            expect(ytDlpGateway.downloads).toEqual([]);
+            expect(watchHistoryService.createdPaths[0]).toEqual([path.normalize(audioPath)]);
+            expect(watchHistoryService.attached[0]).toEqual({
+                videoPath: path.normalize(audioPath),
+                srtPath: path.normalize(srtPath),
+            });
+
+            // 用户后续请求完整视频时不应被旧纯音频文件拦截
+            const videoImport = await service.start(VIDEO_URL, 'video');
+            const videoTask = await waitForTerminalTask(dpTaskService, videoImport.taskId);
+            expect(videoTask.status).toBe(DpTaskState.DONE);
+            expect(ytDlpGateway.downloads).toHaveLength(1);
+            expect(ytDlpGateway.downloads[0].mode).toBe('video');
+            expect(watchHistoryService.createdPaths[1]).toEqual([`${base}.mp4`]);
         });
     });
 

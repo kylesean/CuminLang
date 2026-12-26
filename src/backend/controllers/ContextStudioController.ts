@@ -13,6 +13,7 @@ import type {
     ExportReaderMarkdownResult,
 } from '@/common/types/contextStudio';
 const savedSentenceTagSchema = z.enum(['expression', 'pronunciation', 'grammar', 'general']);
+const savedSentenceRatingSchema = z.enum(['again', 'hard', 'good', 'easy']);
 
 /**
  * 语境工坊与精读文稿 IPC 控制器。
@@ -63,6 +64,14 @@ export default class ContextStudioController implements Controller {
                 sentenceKey: nonEmptyStringSchema,
                 note: z.string().optional(),
                 tag: savedSentenceTagSchema.optional(),
+            }),
+            broadcastError: false,
+        });
+
+        registerRoute('context-studio/rate-saved-sentence', (params) => this.contextStudioService.rateSavedSentence(params), {
+            schema: z.object({
+                sentenceKey: nonEmptyStringSchema,
+                rating: savedSentenceRatingSchema,
             }),
             broadcastError: false,
         });

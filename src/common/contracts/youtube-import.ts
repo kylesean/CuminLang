@@ -19,6 +19,11 @@ export interface YoutubeImportSettingSaveVO {
 }
 
 /**
+ * YouTube 导入媒体模式：完整视频或仅音频（播客/精听/跟读，大幅节省流量与耗时）。
+ */
+export type YoutubeImportMode = 'video' | 'audio';
+
+/**
  * YouTube 导入任务启动结果。
  */
 export interface YoutubeImportStartResult {

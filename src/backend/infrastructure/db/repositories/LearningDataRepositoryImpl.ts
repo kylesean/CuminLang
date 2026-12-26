@@ -262,6 +262,18 @@ export default class LearningDataRepositoryImpl implements LearningDataRepositor
             tx.delete(sentencePracticeRecord).run();
             tx.delete(productionPracticeRecord).run();
             const rolePlayTurns = tx.delete(rolePlayTurn).run();
+            // 保留用户收藏的金句，但同步清零其间隔复习进度（与词表保留但清零掌握度同口径）。
+            tx.update(savedSentence).set({
+                review_state: 'new',
+                due_at: null,
+                review_reps: 0,
+                review_lapses: 0,
+                review_stability: 0,
+                review_difficulty: 0,
+                last_review_at: null,
+                last_rating: null,
+                updated_at: now,
+            }).run();
             // 只重置用户自己的词：内置词（source=default）带着产品词标记，
             // 把它们改成 manual 会让内置词混进用户词表，之后导出/清除都失真。
             const updatedWords = tx.update(words).set({
@@ -441,6 +453,14 @@ export default class LearningDataRepositoryImpl implements LearningDataRepositor
                         text_zh: item.textZh,
                         note: item.note,
                         tag: item.tag,
+                        review_state: item.reviewState ?? 'new',
+                        due_at: item.dueAt ?? null,
+                        review_reps: item.reviewReps ?? 0,
+                        review_lapses: item.reviewLapses ?? 0,
+                        review_stability: item.reviewStability ?? 0,
+                        review_difficulty: item.reviewDifficulty ?? 0,
+                        last_review_at: item.lastReviewAt ?? null,
+                        last_rating: item.lastRating ?? null,
                         created_at: item.createdAt,
                         updated_at: item.updatedAt,
                     }))).run();

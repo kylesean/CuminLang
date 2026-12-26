@@ -40,3 +40,13 @@ export interface ProxySettingSaveVO {
     /** 代理绕过规则，仅在 custom 模式下使用。 */
     bypassRules: string;
 }
+
+/**
+ * 代理连通性自检结果（面向 YouTube 可达性探测）。
+ */
+export interface ProxyConnectivityTestResult {
+    ok: boolean;
+    latencyMs: number;
+    statusCode?: number;
+    error?: string;
+}

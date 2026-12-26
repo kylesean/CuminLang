@@ -14,7 +14,9 @@ import MatchSrt from '@/backend/utils/MatchSrt';
 import { parseAss, parseSrt, resegmentIntoMeaningGroups, type SrtLine } from '@/common/utils/subtitle';
 import { findBetterEnglishSubtitle } from '@/common/utils/subtitle/preferred-track';
 import MediaUtil from '@/common/utils/MediaUtil';
+import { createNewReviewSchedule, scheduleReview } from '@/common/learning/reviewScheduler';
 import type {
+    RateSavedSentenceInput,
     ReaderDocumentSummary,
     SavedSentenceVO,
     SaveSentenceInput,
@@ -256,6 +258,29 @@ export default class ContextStudioService {
 
     public async updateSavedSentence(input: UpdateSavedSentenceInput): Promise<SavedSentenceVO | null> {
         const updated = await this.savedSentenceRepo.updateNoteOrTag(input);
+        return updated ? this.enrichSavedSentence(updated) : null;
+    }
+
+    public async rateSavedSentence(input: RateSavedSentenceInput): Promise<SavedSentenceVO | null> {
+        const existing = await this.savedSentenceRepo.findByKey(input.sentenceKey);
+        if (!existing) {
+            return null;
+        }
+        const now = new Date();
+        const currentSchedule = (existing.reviewReps ?? 0) > 0 && existing.dueAt
+            ? {
+                dueAt: existing.dueAt,
+                state: existing.reviewState ?? 'learning',
+                reps: existing.reviewReps ?? 0,
+                lapses: existing.reviewLapses ?? 0,
+                stability: existing.reviewStability ?? 0,
+                difficulty: existing.reviewDifficulty ?? 0,
+                lastReviewAt: existing.lastReviewAt ?? null,
+                lastRating: existing.lastRating ?? null,
+            }
+            : createNewReviewSchedule(now);
+        const nextSchedule = scheduleReview(currentSchedule, input.rating, now);
+        const updated = await this.savedSentenceRepo.recordReview(input.sentenceKey, nextSchedule);
         return updated ? this.enrichSavedSentence(updated) : null;
     }
 

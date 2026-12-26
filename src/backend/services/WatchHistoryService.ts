@@ -30,6 +30,7 @@ import { getMainLogger } from '@/backend/infrastructure/logger';
 import MediaUtil from '@/common/utils/MediaUtil';
 import { isPathInsideRoot } from '@/backend/infrastructure/media/MediaProtocol';
 import { assertSubtitlePath } from '@/backend/utils/file-path-guard';
+import { ensureDemoClipFiles } from '@/backend/services/DemoClipHelper';
 
 interface WatchHistoryService {
     list(basePath: string): Promise<WatchHistoryVO[]>;
@@ -105,6 +106,11 @@ interface WatchHistoryService {
      * @param podcastMode 用户手动选择的播客模式值
      */
     setPodcastModePreference(videoId: string, podcastMode: boolean): Promise<void>;
+
+    /**
+     * 零等待打开内置示范片段：幂等落盘纯本地 WAV + SRT、授权路径、入库并挂载字幕。
+     */
+    openDemoClip(): Promise<{ videoId: string; videoPath: string; srtPath: string }>;
 }
 
 export default WatchHistoryService;
@@ -817,6 +823,29 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
             podcast_mode_user_set: true,
             podcast_mode_manual: podcastMode,
         });
+    }
+
+    /**
+     * 零等待打开内置示范片段：幂等落盘 WAV + SRT → 授权媒体协议白名单 → 创建/复用观看记录并挂载字幕。
+     */
+    public async openDemoClip(): Promise<{ videoId: string; videoPath: string; srtPath: string }> {
+        const mediaRoot = await this.storageDirectoryProvider.provideDirectory(
+            StorageDirectoryTarget.LIBRARY_ROOT,
+        );
+        const { videoPath, srtPath } = await ensureDemoClipFiles({
+            mediaRoot,
+            fileSystemGateway: this.fileSystemGateway,
+        });
+        this.mediaPathRegistry.allowFile(videoPath);
+        this.mediaPathRegistry.allowFile(srtPath);
+
+        const ids = await this.create([videoPath]);
+        const videoId = ids[0];
+        if (!videoId) {
+            throw new Error(`示范片段入库失败：${videoPath}`);
+        }
+        await this.attachSrt(videoPath, srtPath);
+        return { videoId, videoPath, srtPath };
     }
 
     /**

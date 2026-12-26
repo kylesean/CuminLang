@@ -433,4 +433,56 @@ describe('ContextStudioService & SavedSentenceRepository', () => {
             await fs.rm(tmpDir, { recursive: true, force: true });
         }
     });
+
+    it('rateSavedSentence 持久化 FSRS-lite 调度进度并按评分更新到期时间与遗忘次数', async () => {
+        memoryDb = createMemoryDb();
+        const repo = new SavedSentenceRepositoryImpl(memoryDb.db);
+        const service = new ContextStudioService(repo, memoryDb.db);
+
+        const saved = await service.saveSentence({
+            sentenceKey: 'hash-review:1',
+            videoId: 'vid-review',
+            videoTitle: 'Demo Talk',
+            fileHash: 'hash-review',
+            sentenceIndex: 1,
+            startTime: 10,
+            endTime: 14,
+            text: 'Stay hungry, stay foolish.',
+            textZh: '求知若饥，虚心若愚。',
+            tag: 'expression',
+        });
+        expect(saved.reviewReps).toBe(0);
+        expect(saved.reviewState).toBe('new');
+        expect(saved.dueAt).toBeNull();
+
+        const firstRated = await service.rateSavedSentence({
+            sentenceKey: 'hash-review:1',
+            rating: 'good',
+        });
+        expect(firstRated).not.toBeNull();
+        expect(firstRated?.reviewReps).toBe(1);
+        expect(firstRated?.reviewLapses).toBe(0);
+        expect(firstRated?.reviewState).toBe('learning');
+        expect(firstRated?.lastRating).toBe('good');
+        expect(firstRated?.dueAt).toBeTruthy();
+        expect(Date.parse(firstRated!.dueAt!)).toBeGreaterThan(Date.now());
+
+        const secondRated = await service.rateSavedSentence({
+            sentenceKey: 'hash-review:1',
+            rating: 'again',
+        });
+        expect(secondRated?.reviewReps).toBe(2);
+        expect(secondRated?.reviewLapses).toBe(1);
+        expect(secondRated?.reviewState).toBe('relearning');
+        expect(secondRated?.lastRating).toBe('again');
+
+        // 重新查询列表仍保留持久化调度状态
+        const reloaded = (await service.listSavedSentences()).find((s) => s.sentenceKey === 'hash-review:1');
+        expect(reloaded?.reviewReps).toBe(2);
+        expect(reloaded?.reviewLapses).toBe(1);
+        expect(reloaded?.lastRating).toBe('again');
+
+        // 不存在的 sentenceKey 安全返回 null
+        expect(await service.rateSavedSentence({ sentenceKey: 'missing:0', rating: 'good' })).toBeNull();
+    });
 });

@@ -2,6 +2,7 @@ import { backendClient } from '@/frontend/infrastructure/electron/backendClient'
 import type {
     ExportReaderMarkdownInput,
     ExportReaderMarkdownResult,
+    RateSavedSentenceInput,
     ReaderDocumentSummary,
     SavedSentenceVO,
     SaveSentenceInput,
@@ -28,6 +29,10 @@ export const contextStudioApi = {
 
     async updateSavedSentence(input: UpdateSavedSentenceInput): Promise<SavedSentenceVO | null> {
         return backendClient.call('context-studio/update-saved-sentence', input);
+    },
+
+    async rateSavedSentence(input: RateSavedSentenceInput): Promise<SavedSentenceVO | null> {
+        return backendClient.call('context-studio/rate-saved-sentence', input);
     },
 
     async getWordContexts(word: string): Promise<WordContextOccurrence[]> {

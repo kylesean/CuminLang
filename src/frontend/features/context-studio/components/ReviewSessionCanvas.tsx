@@ -36,6 +36,7 @@ interface ReviewSessionCanvasProps {
     topicLabel?: string | null;
     onSwitchToDueQueue?: () => void;
     onRated: (word: string, result: ReviewRateResultVO) => void;
+    onSentenceRated?: (updated: SavedSentenceVO) => void;
     onOpenWord: (word: string) => void;
     onExit: () => void;
 }
@@ -65,17 +66,32 @@ export function ReviewSessionCanvas({
     topicLabel,
     onSwitchToDueQueue,
     onRated,
+    onSentenceRated,
     onOpenWord,
     onExit,
 }: ReviewSessionCanvasProps) {
     const { t } = useTranslation('pages');
     const navigate = useNavigate();
 
-    // 锁定本轮复习队列，避免父组件因单卡评分移除到期列表而造成下标跳变
+    // 锁定本轮复习队列，避免父组件因单卡评分移除到期列表而造成下标跳变；
+    // 金句队列按到期状态优先排布（未首刷或已到期排前，未来到期按 dueAt 升序殿后）。
     const [sessionCards] = useState<ReviewCardVO[]>(() => cards);
-    const [sessionSentences] = useState<SavedSentenceVO[]>(() =>
-        sentences.filter((s) => Boolean(s.textZh?.trim() || s.note?.trim())),
-    );
+    const [sessionSentences] = useState<SavedSentenceVO[]>(() => {
+        const nowMs = Date.now();
+        return sentences
+            .filter((s) => Boolean(s.textZh?.trim() || s.note?.trim()))
+            .slice()
+            .sort((a, b) => {
+                const aDueMs = a.dueAt ? Date.parse(a.dueAt) : Number.NEGATIVE_INFINITY;
+                const bDueMs = b.dueAt ? Date.parse(b.dueAt) : Number.NEGATIVE_INFINITY;
+                const aIsDue = !Number.isFinite(aDueMs) || aDueMs <= nowMs;
+                const bIsDue = !Number.isFinite(bDueMs) || bDueMs <= nowMs;
+                if (aIsDue !== bIsDue) {
+                    return aIsDue ? -1 : 1;
+                }
+                return aDueMs - bDueMs;
+            });
+    });
     const [reviewMode, setReviewMode] = useState<'words' | 'sentences'>('words');
     const [currentIndex, setCurrentIndex] = useState(0);
     const [revealed, setRevealed] = useState(false);
@@ -234,14 +250,34 @@ export function ReviewSessionCanvas({
         [currentCard, submitting, primaryContext, onRated, t],
     );
 
-    const handleAdvanceSentence = useCallback((success: boolean) => {
-        stopActiveAudio();
-        if (success) {
-            setSentenceRecalled((prev) => prev + 1);
-        }
-        setSentenceRevealed(false);
-        setSentenceIndex((prev) => prev + 1);
-    }, []);
+    const handleRateSentence = useCallback(
+        async (rating: ReviewRating) => {
+            if (!currentReviewSentence || submitting) return;
+            setSubmitting(true);
+            stopActiveAudio();
+            try {
+                if (typeof contextStudioApi.rateSavedSentence === 'function') {
+                    const updated = await contextStudioApi.rateSavedSentence({
+                        sentenceKey: currentReviewSentence.sentenceKey,
+                        rating,
+                    });
+                    if (updated) {
+                        onSentenceRated?.(updated);
+                    }
+                }
+                if (rating === 'good' || rating === 'easy') {
+                    setSentenceRecalled((prev) => prev + 1);
+                }
+                setSentenceRevealed(false);
+                setSentenceIndex((prev) => prev + 1);
+            } catch {
+                toast.error(t('contextStudio.reviewRateFailed', { defaultValue: '提交反馈失败' }));
+            } finally {
+                setSubmitting(false);
+            }
+        },
+        [currentReviewSentence, submitting, onSentenceRated, t],
+    );
 
     // 键盘快捷键：Space 显示答案；1-4（生词）或 1-3（金句）直接评分
     useEffect(() => {
@@ -261,12 +297,15 @@ export function ReviewSessionCanvas({
                     return;
                 }
                 if (sentenceRevealed) {
-                    if (event.key === '1' || event.key === '2') {
+                    if (event.key === '1') {
                         event.preventDefault();
-                        handleAdvanceSentence(false);
+                        void handleRateSentence('again');
+                    } else if (event.key === '2') {
+                        event.preventDefault();
+                        void handleRateSentence('hard');
                     } else if (event.key === '3') {
                         event.preventDefault();
-                        handleAdvanceSentence(true);
+                        void handleRateSentence('good');
                     }
                 }
             };
@@ -311,7 +350,7 @@ export function ReviewSessionCanvas({
         currentReviewSentence,
         isSentenceCompleted,
         sentenceRevealed,
-        handleAdvanceSentence,
+        handleRateSentence,
         currentCard,
         isCompleted,
         revealed,
@@ -522,28 +561,31 @@ export function ReviewSessionCanvas({
                                         size="md"
                                         variant="destructive"
                                         className="justify-center"
+                                        isDisabled={submitting}
                                         aria-keyshortcuts="1"
                                         tooltip="1"
                                         label={t('contextStudio.sentenceRateMiss', { defaultValue: '没想起' })}
-                                        onClick={() => handleAdvanceSentence(false)}
+                                        onClick={() => void handleRateSentence('again')}
                                     />
                                     <Button
                                         size="md"
                                         variant="secondary"
                                         className="justify-center"
+                                        isDisabled={submitting}
                                         aria-keyshortcuts="2"
                                         tooltip="2"
                                         label={t('contextStudio.sentenceRateHesitated', { defaultValue: '有点卡壳' })}
-                                        onClick={() => handleAdvanceSentence(false)}
+                                        onClick={() => void handleRateSentence('hard')}
                                     />
                                     <Button
                                         size="md"
                                         variant="primary"
                                         className="justify-center"
+                                        isDisabled={submitting}
                                         aria-keyshortcuts="3"
                                         tooltip="3"
                                         label={t('contextStudio.sentenceRateFluent', { defaultValue: '脱口而出' })}
-                                        onClick={() => handleAdvanceSentence(true)}
+                                        onClick={() => void handleRateSentence('good')}
                                     />
                                 </div>
                             </div>

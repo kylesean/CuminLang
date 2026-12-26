@@ -21,8 +21,11 @@ export class YoutubeImportController implements Controller {
 
     /** 注册导入与设置路由。 */
     public registerRoutes(): void {
-        registerRoute('youtube-import/start', (p) => this.importService.start(p.url), {
-            schema: z.object({ url: nonEmptyStringSchema }),
+        registerRoute('youtube-import/start', (p) => this.importService.start(p.url, p.mode), {
+            schema: z.object({
+                url: nonEmptyStringSchema,
+                mode: z.enum(['video', 'audio']).optional(),
+            }),
             broadcastError: false,
         });
         registerRoute('youtube-import/cancel', (p) => this.importService.cancel(p.taskId), {

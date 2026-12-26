@@ -19,16 +19,18 @@ import type {
 const PROGRESS_LINE_PATTERN = /\[download\]\s+(\d+(?:\.\d+)?)%/;
 
 /**
- * 视频扩展名集合；yt-dlp 合并输出固定为 mp4，这里兜底识别常见容器。
+ * 媒体扩展名集合；视频模式合并输出固定为 mp4，音频模式常见 m4a/opus/webm/mp3/aac。
  */
 const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.webm'];
+const AUDIO_EXTENSIONS = ['.m4a', '.opus', '.webm', '.mp3', '.aac'];
+const MEDIA_EXTENSIONS = [...new Set([...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS])];
 
 /**
- * yt-dlp 分轨中间产物正则：合并前的单流文件（如 `Title [id].f137.mp4`）。
- * 成功合并后 yt-dlp 会自动清理；仅当音频流失败或用户取消时才会残留，
- * 此类文件没有音轨，不得当作合并成品。
+ * yt-dlp 分轨中间产物正则：合并前的单流文件（如 `Title [id].f137.mp4`、`Title [id].f140.m4a`）。
+ * 成功合并后 yt-dlp 会自动清理；仅当流下载失败或用户取消时才会残留，
+ * 此类文件不能当作最终成品。
  */
-const INTERMEDIATE_VIDEO_PATTERN = /\.f\d+\.(mp4|mkv|webm)$/i;
+const INTERMEDIATE_MEDIA_PATTERN = /\.f\d+\.(mp4|mkv|webm|m4a|opus|mp3|aac)$/i;
 
 /**
  * 基于 child_process 的 yt-dlp 网关实现。
@@ -59,15 +61,23 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
             fs.chmodSync(request.ytDlpBinaryPath, 0o755);
         }
 
+        const isAudioOnly = request.mode === 'audio';
+        const formatArgs = isAudioOnly
+            ? ['-f', 'ba[ext=m4a]/ba']
+            : ['-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b', '--merge-output-format', 'mp4'];
+
         const args = [
             '--no-playlist',
-            '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b',
-            '--merge-output-format', 'mp4',
+            ...formatArgs,
             '--write-subs', '--write-auto-subs',
             // 只取英语轨：YouTube 的 zh-Hans 绝大多数是「英语自动字幕 → 机翻」的产物，
             // 断句与用词都不如本项目自己的翻译管线；多抓一轨只会多占带宽、多一次 429 限流机会。
             '--sub-langs', 'en,en-orig',
             '--convert-subs', 'srt',
+            // 断点续传与容错重试：长视频弱网/分片抖动时自动续传而非整片重来。
+            '--continue',
+            '--retries', '10',
+            '--fragment-retries', '10',
             // HTTP 429 限流需要退避重试；字幕逐轨下载之间再加间隔。
             '--retry-sleep', 'http:4',
             '--sleep-subtitles', '1',
@@ -89,6 +99,21 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
         ];
 
         const producedPaths: string[] = [];
+        let stdoutRemainder = '';
+
+        const consumeStdoutLine = (line: string): void => {
+            if (!line) return;
+            const progress = this.tryParseProgress(line);
+            if (progress !== null) {
+                request.onProgress?.(progress, line);
+                return;
+            }
+            // 非方括号日志、非进度行即 `--print` 输出的产物绝对路径。
+            const trimmed = line.trim();
+            if (trimmed && !trimmed.startsWith('[') && !trimmed.includes('%')) {
+                producedPaths.push(trimmed);
+            }
+        };
 
         return startCancelableCliProcess<YtDlpDownloadResult>(
             {
@@ -96,17 +121,11 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
                 args,
                 env: { ...process.env },
                 onStdoutChunk: (text) => {
-                    for (const line of text.split(/\r?\n/).filter(Boolean)) {
-                        const progress = this.tryParseProgress(line);
-                        if (progress !== null) {
-                            request.onProgress?.(progress, line);
-                            continue;
-                        }
-                        // 非方括号日志、非进度行即 `--print` 输出的产物绝对路径。
-                        const trimmed = line.trim();
-                        if (trimmed && !trimmed.startsWith('[') && !trimmed.includes('%')) {
-                            producedPaths.push(trimmed);
-                        }
+                    const combined = stdoutRemainder + text;
+                    const lines = combined.split(/\r?\n/);
+                    stdoutRemainder = lines.pop() ?? '';
+                    for (const line of lines) {
+                        consumeStdoutLine(line);
                     }
                 },
                 onStderrChunk: (text) => {
@@ -119,11 +138,15 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
                     reject(new CancelByUserError(`yt-dlp 已取消（退出码 ${code}）`));
                     return;
                 }
-                // 视频为主、字幕尽力：字幕下载失败等可恢复情形会让 yt-dlp 以非零码退出，
-                // 但完整视频已落盘时仍按成功处理，由上层在结果里体现“无字幕”。
-                if (code === 0 || this.hasCompletedVideo(request.outputDir)) {
+                if (stdoutRemainder) {
+                    consumeStdoutLine(stdoutRemainder);
+                    stdoutRemainder = '';
+                }
+                // 媒体为主、字幕尽力：字幕下载失败等可恢复情形会让 yt-dlp 以非零码退出，
+                // 但完整音视频已落盘时仍按成功处理，由上层在结果里体现“无字幕”。
+                if (code === 0 || this.hasCompletedMedia(request.outputDir)) {
                     if (code !== 0) {
-                        this.logger.warn('yt-dlp exited nonzero but video completed; treating as success', {
+                        this.logger.warn('yt-dlp exited nonzero but media completed; treating as success', {
                             exitCode: code,
                             stderrTail: stderrTail.logTail(),
                         });
@@ -140,21 +163,21 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
     }
 
     /**
-     * 判断输出目录里是否已有完整落盘的视频文件。
+     * 判断输出目录里是否已有完整落盘的视频或音频文件。
      *
-     * 只认视频扩展名且大小大于零的普通文件；`.part` 半成品扩展名不同，天然排除；
-     * 无音轨的分轨中间产物（`.fNNN.mp4`）不算完成，避免音频流失败时把无声视频当成品。
+     * 只认音视频扩展名且大小大于零的普通文件；`.part` 半成品扩展名不同，天然排除；
+     * 分轨中间产物（`.fNNN.*`）不算完成，避免合并失败时把单流半成品当成品。
      *
      * @param outputDir 输出目录。
-     * @returns 存在完整视频时返回 `true`。
+     * @returns 存在完整媒体文件时返回 `true`。
      */
-    private hasCompletedVideo(outputDir: string): boolean {
+    private hasCompletedMedia(outputDir: string): boolean {
         try {
             for (const name of fs.readdirSync(outputDir)) {
-                if (INTERMEDIATE_VIDEO_PATTERN.test(name)) {
+                if (INTERMEDIATE_MEDIA_PATTERN.test(name)) {
                     continue;
                 }
-                if (!VIDEO_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))) {
+                if (!MEDIA_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))) {
                     continue;
                 }
                 const stat = fs.statSync(path.join(outputDir, name));
@@ -169,8 +192,8 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
     }
 
     /**
-     * 汇总本次下载产物：视频取首个视频容器路径（stdout 未打印时回扫输出目录），
-     * 字幕取输出目录下全部 srt（与视频同基名）。
+     * 汇总本次下载产物：媒体取首个音视频容器路径（stdout 未打印时回扫输出目录），
+     * 字幕取输出目录下全部 srt（与媒体同基名）。
      */
     private collectResult(outputDir: string, producedPaths: string[], durationMs: number): YtDlpDownloadResult {
         const existed = new Set(producedPaths);
@@ -179,13 +202,13 @@ export class YtDlpProcessGatewayImpl implements YtDlpGateway {
                 existed.add(path.join(outputDir, name));
             }
         } catch {
-            // 输出目录不可读时只信任 stdout 收集结果，后续定位不到视频会显式报错。
+            // 输出目录不可读时只信任 stdout 收集结果，后续定位不到媒体会显式报错。
         }
-        // 排除分轨中间产物：失败/取消残留的 `.fNNN.mp4` 没有音轨，不能被选成成品视频。
-        const all = [...existed].filter((p) => !INTERMEDIATE_VIDEO_PATTERN.test(p));
-        const videoPath = all.find((p) => VIDEO_EXTENSIONS.some((ext) => p.toLowerCase().endsWith(ext)));
+        // 排除分轨中间产物：失败/取消残留的 `.fNNN.*` 不能被选成成品媒体。
+        const all = [...existed].filter((p) => !INTERMEDIATE_MEDIA_PATTERN.test(p));
+        const videoPath = all.find((p) => MEDIA_EXTENSIONS.some((ext) => p.toLowerCase().endsWith(ext)));
         if (!videoPath) {
-            throw new Error(`yt-dlp 结束但未找到视频产物（耗时 ${(durationMs / 1000).toFixed(1)}s），输出目录：${outputDir}`);
+            throw new Error(`yt-dlp 结束但未找到媒体产物（耗时 ${(durationMs / 1000).toFixed(1)}s），输出目录：${outputDir}`);
         }
         const videoBaseName = path.basename(videoPath, path.extname(videoPath));
         const srtPaths = all.filter((p) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { t as i18nT } from 'i18next';
@@ -29,8 +29,9 @@ import MemoryMapSection from '@/frontend/features/learning-data/MemoryMapSection
 import WordEditDialog from '@/frontend/features/video-learning/components/WordEditDialog';
 import type { WordItem } from '@/frontend/features/video-learning/types';
 import { videoLearningApi } from '@/frontend/features/video-learning/videoLearningApi';
-import { playContextAudio, stopActiveAudio } from '@/frontend/infrastructure/audio/AudioPlayer';
+import { buildAnkiTsv } from '@/common/learning/ankiExport';
 import { contextStudioApi } from './contextStudioApi';
+import { useSentencePlaylist } from './hooks/useSentencePlaylist';
 import WordDetailCanvas from './components/WordDetailCanvas';
 import SentenceDetailCanvas from './components/SentenceDetailCanvas';
 import { ReviewSessionCanvas } from './components/ReviewSessionCanvas';
@@ -163,21 +164,6 @@ export default function ContextStudioPage() {
     const [searchTerm, setSearchTerm] = useState('');
     const [explicitSelection, setExplicitSelection] = useState<StudioSelection>(null);
     const [editingWord, setEditingWord] = useState<WordItem | null>(null);
-    const [playlistPlaying, setPlaylistPlaying] = useState(false);
-    const playlistRunIdRef = useRef(0);
-
-    const stopSentencePlaylist = useCallback(() => {
-        playlistRunIdRef.current += 1;
-        setPlaylistPlaying(false);
-        stopActiveAudio();
-    }, []);
-
-    useEffect(() => {
-        return () => {
-            playlistRunIdRef.current += 1;
-            stopActiveAudio();
-        };
-    }, []);
 
     // 快照应用此前在初始 effect 里复制了一份，收敛到 applySnapshot；
     // 失败提示与 loading 复位随调用方语境各自收尾。
@@ -334,6 +320,21 @@ export default function ContextStudioPage() {
         return [...sentenceEntries, ...wordEntries];
     }, [activeFilter, activeSentenceTag, effectiveSourceId, words, sentences, dueWords, searchTerm]);
 
+    const filteredSentences = useMemo(
+        () =>
+            filteredItems
+                .filter((entry): entry is { kind: 'sentence'; sentence: SavedSentenceVO } => entry.kind === 'sentence')
+                .map((entry) => entry.sentence),
+        [filteredItems],
+    );
+
+    const { playlistPlaying, startSentencePlaylist, stopSentencePlaylist } = useSentencePlaylist({
+        sentences: filteredSentences,
+        onSelectSentence: useCallback((sentence: SavedSentenceVO) => {
+            setExplicitSelection({ kind: 'sentence', sentence });
+        }, []),
+    });
+
     // 根据深链 ?word=、显式选中或当前筛选队列首项派生右侧画布聚焦资产。
     // 显式选中与筛选模式不匹配时回落到深链/首项（筛选切换入口已统一清空
     // explicitSelection，这里的守卫只是类型层面的兜底）。
@@ -469,35 +470,6 @@ export default function ContextStudioPage() {
         [setSearchParams, stopSentencePlaylist],
     );
 
-    const startSentencePlaylist = useCallback(async () => {
-        const sentenceQueue = filteredItems
-            .filter((entry): entry is { kind: 'sentence'; sentence: SavedSentenceVO } => entry.kind === 'sentence')
-            .map((entry) => entry.sentence);
-        if (sentenceQueue.length === 0) return;
-
-        const runId = playlistRunIdRef.current + 1;
-        playlistRunIdRef.current = runId;
-        setPlaylistPlaying(true);
-
-        for (const item of sentenceQueue) {
-            if (playlistRunIdRef.current !== runId) {
-                break;
-            }
-            setExplicitSelection({ kind: 'sentence', sentence: item });
-            await playContextAudio({
-                text: item.text,
-                videoPath: item.videoPath,
-                startTime: item.startTime,
-                endTime: item.endTime,
-                waitForEnd: true,
-            });
-        }
-
-        if (playlistRunIdRef.current === runId) {
-            setPlaylistPlaying(false);
-        }
-    }, [filteredItems]);
-
     const removeWordFromDueQueue = useCallback((wordText: string) => {
         const normalized = wordText.toLowerCase();
         if (dueWords.has(normalized)) {
@@ -586,6 +558,35 @@ export default function ContextStudioPage() {
             toast.error(t('vocabularyStudio.exportFailed', { defaultValue: '导出失败' }));
         }
     };
+
+    const handleExportAnki = useCallback(() => {
+        const exportWords: WordItem[] = [];
+        const exportSentences: SavedSentenceVO[] = [];
+        for (const entry of filteredItems) {
+            if (entry.kind === 'word') {
+                exportWords.push(entry.word);
+            } else {
+                exportSentences.push(entry.sentence);
+            }
+        }
+        if (exportWords.length === 0 && exportSentences.length === 0) {
+            toast(t('contextStudio.exportAnkiEmpty', { defaultValue: '当前列表暂无可导出内容' }));
+            return;
+        }
+        try {
+            const tsv = buildAnkiTsv({ words: exportWords, sentences: exportSentences });
+            const blob = new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'cuminlang-anki.tsv';
+            a.click();
+            URL.revokeObjectURL(url);
+            toast.success(t('contextStudio.exportAnkiSuccess', { defaultValue: '已导出 Anki 卡片 (.tsv)' }));
+        } catch {
+            toast.error(t('vocabularyStudio.exportFailed', { defaultValue: '导出失败' }));
+        }
+    }, [filteredItems, t]);
 
     const handleImportWords = async () => {
         try {
@@ -722,10 +723,7 @@ export default function ContextStudioPage() {
         );
     };
 
-    const filteredSentenceCount = useMemo(
-        () => filteredItems.filter((item) => item.kind === 'sentence').length,
-        [filteredItems],
-    );
+    const filteredSentenceCount = filteredSentences.length;
 
     return (
         <div className="flex flex-col h-full w-full overflow-hidden bg-body">
@@ -803,6 +801,13 @@ export default function ContextStudioPage() {
                                     : undefined
                             }
                             onRated={(wordText, res) => handleReviewWordCompleted(wordText, res.status)}
+                            onSentenceRated={(updated) => {
+                                setSentences((prev) =>
+                                    prev.map((item) =>
+                                        item.sentenceKey === updated.sentenceKey ? updated : item,
+                                    ),
+                                );
+                            }}
                             onOpenWord={handleMemoryMapWord}
                             onExit={() => {
                                 setTopicCards(null);
@@ -985,31 +990,42 @@ export default function ContextStudioPage() {
                         )}
                         </div>
 
-                        {activeFilter !== 'sentences' && (
-                            <div className="pt-2 border-t border-border/40 flex flex-col gap-1.5">
-                                <span className="px-2 text-metadata font-medium text-secondary">
-                                    {t('contextStudio.wordToolsHeading', { defaultValue: '词表工具 (.xlsx)' })}
-                                </span>
-                                <div className="grid grid-cols-2 gap-1.5">
-                                    <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        icon={<Upload className="w-3.5 h-3.5" />}
-                                        label={t('contextStudio.importWords', { defaultValue: '导入' })}
-                                        className="justify-center"
-                                        onClick={() => void handleImportWords()}
-                                    />
-                                    <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        icon={<Download className="w-3.5 h-3.5" />}
-                                        label={t('contextStudio.exportTemplate', { defaultValue: '导出' })}
-                                        className="justify-center"
-                                        onClick={() => void handleExportTemplate()}
-                                    />
-                                </div>
-                            </div>
-                        )}
+                        <div className="pt-2 border-t border-border/40 flex flex-col gap-1.5">
+                            {activeFilter !== 'sentences' && (
+                                <>
+                                    <span className="px-2 text-metadata font-medium text-secondary">
+                                        {t('contextStudio.wordToolsHeading', { defaultValue: '词表工具 (.xlsx)' })}
+                                    </span>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            icon={<Upload className="w-3.5 h-3.5" />}
+                                            label={t('contextStudio.importWords', { defaultValue: '导入' })}
+                                            className="justify-center"
+                                            onClick={() => void handleImportWords()}
+                                        />
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            icon={<Download className="w-3.5 h-3.5" />}
+                                            label={t('contextStudio.exportTemplate', { defaultValue: '导出' })}
+                                            className="justify-center"
+                                            onClick={() => void handleExportTemplate()}
+                                        />
+                                    </div>
+                                </>
+                            )}
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                icon={<Download className="w-3.5 h-3.5" />}
+                                label={t('contextStudio.exportAnki', { defaultValue: '导出 Anki (.tsv)' })}
+                                className="w-full justify-center"
+                                isDisabled={filteredItems.length === 0}
+                                onClick={handleExportAnki}
+                            />
+                        </div>
                     </aside>
 
                     {/* 中栏：搜索 + 按篇来源筛选 + 资产卡片流 */}
@@ -1019,6 +1035,9 @@ export default function ContextStudioPage() {
                                 <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 pointer-events-none" />
                                 <input
                                     type="text"
+                                    aria-label={t('contextStudio.searchPlaceholder', {
+                                        defaultValue: '搜索词汇、金句或来源...',
+                                    })}
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                     placeholder={t('contextStudio.searchPlaceholder', {

@@ -1,5 +1,6 @@
 import { backendClient } from '@/frontend/infrastructure/electron/backendClient';
 import type {
+    YoutubeImportMode,
     YoutubeImportSettingDetailVO,
     YoutubeImportSettingSaveVO,
     YoutubeImportStartResult,
@@ -13,9 +14,11 @@ export const youtubeImportApi = {
      * 发起一次 YouTube 链接导入。
      *
      * @param url 用户粘贴的视频地址。
+     * @param mode 导入媒体模式（默认完整视频，可选仅音频）。
      * @returns 后台任务编号。
      */
-    start: (url: string): Promise<YoutubeImportStartResult> => backendClient.call('youtube-import/start', { url }),
+    start: (url: string, mode?: YoutubeImportMode): Promise<YoutubeImportStartResult> =>
+        backendClient.call('youtube-import/start', mode ? { url, mode } : { url }),
 
     /**
      * 取消进行中的导入任务。

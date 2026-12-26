@@ -6,14 +6,15 @@ import useDpTaskCenter from '@/frontend/app/stores/dpTaskStore';
 import { showNotification } from '@/frontend/components/shared/toasts/notification';
 import { DpTaskState, isTerminalDpTaskState, type DpTask } from '@/common/contracts/dp-task';
 import { parseYoutubeVideoId } from '@/common/utils/youtubeUrl';
-import type { YoutubeImportTaskResult } from '@/common/contracts/youtube-import';
+import type { YoutubeImportMode, YoutubeImportTaskResult } from '@/common/contracts/youtube-import';
 import { youtubeImportApi } from './youtubeImportApi';
 
-/** 一次导入提交在界面上的身份信息：任务编号、原始 URL 与解析出的视频 ID。 */
+/** 一次导入提交在界面上的身份信息：任务编号、原始 URL、媒体模式与解析出的视频 ID。 */
 export interface YoutubeImportTaskEntry {
     taskId: number;
     url: string;
     videoId: string;
+    mode: YoutubeImportMode;
     createdAt: number;
 }
 
@@ -29,6 +30,8 @@ type YoutubeImportState = {
     open: boolean;
     /** 输入框草稿；两个入口共享。 */
     url: string;
+    /** 导入媒体模式：完整视频或仅音频（省流量）。 */
+    mode: YoutubeImportMode;
     /** 是否正在提交新的导入任务（防重复提交）。 */
     submitting: boolean;
     /** 本次会话的任务行，新任务在前。 */
@@ -37,8 +40,9 @@ type YoutubeImportState = {
     playTarget: YoutubeImportTaskResult | null;
     setOpen: (open: boolean) => void;
     setUrl: (url: string) => void;
-    /** 提交一条导入；`rawUrl` 用于失败重试。 */
-    startImport: (rawUrl?: string) => Promise<void>;
+    setMode: (mode: YoutubeImportMode) => void;
+    /** 提交一条导入；`rawUrl` 与 `overrideMode` 用于失败重试沿用原参数。 */
+    startImport: (rawUrl?: string, overrideMode?: YoutubeImportMode) => Promise<void>;
     /** 用失败任务保留的 URL 重新提交。 */
     retryTask: (taskId: number) => Promise<void>;
     /** 请求打开播放页；实际导航由 Host 完成。 */
@@ -82,6 +86,7 @@ const useYoutubeImportUi = create<YoutubeImportState>((set, get) => {
     return {
         open: false,
         url: '',
+        mode: 'video',
         submitting: false,
         tasks: [],
         playTarget: null,
@@ -101,9 +106,12 @@ const useYoutubeImportUi = create<YoutubeImportState>((set, get) => {
 
         setUrl: (url) => set({ url }),
 
-        startImport: async (rawUrl) => {
+        setMode: (mode) => set({ mode }),
+
+        startImport: async (rawUrl, overrideMode) => {
             const state = get();
             const url = (rawUrl ?? state.url).trim();
+            const mode = overrideMode ?? state.mode;
             if (!url || state.submitting) return;
             const videoId = parseYoutubeVideoId(url);
             if (!videoId) return;
@@ -118,14 +126,14 @@ const useYoutubeImportUi = create<YoutubeImportState>((set, get) => {
             set({ submitting: true });
             try {
                 const taskId = await useDpTaskCenter.getState().register(
-                    () => youtubeImportApi.start(url).then((result) => result.taskId),
+                    () => youtubeImportApi.start(url, mode).then((result) => result.taskId),
                     { onFinish: (task) => handleFinish(task, url) },
                 );
                 set((current) => ({
                     submitting: false,
                     // 手动重试时保留输入框草稿，正常提交后清空以便连续导入。
                     url: rawUrl === undefined ? '' : current.url,
-                    tasks: [{ taskId, url, videoId, createdAt: Date.now() }, ...current.tasks],
+                    tasks: [{ taskId, url, videoId, mode, createdAt: Date.now() }, ...current.tasks],
                 }));
             } catch (error) {
                 set({ submitting: false });
@@ -140,7 +148,7 @@ const useYoutubeImportUi = create<YoutubeImportState>((set, get) => {
             const entry = get().tasks.find((item) => item.taskId === taskId);
             if (!entry || get().submitting) return;
             const prevTaskIds = new Set(get().tasks.map((item) => item.taskId));
-            await get().startImport(entry.url);
+            await get().startImport(entry.url, entry.mode);
             // 若新任务成功提交，移除旧的失败条目，避免失败任务行堆积
             set((state) => {
                 const hasReplacement = state.tasks.some(

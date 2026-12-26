@@ -31,7 +31,7 @@ English | [简体中文](./README.md)
 
 ### Theme System and LAN Mobile Access
 - Seven curated theme families (`Neutral`, `Stone`, `Gothic`, `Matcha`, `Y2K`, `Butter`, `Chocolate`) with light/dark/system appearance, font scaling, and transcript panel dock controls.
-- Optional LAN server lets mobile browsers on the same network access study materials and review workflows.
+- Optional LAN server lets mobile browsers on the same network browse recent media and play subtitled content (dedicated mobile review workflows planned).
 
 ![Appearance Settings](./docs/screenshots/settings.png)
 

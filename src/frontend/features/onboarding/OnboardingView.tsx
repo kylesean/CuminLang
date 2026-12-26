@@ -29,8 +29,13 @@ import {
     ArrowLeft,
     ArrowRight,
     Check,
+    Play,
     XCircle,
 } from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { CURRENT_ONBOARDING_VERSION } from '@/common/constants/onboarding';
+import { markOnboardingCompleted } from '@/frontend/features/onboarding/onboardingApi';
+import { fileBrowserApi } from '@/frontend/features/file-browser/fileBrowserApi';
 import { useOnboardingBundle, type BundleTierChoice } from '@/frontend/features/onboarding/hooks/useOnboardingBundle';
 import {
     CLOUD_AI_PROVIDER_PRESETS,
@@ -147,10 +152,12 @@ const DotRippleBackground: React.FC<{ active: boolean }> = ({ active }) => {
 
 export interface OnboardingViewProps {
     onCompleted?: () => void;
+    onOpenDemoClip?: (videoId: string) => void;
 }
 
-export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted }) => {
+export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted, onOpenDemoClip }) => {
     const { t } = useI18nTranslation('onboarding');
+    const [openingDemo, setOpeningDemo] = React.useState(false);
     const {
         screen,
         dispatch,
@@ -240,6 +247,27 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted }) =
         () => bundleEntries.filter((entry) => entry.urls && entry.urls.length > 0),
         [bundleEntries],
     );
+
+    const handleTryDemoClip = async () => {
+        if (openingDemo) return;
+        setOpeningDemo(true);
+        try {
+            await markOnboardingCompleted(CURRENT_ONBOARDING_VERSION);
+            const result = await fileBrowserApi.openDemoClip();
+            await fileBrowserApi.changeWindowSize('player').catch(() => undefined);
+            if (onOpenDemoClip) {
+                onOpenDemoClip(result.videoId);
+            } else {
+                // OnboardingView 挂载在 HashRouter 之外，切回主应用前同步 hash 可让路由直达播放页
+                window.location.hash = `#/player/${result.videoId}`;
+                onCompleted?.();
+            }
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : String(error));
+        } finally {
+            setOpeningDemo(false);
+        }
+    };
 
     return (
         <div
@@ -755,11 +783,22 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted }) =
                             </div>
                         </div>
 
-                        <div className="flex justify-end">
+                        <div className="flex flex-wrap items-center justify-end gap-2.5">
+                            <Button
+                                data-testid="onboarding-demo-clip-btn"
+                                label={t('steps.done.tryDemoClip', { defaultValue: '先体验示范片段' })}
+                                variant="secondary"
+                                size="sm"
+                                icon={<Play className="h-3.5 w-3.5" />}
+                                isLoading={openingDemo}
+                                isDisabled={openingDemo}
+                                onClick={() => { void handleTryDemoClip(); }}
+                            />
                             <Button
                                 label={t('startUsing')}
                                 variant="primary"
                                 size="sm"
+                                isDisabled={openingDemo}
                                 endContent={<Icon icon={ArrowRight as unknown as IconType} size="sm" />}
                                 onClick={onCompleted}
                             />

@@ -1,3 +1,5 @@
+import type { YoutubeImportMode } from '@/common/contracts/youtube-import';
+
 /**
  * yt-dlp 下载请求。
  */
@@ -8,6 +10,8 @@ export interface YtDlpDownloadRequest {
     outputDir: string;
     /** yt-dlp 可执行文件绝对路径。 */
     ytDlpBinaryPath: string;
+    /** 媒体下载模式：完整视频（默认）或仅音频。 */
+    mode?: YoutubeImportMode;
     /**
      * Netscape 格式 cookies.txt 绝对路径；提供时以该账号身份访问 YouTube。
      * 代理出口 IP 常触发“You're not a bot”风控，这是绕过风控的标准手段。

@@ -16,6 +16,8 @@ export const watchHistory = sqliteTable('dp_watch_history', {
         .default(sql`CURRENT_TIMESTAMP`),
 }, (table) => ({
     basePathFileNameIdx: index('base_path_file_name_idx').on(table.base_path, table.file_name),
+    projectTypeUpdatedIdx: index('idx_dp_watch_history_type_updated').on(table.project_type, table.updated_at),
+    srtFileIdx: index('idx_dp_watch_history_srt_file').on(table.srt_file),
 }));
 
 export type WatchHistory = typeof watchHistory.$inferSelect; // return type when queried

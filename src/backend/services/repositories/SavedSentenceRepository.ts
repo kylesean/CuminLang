@@ -3,6 +3,7 @@ import type {
     SaveSentenceInput,
     UpdateSavedSentenceInput,
 } from '@/common/types/contextStudio';
+import type { ReviewSchedule } from '@/common/types/review';
 
 /**
  * 收藏金句持久化仓储契约。
@@ -22,6 +23,9 @@ export default interface SavedSentenceRepository {
 
     /** 局部更新金句的笔记或分类标签。 */
     updateNoteOrTag(input: UpdateSavedSentenceInput): Promise<SavedSentenceVO | null>;
+
+    /** 持久化金句复习调度状态。 */
+    recordReview(sentenceKey: string, schedule: ReviewSchedule): Promise<SavedSentenceVO | null>;
 
     /** 取消收藏指定金句。 */
     deleteByKey(sentenceKey: string): Promise<boolean>;

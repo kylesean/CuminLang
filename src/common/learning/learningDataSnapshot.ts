@@ -296,6 +296,21 @@ const parseSavedSentence = (value: unknown, path: string): LearningDataSavedSent
     if (sentenceKey.length === 0) {
         return fail(`${path}.sentenceKey`, '非空字符串');
     }
+    const hasReviewFields = raw.reviewReps !== undefined
+        || raw.dueAt !== undefined
+        || raw.reviewState !== undefined;
+    const reviewFields = hasReviewFields
+        ? {
+            reviewState: oneOf(raw.reviewState ?? 'new', REVIEW_CARD_STATES, `${path}.reviewState`),
+            dueAt: nullableDateStr(raw.dueAt, `${path}.dueAt`),
+            reviewReps: clamp(int(raw.reviewReps ?? 0, `${path}.reviewReps`), 0, 1_000_000),
+            reviewLapses: clamp(int(raw.reviewLapses ?? 0, `${path}.reviewLapses`), 0, 1_000_000),
+            reviewStability: clamp(num(raw.reviewStability ?? 0, `${path}.reviewStability`), 0, 36_500),
+            reviewDifficulty: clamp(num(raw.reviewDifficulty ?? 0, `${path}.reviewDifficulty`), 0, 10),
+            lastReviewAt: nullableDateStr(raw.lastReviewAt, `${path}.lastReviewAt`),
+            lastRating: nullableOneOf(raw.lastRating, REVIEW_RATINGS, `${path}.lastRating`),
+        }
+        : {};
     return {
         sentenceKey,
         videoId: str(raw.videoId, `${path}.videoId`),
@@ -308,6 +323,7 @@ const parseSavedSentence = (value: unknown, path: string): LearningDataSavedSent
         textZh: str(raw.textZh ?? '', `${path}.textZh`),
         note: str(raw.note ?? '', `${path}.note`),
         tag: oneOf(raw.tag ?? 'general', SAVED_SENTENCE_TAGS, `${path}.tag`),
+        ...reviewFields,
         createdAt: dateStr(raw.createdAt, `${path}.createdAt`),
         updatedAt: dateStr(raw.updatedAt, `${path}.updatedAt`),
     };

@@ -60,4 +60,33 @@ describe('YoutubeImportController 错误传播边界', () => {
         await expect(handler!({}, payload)).rejects.toThrow();
         expect(rendererError).not.toHaveBeenCalled();
     });
+
+    it('youtube-import/start 透传合法 mode 并拒绝非法 mode', async () => {
+        const start = vi.fn().mockResolvedValue({ taskId: 7 });
+        const importService = {
+            start,
+            cancel: vi.fn(),
+            getSettingDetail: vi.fn(),
+            saveSetting: vi.fn(),
+        } as unknown as YoutubeImportService;
+
+        const controller = new YoutubeImportController(importService);
+        controller.registerRoutes();
+        const handler = captured.get('youtube-import/start');
+        expect(handler).toBeDefined();
+
+        await expect(
+            handler!({}, { url: 'https://www.youtube.com/watch?v=FZh_0uRgrg4', mode: 'audio' }),
+        ).resolves.toEqual({ taskId: 7 });
+        expect(start).toHaveBeenLastCalledWith('https://www.youtube.com/watch?v=FZh_0uRgrg4', 'audio');
+
+        await expect(
+            handler!({}, { url: 'https://www.youtube.com/watch?v=FZh_0uRgrg4' }),
+        ).resolves.toEqual({ taskId: 7 });
+        expect(start).toHaveBeenLastCalledWith('https://www.youtube.com/watch?v=FZh_0uRgrg4', undefined);
+
+        await expect(
+            handler!({}, { url: 'https://www.youtube.com/watch?v=FZh_0uRgrg4', mode: 'invalid' }),
+        ).rejects.toThrow();
+    });
 });

@@ -1,11 +1,13 @@
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 import type { SavedSentenceTag } from '@/common/types/contextStudio';
+import type { ReviewCardState, ReviewRating } from '@/common/types/review';
 
 /**
  * 收藏金句表：存储用户在播放器或精读文稿中收藏的地道表达、难句与时间轴引用。
  *
- * 采用轻量元数据模型，直接记录 video_id 与起止时间戳，不再生成物理视频切片。
+ * 采用轻量元数据模型，直接记录 video_id 与起止时间戳，不再生成物理视频切片；
+ * 内置 FSRS-lite 间隔复习调度字段，让金句回忆评分真正落库并参与到期队列排序。
  */
 export const savedSentence = sqliteTable('dp_saved_sentence', {
     id: integer('id').primaryKey({ autoIncrement: true }),
@@ -31,6 +33,22 @@ export const savedSentence = sqliteTable('dp_saved_sentence', {
     note: text('note').notNull().default(''),
     /** 分类标签 */
     tag: text('tag').$type<SavedSentenceTag>().notNull().default('general'),
+    /** 金句复习调度状态 */
+    review_state: text('review_state').$type<ReviewCardState>().notNull().default('new'),
+    /** 下次到期时间（为空表示尚未开始复习，视为立即可练） */
+    due_at: text('due_at'),
+    /** 累计复习次数 */
+    review_reps: integer('review_reps').notNull().default(0),
+    /** 累计遗忘次数 */
+    review_lapses: integer('review_lapses').notNull().default(0),
+    /** 记忆稳定度（天） */
+    review_stability: real('review_stability').notNull().default(0),
+    /** 记忆难度（1–10） */
+    review_difficulty: real('review_difficulty').notNull().default(0),
+    /** 最近一次复习时间 */
+    last_review_at: text('last_review_at'),
+    /** 最近一次复习评分 */
+    last_rating: text('last_rating').$type<ReviewRating>(),
     created_at: text('created_at')
         .notNull()
         .default(sql`CURRENT_TIMESTAMP`),
@@ -41,6 +59,7 @@ export const savedSentence = sqliteTable('dp_saved_sentence', {
     sentenceKeyUq: uniqueIndex('uq_dp_saved_sentence_key').on(table.sentence_key),
     videoIdx: index('idx_dp_saved_sentence_video').on(table.video_id),
     createdIdx: index('idx_dp_saved_sentence_created').on(table.created_at),
+    dueIdx: index('idx_dp_saved_sentence_due').on(table.due_at),
 }));
 
 export type SavedSentenceRow = typeof savedSentence.$inferSelect;

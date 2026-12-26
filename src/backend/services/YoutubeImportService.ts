@@ -16,9 +16,11 @@ import type YtDlpGateway from '@/backend/services/gateways/ytdlp/YtDlpGateway';
 import { ModelArchiveInstaller } from '@/backend/services/models/ModelArchiveInstaller';
 import { ytDlpBinaryFileName, ytDlpBinarySha256, ytDlpDownloadUrls } from '@/backend/services/models/ytDlpBinary';
 import { DpTaskState } from '@/common/contracts/dp-task';
+import MediaUtil from '@/common/utils/MediaUtil';
 import { parseYoutubeVideoId } from '@/common/utils/youtubeUrl';
 import { pickPreferredEnglishSubtitle } from '@/common/utils/subtitle/preferred-track';
 import type {
+    YoutubeImportMode,
     YoutubeImportSettingDetailVO,
     YoutubeImportSettingSaveVO,
     YoutubeImportStartResult,
@@ -86,9 +88,10 @@ export default interface YoutubeImportService {
     /**
      * 发起一次 YouTube 链接导入；返回后台任务编号，进度经 dp-task 通道推送。
      * @param url 用户粘贴的 YouTube 视频地址。
+     * @param mode 导入媒体模式（默认完整视频，可选仅音频）。
      * @returns 任务启动结果。
      */
-    start(url: string): Promise<YoutubeImportStartResult>;
+    start(url: string, mode?: YoutubeImportMode): Promise<YoutubeImportStartResult>;
 
     /**
      * 请求取消进行中的导入任务。
@@ -155,7 +158,7 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
     }
 
     /** @inheritdoc */
-    public async start(url: string): Promise<YoutubeImportStartResult> {
+    public async start(url: string, mode: YoutubeImportMode = 'video'): Promise<YoutubeImportStartResult> {
         if (!this.isEnabled()) {
             throw new Error('YouTube 导入功能已在设置中关闭，请先在设置页开启');
         }
@@ -184,8 +187,8 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
         // 任务创建时 dp-task 会写入中文占位进度；这里立刻切成结构化阶段，UI 只认 progressMeta。
         this.dpTaskService.process(taskId, { progress: null, progressMeta: { code: 'preparing' } });
         // 后台长任务不继承 IPC 的 traceId，用 job 键标注日志，便于按任务串起整条链路。
-        this.logger.info('youtube import start', { job: `download:${videoId}`, taskId, url });
-        void this.runImport(taskId, url, videoId)
+        this.logger.info('youtube import start', { job: `download:${videoId}`, taskId, url, mode });
+        void this.runImport(taskId, url, videoId, mode)
             .finally(() => this.activeImports.delete(videoId));
         return { taskId };
     }
@@ -229,9 +232,9 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
     /**
      * 执行一次完整导入；任何失败都落入任务失败态，取消落入取消态。
      */
-    private async runImport(taskId: number, url: string, videoId: string): Promise<void> {
+    private async runImport(taskId: number, url: string, videoId: string, mode: YoutubeImportMode): Promise<void> {
         try {
-            const result = await this.importVideo(taskId, url, videoId);
+            const result = await this.importVideo(taskId, url, videoId, mode);
             this.dpTaskService.finish(taskId, {
                 progress: null,
                 progressMeta: { code: 'done' },
@@ -262,7 +265,12 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
     /**
      * 导入主流程：确保 yt-dlp 二进制 → 下载到临时目录 → 移入视频库 → 入库挂字幕。
      */
-    private async importVideo(taskId: number, url: string, videoId: string): Promise<YoutubeImportTaskResult> {
+    private async importVideo(
+        taskId: number,
+        url: string,
+        videoId: string,
+        mode: YoutubeImportMode,
+    ): Promise<YoutubeImportTaskResult> {
         const ytDlpBinaryPath = await this.ensureYtDlpBinary(taskId);
         this.dpTaskService.checkCancel(taskId);
 
@@ -278,7 +286,7 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
             await this.fileSystemGateway.ensureDirectory(targetDir);
 
             // 已导入过同一视频时直接复用库内产物，避免重复下载与重复记录。
-            const existing = await this.findExistingVideo(targetDir, videoId);
+            const existing = await this.findExistingMedia(targetDir, videoId, mode);
             if (existing) {
                 this.dpTaskService.process(taskId, { progress: null, progressMeta: { code: 'reusing' } });
                 return this.registerVideo(existing.videoPath, existing.srtPaths);
@@ -311,6 +319,7 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
                             url,
                             outputDir: workDir,
                             ytDlpBinaryPath,
+                            mode,
                             cookiesFilePath: cookiesFilePath || undefined,
                             onProgress: (percent) => {
                                 this.dpTaskService.process(taskId, {
@@ -393,21 +402,29 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
     }
 
     /**
-     * 在视频库目标目录中查找已导入的同视频产物（文件名含 `[videoId]`）。
+     * 在视频库目标目录中查找已导入的同视频媒体产物（文件名含 `[videoId]`）。
+     *
+     * 音频模式可复用库内已有的音频或视频产物；视频模式仅复用视频文件，
+     * 避免用户先按纯音频导入后，再次请求完整视频时被旧音频文件误拦截。
      */
-    private async findExistingVideo(
+    private async findExistingMedia(
         targetDir: string,
         videoId: string,
+        mode: YoutubeImportMode,
     ): Promise<{ videoPath: string; srtPaths: string[] } | null> {
         const names = await this.fileSystemGateway.listFileNames(targetDir);
         const marker = `[${videoId}]`;
-        const videoName = names.find((name) => name.includes(marker)
-            && ['.mp4', '.mkv', '.webm'].some((ext) => name.toLowerCase().endsWith(ext)));
-        if (!videoName) return null;
-        const baseName = videoName.replace(/\.[^.]+$/, '');
+        const isSupportedAudio = (name: string): boolean =>
+            MediaUtil.isAudio(name) || name.toLowerCase().endsWith('.opus');
+        const candidates = names.filter((name) => name.includes(marker));
+        const mediaName = mode === 'audio'
+            ? candidates.find(isSupportedAudio) ?? candidates.find((name) => MediaUtil.isVideo(name))
+            : candidates.find((name) => MediaUtil.isVideo(name));
+        if (!mediaName) return null;
+        const baseName = mediaName.replace(/\.[^.]+$/, '');
         const srtNames = names.filter((name) => name.toLowerCase().endsWith('.srt') && name.startsWith(baseName));
         return {
-            videoPath: path.join(targetDir, videoName),
+            videoPath: path.join(targetDir, mediaName),
             srtPaths: srtNames.map((name) => path.join(targetDir, name)),
         };
     }

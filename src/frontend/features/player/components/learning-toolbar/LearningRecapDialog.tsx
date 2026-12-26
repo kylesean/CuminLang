@@ -1,8 +1,19 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { CheckCircle2, ListChecks, Loader2, Mic, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+    ArrowRight,
+    BookOpen,
+    CheckCircle2,
+    ChevronRight,
+    ListChecks,
+    Loader2,
+    Mic,
+    RefreshCw,
+    RotateCcw,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useInRouterContext, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 import { toast } from 'react-hot-toast';
 
@@ -302,7 +313,11 @@ function LearningRecapContentBody({
                 ) : null}
             </div>
 
-            <div className="flex justify-end pt-0.5">
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+                <GoToReviewStudioButton
+                    label={t('goToContextReview', { defaultValue: '前往语境工坊复习' })}
+                    onClose={onClose}
+                />
                 <button
                     type="button"
                     onClick={onClose}
@@ -399,6 +414,41 @@ function RecapBody({
                 </button>
             </div>
 
+            <section
+                data-testid="learning-recap-counts"
+                className="grid grid-cols-3 gap-2"
+            >
+                <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
+                    <div className="text-metadata text-secondary">
+                        {t('countsEncountered', { defaultValue: '新遇' })}
+                    </div>
+                    <div className="mt-0.5 text-base font-semibold tabular-nums text-primary">
+                        {recap.counts.encountered}
+                    </div>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
+                    <div className="text-metadata text-secondary">
+                        {t('countsMastered', { defaultValue: '已掌握' })}
+                    </div>
+                    <div className="mt-0.5 text-base font-semibold tabular-nums text-success-text">
+                        {recap.counts.mastered}
+                    </div>
+                </div>
+                <div className="rounded-xl border border-border/60 bg-card px-3 py-2">
+                    <div className="text-metadata text-secondary">
+                        {t('countsDue', { defaultValue: '待复习' })}
+                    </div>
+                    <div
+                        className={cn(
+                            'mt-0.5 text-base font-semibold tabular-nums',
+                            recap.counts.due > 0 ? 'text-warning-text' : 'text-primary',
+                        )}
+                    >
+                        {recap.counts.due}
+                    </div>
+                </div>
+            </section>
+
             <section className="rounded-xl border border-border/60 bg-card px-3.5 py-2.5">
                 <SectionTitle>{t('wordsTitle')}</SectionTitle>
                 <ul className="mt-1 divide-y divide-border/40">
@@ -446,131 +496,153 @@ function RecapBody({
                 </section>
             )}
 
-            {recap.sentence && (
-                <section className="rounded-xl border border-border/60 bg-card px-3.5 py-3">
-                    <div className="flex items-center gap-1.5">
-                        <Mic className="h-3.5 w-3.5 text-accent" />
-                        <SectionTitle>{t('speakingTitle')}</SectionTitle>
-                    </div>
-                    <p className="mt-1.5 text-sm leading-relaxed text-primary">
-                        {recap.speakingTask || t('localSpeakingTask')}
-                    </p>
-                    <p className="mt-1 text-metadata leading-relaxed text-secondary">
-                        {t('speakingHint')}
-                    </p>
-                    {lastRetell && (
-                        <p
-                            data-testid="learning-last-retell"
-                            className="mt-1 text-metadata text-secondary/80"
-                        >
-                            {t('lastRetell', {
-                                level: t(levelKey('retell', lastRetell.level)),
-                                date: formatPracticeDate(lastRetell.createdAt, i18n?.language),
-                            })}
-                        </p>
-                    )}
-                    <div className="mt-2 flex items-center gap-2">
-                        <button
-                            type="button"
-                            data-testid="learning-retell-record"
-                            disabled={retellLoading || recorderPhase === 'processing'}
-                            onClick={recorderPhase === 'recording' ? onStopRecording : onStartRecording}
-                            className={cn(
-                                'flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
-                                recorderPhase === 'recording'
-                                    ? 'border-error/40 bg-error/10 text-error-text'
-                                    : 'border-border/70 text-primary hover:bg-muted/60',
-                                (retellLoading || recorderPhase === 'processing') && 'cursor-not-allowed opacity-60',
-                            )}
-                        >
-                            {recorderPhase === 'processing' || retellLoading ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                                <Mic className="h-3.5 w-3.5" />
-                            )}
-                            {recorderPhase === 'recording'
-                                ? t('stopSpokenRetell')
-                                : (retellLoading || recorderPhase === 'processing')
-                                    ? t('transcribing')
-                                    : t('startSpokenRetell')}
-                        </button>
-                        <span className="text-metadata text-secondary/70">
-                            {t('spokenRetellHint')}
+            {(recap.sentence || recap.rolePlay) && (
+                <details
+                    data-testid="learning-recap-advanced-practice"
+                    className="group rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5"
+                >
+                    <summary
+                        data-testid="learning-recap-advanced-summary"
+                        className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium text-primary select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-md [&::-webkit-details-marker]:hidden"
+                    >
+                        <span className="flex items-center gap-1.5">
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-secondary transition-transform group-open:rotate-90" />
+                            <span>{t('advancedPracticeTitle', { defaultValue: '进阶产出练习（可选）' })}</span>
                         </span>
-                    </div>
-                    {spokenTranscript && (
-                        <p
-                            data-testid="learning-spoken-transcript"
-                            className="mt-1.5 rounded-lg bg-muted/40 px-2.5 py-1.5 text-metadata leading-relaxed text-secondary"
-                        >
-                            {t('spokenTranscript', { text: spokenTranscript })}
-                        </p>
-                    )}
-                    <textarea
-                        value={draft}
-                        rows={3}
-                        data-testid="learning-retell-input"
-                        aria-label={t('speakingPlaceholder')}
-                        aria-describedby={retellError ? 'learning-retell-error' : undefined}
-                        placeholder={t('speakingPlaceholder')}
-                        onChange={(event) => onDraftChange(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                                event.preventDefault();
-                                onCheckRetell();
-                            }
-                        }}
-                        className="mt-2 min-h-20 w-full resize-none rounded-lg border border-border/70 bg-body px-3 py-2 text-sm leading-relaxed text-primary outline-none transition-colors placeholder:text-secondary/70 focus:border-accent-bg/50 focus-visible:ring-2 focus-visible:ring-focus-ring"
-                    />
-                    <div className="mt-2 flex items-center justify-between gap-3">
-                        <span
-                            id="learning-retell-error"
-                            role={retellError ? 'alert' : undefined}
-                            className="text-metadata text-error-text"
-                        >
-                            {retellError ?? ''}
+                        <span className="text-metadata font-normal text-secondary">
+                            {t('advancedPracticeHint', { defaultValue: '复述 · 场景对话' })}
                         </span>
-                        <button
-                            type="button"
-                            data-testid="learning-retell-submit"
-                            disabled={retellLoading || recorderPhase !== 'idle' || draft.trim().length === 0}
-                            onClick={onCheckRetell}
-                            className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-accent-bg px-3 text-sm font-medium text-on-accent transition-colors hover:bg-accent-bg/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:bg-muted disabled:text-secondary"
-                        >
-                            {retellLoading ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                            )}
-                            {retellLoading ? t('checking') : t('checkRetell')}
-                        </button>
-                    </div>
-                    {retellResult && (
-                        <RetellFeedback result={retellResult} />
-                    )}
-                </section>
-            )}
+                    </summary>
 
-            {recap.rolePlay && (
-                <>
-                    {lastRolePlay && (
-                        <p
-                            data-testid="learning-last-role-play"
-                            className="-mb-1 px-1 text-metadata text-secondary/80"
-                        >
-                            {t('lastRolePlay', {
-                                level: t(levelKey('roleplay', lastRolePlay.level)),
-                                date: formatPracticeDate(lastRolePlay.createdAt, i18n?.language),
-                            })}
-                        </p>
-                    )}
-                    <RolePlayDialogue
-                        rolePlay={recap.rolePlay}
-                        videoId={videoId}
-                        fileHash={fileHash}
-                        locale={locale}
-                    />
-                </>
+                    <div className="mt-3 space-y-3">
+                        {recap.sentence && (
+                            <section className="rounded-xl border border-border/60 bg-card px-3.5 py-3">
+                                <div className="flex items-center gap-1.5">
+                                    <Mic className="h-3.5 w-3.5 text-accent" />
+                                    <SectionTitle>{t('speakingTitle')}</SectionTitle>
+                                </div>
+                                <p className="mt-1.5 text-sm leading-relaxed text-primary">
+                                    {recap.speakingTask || t('localSpeakingTask')}
+                                </p>
+                                <p className="mt-1 text-metadata leading-relaxed text-secondary">
+                                    {t('speakingHint')}
+                                </p>
+                                {lastRetell && (
+                                    <p
+                                        data-testid="learning-last-retell"
+                                        className="mt-1 text-metadata text-secondary/80"
+                                    >
+                                        {t('lastRetell', {
+                                            level: t(levelKey('retell', lastRetell.level)),
+                                            date: formatPracticeDate(lastRetell.createdAt, i18n?.language),
+                                        })}
+                                    </p>
+                                )}
+                                <div className="mt-2 flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        data-testid="learning-retell-record"
+                                        disabled={retellLoading || recorderPhase === 'processing'}
+                                        onClick={recorderPhase === 'recording' ? onStopRecording : onStartRecording}
+                                        className={cn(
+                                            'flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
+                                            recorderPhase === 'recording'
+                                                ? 'border-error/40 bg-error/10 text-error-text'
+                                                : 'border-border/70 text-primary hover:bg-muted/60',
+                                            (retellLoading || recorderPhase === 'processing') && 'cursor-not-allowed opacity-60',
+                                        )}
+                                    >
+                                        {recorderPhase === 'processing' || retellLoading ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                            <Mic className="h-3.5 w-3.5" />
+                                        )}
+                                        {recorderPhase === 'recording'
+                                            ? t('stopSpokenRetell')
+                                            : (retellLoading || recorderPhase === 'processing')
+                                                ? t('transcribing')
+                                                : t('startSpokenRetell')}
+                                    </button>
+                                    <span className="text-metadata text-secondary/70">
+                                        {t('spokenRetellHint')}
+                                    </span>
+                                </div>
+                                {spokenTranscript && (
+                                    <p
+                                        data-testid="learning-spoken-transcript"
+                                        className="mt-1.5 rounded-lg bg-muted/40 px-2.5 py-1.5 text-metadata leading-relaxed text-secondary"
+                                    >
+                                        {t('spokenTranscript', { text: spokenTranscript })}
+                                    </p>
+                                )}
+                                <textarea
+                                    value={draft}
+                                    rows={3}
+                                    data-testid="learning-retell-input"
+                                    aria-label={t('speakingPlaceholder')}
+                                    aria-describedby={retellError ? 'learning-retell-error' : undefined}
+                                    placeholder={t('speakingPlaceholder')}
+                                    onChange={(event) => onDraftChange(event.currentTarget.value)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                                            event.preventDefault();
+                                            onCheckRetell();
+                                        }
+                                    }}
+                                    className="mt-2 min-h-20 w-full resize-none rounded-lg border border-border/70 bg-body px-3 py-2 text-sm leading-relaxed text-primary outline-none transition-colors placeholder:text-secondary/70 focus:border-accent-bg/50 focus-visible:ring-2 focus-visible:ring-focus-ring"
+                                />
+                                <div className="mt-2 flex items-center justify-between gap-3">
+                                    <span
+                                        id="learning-retell-error"
+                                        role={retellError ? 'alert' : undefined}
+                                        className="text-metadata text-error-text"
+                                    >
+                                        {retellError ?? ''}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        data-testid="learning-retell-submit"
+                                        disabled={retellLoading || recorderPhase !== 'idle' || draft.trim().length === 0}
+                                        onClick={onCheckRetell}
+                                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-accent-bg px-3 text-sm font-medium text-on-accent transition-colors hover:bg-accent-bg/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:bg-muted disabled:text-secondary"
+                                    >
+                                        {retellLoading ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                            <CheckCircle2 className="h-3.5 w-3.5" />
+                                        )}
+                                        {retellLoading ? t('checking') : t('checkRetell')}
+                                    </button>
+                                </div>
+                                {retellResult && (
+                                    <RetellFeedback result={retellResult} />
+                                )}
+                            </section>
+                        )}
+
+                        {recap.rolePlay && (
+                            <>
+                                {lastRolePlay && (
+                                    <p
+                                        data-testid="learning-last-role-play"
+                                        className="-mb-1 px-1 text-metadata text-secondary/80"
+                                    >
+                                        {t('lastRolePlay', {
+                                            level: t(levelKey('roleplay', lastRolePlay.level)),
+                                            date: formatPracticeDate(lastRolePlay.createdAt, i18n?.language),
+                                        })}
+                                    </p>
+                                )}
+                                <RolePlayDialogue
+                                    rolePlay={recap.rolePlay}
+                                    videoId={videoId}
+                                    fileHash={fileHash}
+                                    locale={locale}
+                                />
+                            </>
+                        )}
+                    </div>
+                </details>
             )}
         </div>
     );
@@ -696,5 +768,68 @@ function SectionTitle({ children }: { children: ReactNode }) {
         <span className="text-metadata font-semibold uppercase tracking-wider text-secondary">
             {children}
         </span>
+    );
+}
+
+/** 一键跳转语境工坊复习队列；兼容无 Router 上下文的独立组件单测。 */
+function GoToReviewStudioButton({
+    label,
+    onClose,
+}: {
+    label: string;
+    onClose: () => void;
+}) {
+    const inRouter = useInRouterContext();
+    if (inRouter) {
+        return <RouterReviewStudioButton label={label} onClose={onClose} />;
+    }
+    return (
+        <ReviewStudioButtonView
+            label={label}
+            onClick={() => {
+                window.location.hash = '#/context-studio?view=review';
+                onClose();
+            }}
+        />
+    );
+}
+
+function RouterReviewStudioButton({
+    label,
+    onClose,
+}: {
+    label: string;
+    onClose: () => void;
+}) {
+    const navigate = useNavigate();
+    return (
+        <ReviewStudioButtonView
+            label={label}
+            onClick={() => {
+                onClose();
+                navigate('/context-studio?view=review');
+            }}
+        />
+    );
+}
+
+function ReviewStudioButtonView({
+    label,
+    onClick,
+}: {
+    label: string;
+    onClick: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            data-testid="learning-recap-go-review"
+            onClick={onClick}
+            className="flex h-7 items-center gap-1.5 rounded-lg bg-accent-bg px-3 text-sm font-medium text-on-accent transition-colors hover:bg-accent-bg/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card"
+        >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>{label}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+        </button>
     );
 }

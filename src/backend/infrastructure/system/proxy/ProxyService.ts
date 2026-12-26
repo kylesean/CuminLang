@@ -11,6 +11,10 @@ import {
     proxyConfigKey,
     resolveProxyConfig,
 } from '@/backend/utils/proxy/ProxyConfigResolver';
+import type { ProxyConnectivityTestResult } from '@/common/contracts/proxy-setting-vo';
+
+const YOUTUBE_CONNECTIVITY_URL = 'https://www.youtube.com/generate_204';
+const CONNECTIVITY_TIMEOUT_MS = 6_000;
 
 const logger = getMainLogger('ProxyService');
 
@@ -342,4 +346,49 @@ export const disposeProxy = (): void => {
     stopSystemProxyMonitor();
     nodeController.dispose();
     clearProxyEnv();
+};
+
+const formatConnectivityError = (error: unknown): string => {
+    if (!(error instanceof Error)) {
+        return String(error);
+    }
+    const cause = (error as Error & { cause?: unknown }).cause;
+    if (cause instanceof Error && cause.message && !error.message.includes(cause.message)) {
+        return `${error.message}: ${cause.message}`;
+    }
+    return error.message;
+};
+
+/**
+ * 探测当前代理配置对 YouTube 的连通性与延迟。
+ *
+ * 先等待代理应用队列落定，避免用户刚保存代理设置就测到旧网络栈；
+ * 任何网络异常或超时都转为结构化失败结果，不向外抛未捕获异常。
+ *
+ * @param fetchImpl 可选自定义 fetch 实现（测试注入用），默认走 Node 全局 fetch（受当前代理控制）。
+ */
+export const testProxyConnectivity = async (
+    fetchImpl: typeof fetch = fetch,
+): Promise<ProxyConnectivityTestResult> => {
+    await proxyApplyQueue.catch(() => undefined);
+    const startedAt = Date.now();
+    try {
+        const response = await fetchImpl(YOUTUBE_CONNECTIVITY_URL, {
+            method: 'HEAD',
+            signal: AbortSignal.timeout(CONNECTIVITY_TIMEOUT_MS),
+        });
+        const latencyMs = Math.max(0, Date.now() - startedAt);
+        return {
+            ok: response.ok || response.status === 204,
+            latencyMs,
+            statusCode: response.status,
+        };
+    } catch (error) {
+        const latencyMs = Math.max(0, Date.now() - startedAt);
+        return {
+            ok: false,
+            latencyMs,
+            error: formatConnectivityError(error),
+        };
+    }
 };

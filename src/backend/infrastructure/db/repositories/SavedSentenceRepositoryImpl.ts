@@ -12,6 +12,7 @@ import type {
     SaveSentenceInput,
     UpdateSavedSentenceInput,
 } from '@/common/types/contextStudio';
+import type { ReviewSchedule } from '@/common/types/review';
 
 const toVO = (row: SavedSentenceRow): SavedSentenceVO => ({
     id: row.id,
@@ -26,6 +27,14 @@ const toVO = (row: SavedSentenceRow): SavedSentenceVO => ({
     textZh: row.text_zh,
     note: row.note,
     tag: row.tag,
+    reviewState: row.review_state,
+    dueAt: row.due_at,
+    reviewReps: row.review_reps,
+    reviewLapses: row.review_lapses,
+    reviewStability: row.review_stability,
+    reviewDifficulty: row.review_difficulty,
+    lastReviewAt: row.last_review_at,
+    lastRating: row.last_rating,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
 });
@@ -136,6 +145,26 @@ export default class SavedSentenceRepositoryImpl implements SavedSentenceReposit
             })
             .where(eq(savedSentence.sentence_key, input.sentenceKey));
         return this.findByKey(input.sentenceKey);
+    }
+
+    public async recordReview(sentenceKey: string, schedule: ReviewSchedule): Promise<SavedSentenceVO | null> {
+        const now = new Date().toISOString();
+        const updated = await this.db
+            .update(savedSentence)
+            .set({
+                review_state: schedule.state,
+                due_at: schedule.dueAt,
+                review_reps: schedule.reps,
+                review_lapses: schedule.lapses,
+                review_stability: schedule.stability,
+                review_difficulty: schedule.difficulty,
+                last_review_at: schedule.lastReviewAt,
+                last_rating: schedule.lastRating,
+                updated_at: now,
+            })
+            .where(eq(savedSentence.sentence_key, sentenceKey))
+            .returning();
+        return updated[0] ? toVO(updated[0]) : null;
     }
 
     public async deleteByKey(sentenceKey: string): Promise<boolean> {

@@ -194,4 +194,57 @@ describe('ProxySetting（SWR 版本）', () => {
             expect(screen.queryByRole('alert')).toBeNull();
         });
     });
+
+    it('点击连通性自检先 flush 保存最新代理再调用 settings/proxy/test，并展示延迟或失败原因', async () => {
+        const callOrder: string[] = [];
+        let testResponse: { ok: boolean; latencyMs: number; statusCode?: number; error?: string } = {
+            ok: true,
+            latencyMs: 138,
+            statusCode: 204,
+        };
+        window.electron = {
+            call: vi.fn((path: string) => {
+                if (path === KEY) {
+                    return Promise.resolve({
+                        mode: 'custom',
+                        url: 'http://127.0.0.1:7890',
+                        bypassRules: '',
+                        systemProxy: { detected: false, url: null },
+                    });
+                }
+                if (path === 'settings/proxy/save') {
+                    callOrder.push('save');
+                    return Promise.resolve(undefined);
+                }
+                if (path === 'settings/proxy/test') {
+                    callOrder.push('test');
+                    return Promise.resolve(testResponse);
+                }
+                return Promise.resolve(undefined);
+            }),
+        } as never;
+
+        renderPage();
+        const urlInput = await screen.findByDisplayValue('http://127.0.0.1:7890', {}, { timeout: 3000 });
+        fireEvent.change(urlInput, { target: { value: 'http://127.0.0.1:7891' } });
+
+        const testButton = screen.getByRole('button', { name: '测试 YouTube 连通性' });
+        fireEvent.click(testButton);
+
+        const resultEl = await screen.findByTestId('proxy-connectivity-result', {}, { timeout: 3000 });
+        expect(resultEl.textContent).toContain('138 ms');
+        expect(callOrder).toEqual(['save', 'test']);
+
+        // 再次探测失败时展示失败原因
+        testResponse = {
+            ok: false,
+            latencyMs: 6000,
+            error: 'connect ECONNREFUSED 127.0.0.1:7891',
+        };
+        fireEvent.click(testButton);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('proxy-connectivity-result').textContent).toContain('ECONNREFUSED');
+        });
+    });
 });

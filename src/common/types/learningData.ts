@@ -153,6 +153,14 @@ export interface LearningDataSavedSentenceVO {
     textZh: string;
     note: string;
     tag: SavedSentenceTag;
+    reviewState?: ReviewCardState;
+    dueAt?: string | null;
+    reviewReps?: number;
+    reviewLapses?: number;
+    reviewStability?: number;
+    reviewDifficulty?: number;
+    lastReviewAt?: string | null;
+    lastRating?: ReviewRating | null;
     createdAt: string;
     updatedAt: string;
 }

@@ -117,4 +117,9 @@ export const fileBrowserApi = {
      */
     listWatchHistoryByPath: (basePath: string) => backendClient.call('watch-history/list', basePath),
 
+    /**
+     * 打开内置示范片段（零等待、纯本地 WAV + SRT），返回已入库的播放记录与路径。
+     */
+    openDemoClip: () => backendClient.call('watch-history/open-demo'),
+
 };
