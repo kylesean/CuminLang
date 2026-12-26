@@ -8,8 +8,8 @@
 ```text
 qa/
 ├── fixtures/   # 媒体夹具与生成脚本（make-fixtures.mjs，需本机 ffmpeg / ffprobe）
-├── pages/      # Page Objects（SettingsPage / PlayerPage）：只封装语义定位与交互，断言留在 spec
-├── specs/      # 可执行活规格（app/、settings/、player/、packaged/，支持按需新增跨页旅程目录）
+├── pages/      # Page Objects（SettingsPage / PlayerPage / ContextStudioPage）：只封装语义定位与交互，断言留在 spec
+├── specs/      # 可执行活规格（app/、player/、learning/、settings/、packaged/）
 ├── support/    # Electron 进程启停、userData 隔离、配置读断言、globalSetup、runtime-evidence
 └── tools/      # 播放器滚动锚定差分协议验证（check-player-scroll.mjs）
 ```
@@ -17,8 +17,10 @@ qa/
 ## 常用命令
 
 ```bash
-pnpm run test:e2e                     # 全量源构建 E2E（workers: 1，每条独立进程）
-pnpm run test:e2e:smoke               # PR 门禁的 @smoke 核心冒烟
+pnpm run test:e2e                     # 全量源构建 E2E（默认 QA_WORKERS=1，每条独立进程）
+QA_WORKERS=2 pnpm run test:e2e        # 多核跨 spec 文件受控并行加速（隔离 userDataDir + 端口自动退让）
+pnpm run test:e2e:smoke               # PR 门禁的 @smoke 核心冒烟（含示范片段、金句复习与播放核心链路）
+pnpm exec playwright test -c qa/playwright.config.ts --project=learning   # 按领域项目精准运行（app / player / learning / settings）
 pnpm run test:e2e:packaged            # 打包（QA fuses）+ 真实打包产物冒烟
 pnpm exec playwright test -c qa/playwright.config.ts --list   # 列出全部真实用例
 pnpm run qa:check-scroll              # 播放器滚动锚定差分实验（0 通过 / 1 失败 / 3 空观测 / 4 缺埋点）
@@ -27,7 +29,7 @@ pnpm run qa:check-scroll              # 播放器滚动锚定差分实验（0 �
 ## 运行隔离与基建 API（`qa/support/fixtures.ts`）
 
 * **自动备料与防伪造**：`globalSetup.ts` 校验 `.vite/.qa-build-manifest.json` 并按需原子重建 `.vite` 与 `resources/mobile`；fixture 校验首窗口为 `file:` 协议、每条用例独占临时 `--user-data-dir`，并自动跳过首次引导（引导本身由 [onboarding.spec.ts](./specs/app/onboarding.spec.ts) 覆盖）。
-* **Fixtures 注入**：`test` 自动提供 `{ session, openSession, settingsPage, playerPage, userDataDir }`；打包态 [packaged-fixtures.ts](./support/packaged-fixtures.ts) 提供 `{ session, settingsPage, userDataDir }`。
+* **Fixtures 注入**：`test` 自动提供 `{ session, openSession, settingsPage, playerPage, contextStudioPage, userDataDir }`；打包态 [packaged-fixtures.ts](./support/packaged-fixtures.ts) 提供 `{ session, settingsPage, userDataDir }`。
 * **持久化读取**：`readConfigValue(userDataDir, 'a.b')`、`isSecretPersisted(userDataDir, 'a.b', raw)`、`readProviderProfile(userDataDir, id)`。
 * **多会话重启**：共享同一个 `userDataDir` 多次调用 `await openSession()`，再对比落盘与回显。
 
@@ -43,6 +45,7 @@ pnpm run qa:check-scroll              # 播放器滚动锚定差分实验（0 �
 
 * **配置持久化与失败路径**：[proxy-settings.spec.ts](./specs/settings/proxy-settings.spec.ts)
 * **跨页播放器流转（POM 用法）**：[playback-golden-path.spec.ts](./specs/player/playback-golden-path.spec.ts)
+* **核心学习旅程（示范片段 / 语境工坊 FSRS 落库 / 精读文稿查词）**：[demo-clip-journey.spec.ts](./specs/learning/demo-clip-journey.spec.ts)、[context-studio-review.spec.ts](./specs/learning/context-studio-review.spec.ts)、[script-reader-journey.spec.ts](./specs/learning/script-reader-journey.spec.ts)
 * **多语言与定位提示**：应用支持 `zh-CN` / `en-US` 且默认跟随系统语言，优先使用 `data-testid`（[qa-testids.ts](../src/common/constants/qa-testids.ts)）或双语正则定位；对 `<video>` / `<canvas>` / `input[type="file"]` 等无 ARIA 元素，先锚定语义父容器再局部 `.locator(...)`。
 
 ## 已知 Electron 运行时陷阱

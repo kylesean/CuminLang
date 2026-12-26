@@ -1,6 +1,7 @@
 import { test as base, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ContextStudioPage } from '../pages/ContextStudioPage';
 import { PlayerPage } from '../pages/PlayerPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import {
@@ -198,6 +199,8 @@ type Fixtures = {
     settingsPage: SettingsPage;
     /** 基于当前会话主窗口的播放器 Page Object。 */
     playerPage: PlayerPage;
+    /** 基于当前会话主窗口的语境工坊 Page Object。 */
+    contextStudioPage: ContextStudioPage;
 };
 
 export const test = base.extend<Fixtures>({
@@ -240,5 +243,8 @@ export const test = base.extend<Fixtures>({
     },
     playerPage: async ({ session }, use) => {
         await use(new PlayerPage(session.page));
+    },
+    contextStudioPage: async ({ session }, use) => {
+        await use(new ContextStudioPage(session.page));
     },
 });

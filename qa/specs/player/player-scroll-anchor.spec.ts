@@ -189,7 +189,10 @@ async function wheelToScrollTop(page: Page, target: number): Promise<number> {
     // 先回到顶部再单向滚下来：这样每一轮的起点都从同一个方向逼近，避免「从深处往上滚」
     // 与「从顶部往下滚」在虚拟列表里落到不同的行高估算上，产生双峰。
     await page.mouse.wheel(0, -100_000);
-    await page.waitForTimeout(120);
+    await expect.poll(() => readScrollTop(page), {
+        timeout: 3_000,
+        intervals: [30],
+    }).toBeLessThanOrEqual(2);
 
     let current = await readScrollTop(page);
     for (let attempt = 0; attempt < 80 && Math.abs(current - target) > 2; attempt += 1) {
@@ -198,10 +201,48 @@ async function wheelToScrollTop(page: Page, target: number): Promise<number> {
         // 落点由估算行高决定，反而更不准。
         const wheelAmount = Math.sign(delta) * Math.min(Math.abs(delta), 300);
         await page.mouse.wheel(0, wheelAmount);
+        // 模拟人类连续滚轮节拍（约 2 帧）：避免 Chromium 合并相邻滚轮事件，让 Virtuoso 逐段实测行高
         await page.waitForTimeout(35);
         current = await readScrollTop(page);
     }
     return current;
+}
+
+/**
+ * 等待侧栏容器的 scrollTop 与 scrollHeight 在连续多次采样中保持不变，
+ * 确认 Virtuoso 行高重测与滚动惯性均已落定。
+ */
+async function waitForLayoutSettled(
+    page: Page,
+    options: { stableSamples?: number; intervalMs?: number; timeoutMs?: number } = {},
+): Promise<void> {
+    const { stableSamples = 4, intervalMs = 50, timeoutMs = 5_000 } = options;
+    let prevTop = Number.NaN;
+    let prevHeight = Number.NaN;
+    let stable = 0;
+
+    await expect.poll(async () => {
+        const snapshot = await page.evaluate((scrollerTestId) => {
+            const scroller = document.querySelector<HTMLElement>(`[data-testid="${scrollerTestId}"]`);
+            return {
+                scrollTop: scroller?.scrollTop ?? 0,
+                scrollHeight: scroller?.scrollHeight ?? 0,
+            };
+        }, SCROLLER_TESTID);
+
+        if (snapshot.scrollTop === prevTop && snapshot.scrollHeight === prevHeight) {
+            stable += 1;
+        } else {
+            stable = 1;
+            prevTop = snapshot.scrollTop;
+            prevHeight = snapshot.scrollHeight;
+        }
+        return stable >= stableSamples;
+    }, {
+        timeout: timeoutMs,
+        intervals: [intervalMs],
+        message: '侧栏布局高度与滚动位置在超时内未收敛稳定',
+    }).toBe(true);
 }
 
 /**
@@ -259,8 +300,8 @@ async function setSideTranslation(page: Page, on: boolean): Promise<void> {
     );
     await clickSideTranslationWithoutPointer(page);
     await waitForHold(page, seqBefore, 8000).catch(() => undefined);
-    // 让 Virtuoso 把重测后的行高落定，避免把上一轮的余波算进本轮
-    await page.waitForTimeout(300);
+    // 等 Virtuoso 重测后的行高与滚动位置收敛，避免把上一轮的余波算进本轮
+    await waitForLayoutSettled(page, { stableSamples: 5, intervalMs: 60 });
 }
 
 /**
@@ -375,21 +416,20 @@ async function waitForScrollIdle(
 ): Promise<void> {
     let previous = Number.NaN;
     let stable = 0;
-    const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline) {
+    await expect.poll(async () => {
         const current = await readScrollTop(page);
         if (current === previous) {
             stable += 1;
-            if (stable >= stableSamples) {
-                return;
-            }
         } else {
-            stable = 0;
+            stable = 1;
             previous = current;
         }
-        await page.waitForTimeout(intervalMs);
-    }
-    throw new Error('侧栏滚动在超时内没有静稳，无法确定切换前起点');
+        return stable >= stableSamples;
+    }, {
+        timeout: 15_000,
+        intervals: [intervalMs],
+        message: '侧栏滚动在超时内没有静稳，无法确定切换前起点',
+    }).toBe(true);
 }
 
 /**
@@ -452,11 +492,12 @@ async function runRound(
     let appReportedHold: unknown = null;
     if (instrumentation === 'present') {
         appReportedHold = await waitForHold(page, seqBefore, 10_000).catch(() => null);
-    } else {
-        // 没有埋点就退化成定时等待：布局变化 + 收敛窗口给足时间
-        await page.waitForTimeout(1500);
     }
-    await page.waitForTimeout(150);
+    await waitForLayoutSettled(page, {
+        stableSamples: instrumentation === 'present' ? 4 : 8,
+        intervalMs: 50,
+        timeoutMs: 5_000,
+    });
 
     const after = await sampleScroll(page);
     const counts = instrumentation === 'present'

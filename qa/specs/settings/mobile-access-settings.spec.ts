@@ -88,14 +88,52 @@ async function readAccessUrl(page: Page): Promise<string> {
 }
 
 /** 若宿主网络限制本机访问局域网接口 IP，回退到回环地址探测同一端口服务。 */
-async function fetchServiceWithLoopbackFallback(rawUrl: string): Promise<Response> {
+async function fetchServiceWithLoopbackFallback(
+    rawUrl: string,
+    init?: RequestInit,
+): Promise<{ response: Response; resolvedUrl: URL }> {
+    const primaryUrl = new URL(rawUrl);
     try {
-        return await fetch(rawUrl);
+        return { response: await fetch(primaryUrl.toString(), init), resolvedUrl: primaryUrl };
     } catch {
         const loopback = new URL(rawUrl);
         loopback.hostname = '127.0.0.1';
-        return fetch(loopback.toString());
+        return { response: await fetch(loopback.toString(), init), resolvedUrl: loopback };
     }
+}
+
+/**
+ * 验证手机端 `?t=` 令牌入口的明文剥离安全契约：
+ * 1. 首次带令牌 GET 首页返回 302；
+ * 2. Location 响应头已彻底剥离 `t=` 参数；
+ * 3. Set-Cookie 种下带 HttpOnly 的 `cuminlang_mobile_token`；
+ * 4. 携带该 Cookie 访问剥离后的 Location 返回 200。
+ */
+async function verifyTokenEntryRedirect(rawUrl: string, expectedToken: string): Promise<void> {
+    const { response: entryResponse, resolvedUrl } = await fetchServiceWithLoopbackFallback(rawUrl, {
+        redirect: 'manual',
+    });
+    expect(entryResponse.status).toBe(302);
+
+    const location = entryResponse.headers.get('location');
+    expect(location).toBeTruthy();
+    expect(location ?? '').not.toMatch(/[?&]t=/);
+
+    const strippedUrl = new URL(location ?? '/', resolvedUrl);
+    expect(strippedUrl.searchParams.has('t')).toBe(false);
+
+    const setCookie = entryResponse.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain(`cuminlang_mobile_token=${encodeURIComponent(expectedToken)}`);
+    expect(setCookie).toMatch(/;\s*HttpOnly\b/i);
+
+    const cookiePair = setCookie.split(';')[0]?.trim() ?? '';
+    expect(cookiePair).toContain('cuminlang_mobile_token=');
+
+    const { response: followResponse } = await fetchServiceWithLoopbackFallback(strippedUrl.toString(), {
+        redirect: 'manual',
+        headers: { Cookie: cookiePair },
+    });
+    expect(followResponse.status).toBe(200);
 }
 
 test.describe('手机访问设置', () => {
@@ -137,12 +175,13 @@ test.describe('手机访问设置', () => {
         // 同一个地址去掉令牌就该进不去：这是这个功能的安全边界
         const withoutToken = new URL(accessUrl);
         withoutToken.searchParams.delete('t');
-        const anonymous = await fetchServiceWithLoopbackFallback(withoutToken.toString());
+        const { response: anonymous } = await fetchServiceWithLoopbackFallback(withoutToken.toString(), {
+            redirect: 'manual',
+        });
         expect(anonymous.status).toBe(401);
 
-        // 带令牌的地址则要能正常打开手机页
-        const authorized = await fetchServiceWithLoopbackFallback(accessUrl);
-        expect(authorized.status).toBe(200);
+        // 带令牌的地址应先 302 种下 HttpOnly Cookie 并剥离 ?t=，再凭 Cookie 200 进入手机页
+        await verifyTokenEntryRedirect(accessUrl, token ?? '');
 
         // 重进页面：启用状态与访问地址来自后端回读
         await settingsPage.reload(page.getByRole('switch', { name: ENABLE_SWITCH_NAME }));
@@ -170,11 +209,10 @@ test.describe('手机访问设置', () => {
         expect(newToken).toBeTruthy();
 
         // 旧地址要真的打不开了，而不只是界面上换了个字符串。
-        const stale = await fetchServiceWithLoopbackFallback(oldUrl);
+        const { response: stale } = await fetchServiceWithLoopbackFallback(oldUrl, { redirect: 'manual' });
         expect(stale.status).toBe(401);
 
-        const fresh = await fetchServiceWithLoopbackFallback(newUrl);
-        expect(fresh.status).toBe(200);
+        await verifyTokenEntryRedirect(newUrl, newToken ?? '');
     });
 
     test('关闭后不再展示访问地址', async ({ session, settingsPage, userDataDir }) => {

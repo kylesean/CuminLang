@@ -2,13 +2,21 @@ import { defineConfig } from '@playwright/test';
 import path from 'node:path';
 
 /**
+ * 可控并行度：默认 1 保持向后兼容；本地多核或 CI 可传 `QA_WORKERS=2` 跨 spec 文件并行加速
+ * （每条用例独占隔离 `userDataDir` 且手机访问端口支持自动退让）。
+ */
+const parsedWorkers = Number.parseInt(process.env.QA_WORKERS ?? '', 10);
+const workers = Number.isInteger(parsedWorkers) && parsedWorkers >= 1 ? parsedWorkers : 1;
+
+/**
  * QA 用例的 Playwright 配置（唯一入口）。
  *
  * 使用方式：
  * - `pnpm run test:e2e`：全部用例；
  * - `pnpm run test:e2e:smoke`：PR 门禁的 @smoke 子集；
- * - `pnpm exec playwright test -c qa/playwright.config.ts --list`：只列用例；
- * - `pnpm exec playwright test -c qa/playwright.config.ts qa/specs/player`：只跑某个目录。
+ * - `pnpm exec playwright test -c qa/playwright.config.ts --project=learning`：按领域运行；
+ * - `QA_WORKERS=2 pnpm run test:e2e`：启用受控并行执行；
+ * - `pnpm exec playwright test -c qa/playwright.config.ts --list`：只列用例。
  *
  * 说明：
  * - `testDir` 指向 `qa/specs`，所以 `src/` 与 `qa/specs` 之间没有任何文件系统巧合式依赖；
@@ -23,9 +31,15 @@ export default defineConfig({
     // playwright.packaged.config.ts 单独驱动；源构建全量不能顺手把它收进来，
     // 否则 fresh CI 会在没有打包产物时误报。
     testIgnore: '**/packaged/**',
-    // 每个用例都会真实启动一个 Electron 实例，串行执行避免窗口互相干扰
-    workers: 1,
+    workers,
+    // 单文件内用例保持串行（如手机访问连续探测默认端口），并行只发生在 spec 文件间
     fullyParallel: false,
+    projects: [
+        { name: 'app', testMatch: 'app/**/*.spec.ts' },
+        { name: 'player', testMatch: 'player/**/*.spec.ts' },
+        { name: 'learning', testMatch: 'learning/**/*.spec.ts' },
+        { name: 'settings', testMatch: 'settings/**/*.spec.ts' },
+    ],
     // 单条用例要启动真实 Electron；fixture 的 launch 超时是 120s，
     // 全局测试超时必须大于它，否则启动还在等、Playwright 先把用例判超时，
     // teardown 再去 close 一个尚未启动完的进程，错误归因会完全错位。

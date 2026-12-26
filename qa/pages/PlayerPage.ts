@@ -59,24 +59,24 @@ export class PlayerPage {
         await this.page.mouse.move(220, 220);
     }
 
-    /** 读取页面内 `<video>` 的实际就绪与时间推进状态。 */
+    /** 读取页面内 `<video>` 或 `<audio>` 的实际就绪与时间推进状态。 */
     public async readPlaybackState(): Promise<VideoPlaybackState> {
         return this.page.evaluate(() => {
-            const video = document.querySelector<HTMLVideoElement>('video');
-            if (!video) {
+            const media = document.querySelector<HTMLMediaElement>('video, audio');
+            if (!media) {
                 return { readyState: 0, paused: true, currentTime: 0, duration: 0, hasError: true };
             }
             return {
-                readyState: video.readyState,
-                paused: video.paused,
-                currentTime: video.currentTime,
-                duration: Number.isFinite(video.duration) ? video.duration : 0,
-                hasError: Boolean(video.error),
+                readyState: media.readyState,
+                paused: media.paused,
+                currentTime: media.currentTime,
+                duration: Number.isFinite(media.duration) ? media.duration : 0,
+                hasError: Boolean(media.error),
             };
         });
     }
 
-    /** 等待 `<video>` 元数据与画面帧真正就绪。 */
+    /** 等待媒体元素（视频或音频）元数据与首帧/缓冲真正就绪。 */
     public async waitUntilVideoReady(timeout = 20_000): Promise<void> {
         await expect.poll(async () => {
             const state = await this.readPlaybackState();

@@ -53,7 +53,14 @@ jobs:
           if-no-files-found: ignore
 
   packaged-e2e:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-latest }
+          - { name: windows-x64, os: windows-2022 }
+          - { name: macos-arm64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - name: Github checkout
@@ -69,7 +76,8 @@ jobs:
         env:
           SKIP_INSTALL_SIMPLE_GIT_HOOKS: '1'
         run: pnpm install --frozen-lockfile
-      - name: Install display and media tools
+      - name: Install display and media tools (Linux)
+        if: matrix.name == 'linux-x64'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
       - name: Cache runtime binaries
         uses: actions/cache@v4
@@ -84,15 +92,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: pnpm run download
-      - name: Package and smoke packaged app
+      - name: Package and smoke packaged app (Linux)
+        if: matrix.name == 'linux-x64'
         env:
           QA_ELECTRON_NO_SANDBOX: '1'
         run: xvfb-run -a pnpm run test:e2e:packaged
+      - name: Package and smoke packaged app (Windows / macOS)
+        if: matrix.name != 'linux-x64'
+        run: pnpm run test:e2e:packaged
       - name: Upload packaged evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-nightly-packaged-${{ github.run_id }}
+          name: e2e-nightly-packaged-${{ matrix.name }}-${{ github.run_id }}
           path: |
             qa/test-results-packaged/
             qa/playwright-report-packaged/
