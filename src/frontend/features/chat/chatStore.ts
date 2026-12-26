@@ -250,10 +250,42 @@ let sessionCreationToken = 0;
 let learningEntryInFlight = false;
 let learningCloseRequested = false;
 let learningRequestEpoch = 0;
-// 笔记持久化串行链：saveNoteSummary 的并发调用在此排队，防止后写者覆盖先写者。
+// 笔记与对话持久化统一串行链：saveNoteSummary / persistLatestMessages / resetConversationView
+// 全部在此排队并接受 noteContextEpoch 代际校验，防止并发 lost-update 与切句/重置跨句串写。
 let noteSaveChain: Promise<void> = Promise.resolve();
+let noteSavePending = 0;
 // 每次整体复位（clear / 切句进入）递增，防止 clear 后极短时间重开同句时旧队列任务穿透校验。
 let noteContextEpoch = 0;
+
+const enqueueNoteSave = (
+    capturedEpoch: number,
+    capturedHash: string,
+    capturedIndex: number,
+    task: (latest: ChatPanelState) => Promise<void>,
+    options?: { eagerWhenIdle?: boolean },
+): Promise<void> => {
+    const run = async (): Promise<void> => {
+        const latest = useChatPanel.getState();
+        // 排队期间已切句/清空（含清零后立即重开同句）：旧句/旧代际任务作废，不落盘。
+        if (
+            noteContextEpoch !== capturedEpoch
+            || latest.anchorIndex !== capturedIndex
+            || latest.anchorFileHash !== capturedHash
+        ) {
+            return;
+        }
+        await task(latest);
+    };
+    noteSavePending += 1;
+    const finalize = () => {
+        noteSavePending = Math.max(0, noteSavePending - 1);
+    };
+    const current = (options?.eagerWhenIdle && noteSavePending === 1)
+        ? run().finally(finalize)
+        : noteSaveChain.then(run, run).finally(finalize);
+    noteSaveChain = current;
+    return current;
+};
 
 const startSessionForTopic = async (
     text: string,
@@ -592,20 +624,31 @@ const useChatPanel = create(
                 && snapshot.anchorIndex !== null
                 && snapshot.anchorFileHash
             ) {
-                const sentenceKey = buildSentenceStudyKey(snapshot.anchorFileHash, snapshot.anchorIndex);
-                Promise.resolve(
-                    chatApi.saveStudyNote?.({
-                        sentenceKey,
-                        videoId,
-                        fileHash: snapshot.anchorFileHash,
-                        sentenceIndex: snapshot.anchorIndex,
-                        originalText: snapshot.topicText,
-                        messages: [],
-                        presetId: snapshot.activePresetId,
-                    }),
-                ).catch((error) => {
-                    chatLogger.warn('failed to clear persisted chat messages', { error });
-                });
+                const anchorFileHash = snapshot.anchorFileHash;
+                const anchorIndex = snapshot.anchorIndex;
+                const capturedNoteEpoch = noteContextEpoch;
+                const sentenceKey = buildSentenceStudyKey(anchorFileHash, anchorIndex);
+                void enqueueNoteSave(
+                    capturedNoteEpoch,
+                    anchorFileHash,
+                    anchorIndex,
+                    async (latest) => {
+                        try {
+                            await chatApi.saveStudyNote?.({
+                                sentenceKey,
+                                videoId,
+                                fileHash: anchorFileHash,
+                                sentenceIndex: anchorIndex,
+                                originalText: latest.topicText,
+                                messages: [],
+                                presetId: latest.activePresetId,
+                            });
+                        } catch (error) {
+                            chatLogger.warn('failed to clear persisted chat messages', { error });
+                        }
+                    },
+                    { eagerWhenIdle: true },
+                );
 
                 const anchorSentence = usePlayer.getState().sentences.find(
                     (s) => s.index === snapshot.anchorIndex && s.fileHash === snapshot.anchorFileHash,
@@ -685,41 +728,33 @@ const useChatPanel = create(
             const capturedAnchorFileHash = state.anchorFileHash;
             const capturedAnchorIndex = state.anchorIndex;
             const capturedNoteContextEpoch = noteContextEpoch;
-            const runPersist = async (): Promise<void> => {
-                const latest = get();
-                // 排队期间已切句/清空（含清零后立即重开同句）：旧句/旧代际任务作废，不落盘。
-                if (
-                    noteContextEpoch !== capturedNoteContextEpoch
-                    || latest.anchorIndex !== capturedAnchorIndex
-                    || latest.anchorFileHash !== capturedAnchorFileHash
-                ) {
-                    return;
-                }
-                const nextSummary = summary !== undefined ? summary : latest.noteSummary;
-                set({ noteSaving: true });
-                try {
-                    await chatApi.saveStudyNote({
-                        sentenceKey: buildSentenceStudyKey(latest.anchorFileHash ?? '', latest.anchorIndex ?? 0),
-                        videoId,
-                        fileHash: latest.anchorFileHash ?? '',
-                        sentenceIndex: latest.anchorIndex ?? 0,
-                        originalText: latest.topicText,
-                        noteSummary: nextSummary,
-                        presetId: latest.activePresetId,
-                    });
-                } catch (error) {
-                    chatLogger.error('failed to save sentence study note', { error });
-                } finally {
-                    set({ noteSaving: false });
-                }
-            };
             // 并发保存（blur 与「收为收获」同时触发）到达顺序不确定，后写者覆盖
             // 先写者内容（lost-update）。串行排队而非早退丢弃：早退会让较新的待存
             // 文本永不上盘，排队则保证每次保存都能读到执行时刻的最新文本。
-            const previous = noteSaveChain;
-            const current = previous.then(runPersist, runPersist);
-            noteSaveChain = current;
-            return current;
+            return enqueueNoteSave(
+                capturedNoteContextEpoch,
+                capturedAnchorFileHash,
+                capturedAnchorIndex,
+                async (latest) => {
+                    const nextSummary = summary !== undefined ? summary : latest.noteSummary;
+                    set({ noteSaving: true });
+                    try {
+                        await chatApi.saveStudyNote({
+                            sentenceKey: buildSentenceStudyKey(capturedAnchorFileHash, capturedAnchorIndex),
+                            videoId,
+                            fileHash: capturedAnchorFileHash,
+                            sentenceIndex: capturedAnchorIndex,
+                            originalText: latest.topicText,
+                            noteSummary: nextSummary,
+                            presetId: latest.activePresetId,
+                        });
+                    } catch (error) {
+                        chatLogger.error('failed to save sentence study note', { error });
+                    } finally {
+                        set({ noteSaving: false });
+                    }
+                },
+            );
         },
         appendToNoteSummary: async (snippet: string) => {
             const clean = snippet.trim();
@@ -732,24 +767,41 @@ const useChatPanel = create(
             });
             await get().saveNoteSummary();
         },
-        persistLatestMessages: async (messages: PersistedChatMessage[]) => {
+        persistLatestMessages: (messages: PersistedChatMessage[]): Promise<void> => {
             const state = get();
             const videoId = usePlaybackSession.getState().videoId;
-            if (!videoId || state.anchorIndex === null || !state.anchorFileHash) return;
-            set({ restoredMessages: messages });
-            try {
-                await chatApi.saveStudyNote({
-                    sentenceKey: buildSentenceStudyKey(state.anchorFileHash, state.anchorIndex),
-                    videoId,
-                    fileHash: state.anchorFileHash,
-                    sentenceIndex: state.anchorIndex,
-                    originalText: state.topicText,
-                    messages,
-                    presetId: state.activePresetId,
-                });
-            } catch (error) {
-                chatLogger.warn('failed to persist chat messages from renderer', { error });
+            if (!videoId || state.anchorIndex === null || !state.anchorFileHash) {
+                return Promise.resolve();
             }
+            const capturedHash = state.anchorFileHash;
+            const capturedIndex = state.anchorIndex;
+            const capturedNoteEpoch = noteContextEpoch;
+            const capturedConversationEpoch = state.conversationEpoch;
+            set({ restoredMessages: messages });
+            return enqueueNoteSave(
+                capturedNoteEpoch,
+                capturedHash,
+                capturedIndex,
+                async (latest) => {
+                    // 排队期间重置了对话轮次：旧轮次消息不得在重置后再落盘
+                    if (latest.conversationEpoch !== capturedConversationEpoch) {
+                        return;
+                    }
+                    try {
+                        await chatApi.saveStudyNote({
+                            sentenceKey: buildSentenceStudyKey(capturedHash, capturedIndex),
+                            videoId,
+                            fileHash: capturedHash,
+                            sentenceIndex: capturedIndex,
+                            originalText: latest.topicText,
+                            messages,
+                            presetId: latest.activePresetId,
+                        });
+                    } catch (error) {
+                        chatLogger.warn('failed to persist chat messages from renderer', { error });
+                    }
+                },
+            );
         },
         loadPresets: async () => {
             try {

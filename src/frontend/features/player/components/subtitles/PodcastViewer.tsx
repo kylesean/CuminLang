@@ -6,6 +6,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { cn } from '@/frontend/lib/utils';
 import useLayout from '@/frontend/app/stores/layoutStore';
 import { usePlayer } from '@/frontend/features/player/playerStore';
+import { useExactPlayTime } from '@/frontend/features/player/playbackClock';
 import { usePlayerUi } from '@/frontend/features/player/playerUiStore';
 import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
 import type { Sentence } from '@/common/types/SentenceC';
@@ -67,7 +68,7 @@ const PodcastSentenceProgressBar = memo(function PodcastSentenceProgressBar({
     startTime: number;
     endTime: number;
 }) {
-    const playTime = usePlayer((s) => s.internal.exactPlayTime);
+    const playTime = useExactPlayTime();
     const safeStart = Number.isFinite(startTime) ? startTime : 0;
     const safeEnd = Number.isFinite(endTime) ? endTime : safeStart;
     const span = Math.max(safeEnd - safeStart, 0.25);

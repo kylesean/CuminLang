@@ -5,11 +5,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { twJoin } from 'tailwind-merge';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { ArrowUpToLine, AudioLines, Play, X } from 'lucide-react';
+import { ArrowUpToLine, Play } from 'lucide-react';
 import SideSentence from '../SideSentence';
 import ArticleBlock from './ArticleBlock';
 import { TranscriptToolbar } from './TranscriptToolbar';
 import { TranscriptSearchBar } from './TranscriptSearchBar';
+import { TranscriptStatusBanners } from './TranscriptStatusBanners';
+import { useTranscriptSearch } from '../hooks/useTranscriptSearch';
 import { groupSentencesIntoParagraphs, type SentenceBlock } from '@/frontend/features/player/lib/sentence-grouping';
 import { selectSceneDividers, type SceneBoundary } from '@/common/learning/sceneSegmentation';
 import { useSceneBoundaries } from '@/frontend/features/player/hooks/useSceneBoundaries';
@@ -28,7 +30,6 @@ import {
 import useBoundary from '@/frontend/features/player/hooks/useBoundary';
 import useChatPanel from '@/frontend/features/chat/chatStore';
 import useSetting from '@/frontend/features/settings/settingsStore';
-import useTranslation, { EMPTY_TRANSLATIONS } from '@/frontend/features/player/translationStore';
 import { exitOverlayView } from '@/frontend/features/player/lib/player-view-controller';
 import type { Sentence } from '@/common/types/SentenceC';
 import { splitWords, isWordToken, cleanWord } from '@/common/utils/subtitle';
@@ -179,14 +180,6 @@ export default function Subtitle() {
     }, []);
     useSideTranslationHold(getScroller);
 
-    const [isSearchOpen, setIsSearchOpen] = useState(false);
-    const [searchQuery, setSearchQuery] = useState('');
-    /**
-     * 用户显式导航过的匹配项（上下条/Enter）。
-     * 记录它所属的搜索词：词未变时钉住选择，词变了则自动回落到「距当前播放位置最近」的匹配。
-     */
-    const [pinnedMatch, setPinnedMatch] = useState<{ query: string; index: number }>({ query: '', index: -1 });
-    const searchInputRef = useRef<HTMLInputElement>(null);
     const virtuosoHandleRef = useRef<VirtuosoHandle | null>(null);
     const activeBlockRef = useRef<HTMLDivElement | null>(null);
     /**
@@ -195,14 +188,11 @@ export default function Subtitle() {
      */
     const [vocabularyFilter, setVocabularyFilter] = useState<TranscriptVocabularyFilter>('all');
 
-    // 切换视频时重置搜索词、置顶匹配与词汇筛选，避免上一个视频的过滤条件藏住新字幕
+    // 切换视频时重置词汇筛选，避免上一个视频的过滤条件藏住新字幕
     const prevVideoIdRef = useRef<string | null>(activeVideoId);
     useEffect(() => {
         if (prevVideoIdRef.current !== activeVideoId) {
             prevVideoIdRef.current = activeVideoId;
-            setIsSearchOpen(false);
-            setSearchQuery('');
-            setPinnedMatch({ query: '', index: -1 });
             setVocabularyFilter('all');
         }
     }, [activeVideoId]);
@@ -270,13 +260,6 @@ export default function Subtitle() {
         syncIntoView(currentListPosition);
     }, [transcriptViewMode, currentListPosition, syncIntoView]);
 
-    // 搜索进行中才订阅整张译文表（全文匹配需要）；未搜索时退化为稳定空引用，
-    // 避免流式翻译的每一批译文到达都触发本组件与全部可见行重渲染。
-    const searchActive = isSearchOpen && searchQuery.trim() !== '';
-    const translations = useTranslation((state) =>
-        searchActive ? state.translations : EMPTY_TRANSLATIONS,
-    );
-
     const sceneDividerIndexSet = useMemo(
         () => new Set(sceneDividersByIndex.keys()),
         [sceneDividersByIndex],
@@ -286,46 +269,6 @@ export default function Subtitle() {
         () => groupSentencesIntoParagraphs(displaySentences, { sceneDividerIndices: sceneDividerIndexSet }),
         [displaySentences, sceneDividerIndexSet],
     );
-
-    const matchedSentenceIndices = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return [];
-        const res: number[] = [];
-        for (let i = 0; i < displaySentences.length; i++) {
-            const s = displaySentences[i];
-            const textMatch = s.text && s.text.toLowerCase().includes(q);
-            const zhMatch = s.textZH && s.textZH.toLowerCase().includes(q);
-            const dynamicZh = s.translationKey ? translations.get(s.translationKey) : '';
-            const dynamicMatch = dynamicZh && dynamicZh.toLowerCase().includes(q);
-            if (textMatch || zhMatch || dynamicMatch) {
-                res.push(i);
-            }
-        }
-        return res;
-    }, [displaySentences, searchQuery, translations]);
-
-    /** 未被显式导航时，默认选中距离当前播放位置最近的匹配项。 */
-    const autoMatchIndex = useMemo(() => {
-        if (matchedSentenceIndices.length === 0) return -1;
-        const closest = matchedSentenceIndices.findIndex((idx) => idx >= currentListPosition);
-        return closest >= 0 ? closest : 0;
-    }, [matchedSentenceIndices, currentListPosition]);
-
-    const safeMatchIndex = useMemo(() => {
-        if (matchedSentenceIndices.length === 0) return -1;
-        const pinned = pinnedMatch.query === searchQuery ? pinnedMatch.index : autoMatchIndex;
-        if (pinned >= 0 && pinned < matchedSentenceIndices.length) {
-            return pinned;
-        }
-        return 0;
-    }, [pinnedMatch, searchQuery, autoMatchIndex, matchedSentenceIndices]);
-
-    const activeMatchedSentenceIndex = useMemo(() => {
-        if (safeMatchIndex >= 0 && safeMatchIndex < matchedSentenceIndices.length) {
-            return displaySentences[matchedSentenceIndices[safeMatchIndex]]?.index ?? -1;
-        }
-        return -1;
-    }, [safeMatchIndex, matchedSentenceIndices, displaySentences]);
 
     const blockIndexBySentenceKey = useMemo(() => {
         const indexMap = new Map<string, number>();
@@ -426,80 +369,29 @@ export default function Subtitle() {
         }
     }, [displaySentences, transcriptViewMode, blockIndexBySentenceKey, scrollArticleTo]);
 
-    const handleSearchChange = (val: string) => {
-        setSearchQuery(val);
-    };
-
-    /**
-     * 搜索词变化时选中距离当前播放位置最近的匹配项并滚动过去。
-     * 匹配扫描只由 matchedSentenceIndices 这一份 memo 负责（此前在这里重复扫一遍）；
-     * 同一搜索词下 matchedSentenceIndices 因译文到达等再变化时保持用户当前导航位置，不重置选中。
-     */
-    const lastSearchQueryRef = useRef('');
-    useEffect(() => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q || q === lastSearchQueryRef.current) {
-            return;
-        }
-        lastSearchQueryRef.current = q;
-        if (matchedSentenceIndices.length === 0 || safeMatchIndex < 0) {
-            return;
-        }
-        // 仅滚动定位（副作用），选中项由 autoMatchIndex/safeMatchIndex 派生，无需在此 setState
-        scrollToMatch(matchedSentenceIndices[safeMatchIndex], false);
-    }, [searchQuery, matchedSentenceIndices, safeMatchIndex, scrollToMatch]);
-
-    const handleNextMatch = useCallback(() => {
-        if (matchedSentenceIndices.length === 0) return;
-        const current = safeMatchIndex >= 0 ? safeMatchIndex : 0;
-        const nextIdx = (current + 1) % matchedSentenceIndices.length;
-        setPinnedMatch({ query: searchQuery, index: nextIdx });
-        scrollToMatch(matchedSentenceIndices[nextIdx], true);
-    }, [matchedSentenceIndices, safeMatchIndex, searchQuery, scrollToMatch]);
-
-    const handlePrevMatch = useCallback(() => {
-        if (matchedSentenceIndices.length === 0) return;
-        const current = safeMatchIndex >= 0 ? safeMatchIndex : 0;
-        const prevIdx = (current - 1 + matchedSentenceIndices.length) % matchedSentenceIndices.length;
-        setPinnedMatch({ query: searchQuery, index: prevIdx });
-        scrollToMatch(matchedSentenceIndices[prevIdx], true);
-    }, [matchedSentenceIndices, safeMatchIndex, searchQuery, scrollToMatch]);
-
-    const handleCloseSearch = () => {
-        setIsSearchOpen(false);
-        setSearchQuery('');
-        setPinnedMatch({ query: '', index: -1 });
-    };
-
-    /** 搜索栏挂载后聚焦并全选：由 isSearchOpen 驱动，替代散落的 setTimeout 魔法延迟。 */
-    useEffect(() => {
-        if (isSearchOpen) {
-            searchInputRef.current?.focus();
-            searchInputRef.current?.select();
-        }
-    }, [isSearchOpen]);
-
-    const toggleSearch = () => {
-        if (isSearchOpen) {
-            handleCloseSearch();
-        } else {
-            setIsSearchOpen(true);
-        }
-    };
+    const {
+        isSearchOpen,
+        searchQuery,
+        searchInputRef,
+        matchCount,
+        safeMatchIndex,
+        activeMatchedSentenceIndex,
+        handleSearchChange,
+        handleNextMatch,
+        handlePrevMatch,
+        handleCloseSearch,
+        toggleSearch,
+    } = useTranscriptSearch({
+        activeVideoId,
+        showTranscript,
+        displaySentences,
+        currentListPosition,
+        onScrollToMatch: scrollToMatch,
+    });
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && (e.key === 'f' || e.key === 'F')) {
-                if (!showTranscript) return;
-                const active = document.activeElement;
-                if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || (active as HTMLElement).isContentEditable)) {
-                    if (active !== searchInputRef.current) {
-                        return;
-                    }
-                }
-                e.preventDefault();
-                setIsSearchOpen(true);
-            } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+            if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
                 if (!showTranscript || transcriptEditing.editingSentenceKey !== null || !transcriptEditing.canUndo) {
                     return;
                 }
@@ -509,15 +401,11 @@ export default function Subtitle() {
                 }
                 e.preventDefault();
                 void transcriptEditing.undoLastEdit();
-            } else if (e.key === 'Escape' && isSearchOpen) {
-                e.preventDefault();
-                e.stopPropagation();
-                handleCloseSearch();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [showTranscript, isSearchOpen, transcriptEditing]);
+    }, [showTranscript, transcriptEditing]);
 
     useEffect(() => {
         return () => {
@@ -900,7 +788,7 @@ export default function Subtitle() {
                 <TranscriptSearchBar
                     inputRef={searchInputRef}
                     query={searchQuery}
-                    matchCount={matchedSentenceIndices.length}
+                    matchCount={matchCount}
                     activeMatchIndex={safeMatchIndex}
                     onQueryChange={handleSearchChange}
                     onPrevMatch={handlePrevMatch}
@@ -909,91 +797,28 @@ export default function Subtitle() {
                 />
             )}
 
-            {showAutoAsrHint && (
-                <div
-                    className="shrink-0 px-3 py-1.5 border-b border-border/40 bg-muted/40 flex items-center justify-between gap-2 text-metadata"
-                    data-testid="transcript-auto-asr-hint"
-                >
-                    <span className="min-w-0 flex-1 text-secondary truncate">
-                        {trackActions.isGenerating
-                            ? (trackActions.generationProgress ?? t('subtitleGeneration.running'))
-                            /* 文案必须按「当前轨的真实来源」分流：
-                               作者轨也可能带 timing_anomaly，此时说成「平台自动字幕」是错的。 */
-                            : trackActions.subtitleOrigin === 'auto_asr'
-                                ? (trackActions.localAsrTrack
-                                    ? t('subtitleOrigin.autoAsrWithLocalReady')
-                                    : t('subtitleOrigin.autoAsrHint'))
-                                : (trackActions.localAsrTrack
-                                    ? t('subtitleOrigin.timingAnomalyWithLocalReady')
-                                    : t('subtitleOrigin.timingAnomalyHint'))}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                        {trackActions.isGenerating ? (
-                            <button
-                                type="button"
-                                disabled={trackActions.cancelling || trackActions.taskId === undefined}
-                                onClick={() => { void trackActions.cancelGeneration(); }}
-                                className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-secondary hover:text-primary hover:bg-muted/80 transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                                {t('subtitleGeneration.cancel')}
-                            </button>
-                        ) : trackActions.localAsrTrack ? (
-                            <button
-                                type="button"
-                                disabled={trackActions.switchingTrack}
-                                onClick={() => { void trackActions.switchTrack(trackActions.localAsrTrack!.path); }}
-                                className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-medium text-accent hover:bg-accent-muted/20 transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                                <AudioLines className="h-3.5 w-3.5 shrink-0" />
-                                <span>{t('subtitleOrigin.switchToLocal')}</span>
-                            </button>
-                        ) : (
-                            <button
-                                type="button"
-                                onClick={() => { void trackActions.regenerateLocalSubtitle(); }}
-                                className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-medium text-accent hover:bg-accent-muted/20 transition-colors cursor-pointer"
-                            >
-                                <AudioLines className="h-3.5 w-3.5 shrink-0" />
-                                <span>{t('subtitleOrigin.regenerate')}</span>
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={trackActions.dismissOriginHint}
-                            aria-label={t('subtitleOrigin.dismissHint')}
-                            className="p-0.5 rounded text-secondary hover:text-primary hover:bg-muted/80 transition-colors cursor-pointer"
-                        >
-                            <X className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {/*
-              筛选生效时给出可撤销的状态条：文稿突然变短却没有解释，用户会以为
-              字幕丢了。条上直接写明筛掉了多少句，并保留一键回到全部。
-            */}
-            {vocabularyFilter !== 'all' && (
-                <div
-                    className="shrink-0 px-3 py-1.5 border-b border-border/40 bg-accent-muted/10 flex items-center justify-between gap-2 text-metadata"
-                    data-testid="transcript-vocabulary-filter-active"
-                >
-                    <span className="text-secondary truncate">
-                        {t('transcriptVocabulary.filteringHint', {
-                            shown: displaySentences.length,
-                            total: subtitle.length,
-                            defaultValue: '只显示 {{shown}} / {{total}} 句',
-                        })}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => setVocabularyFilter('all')}
-                        className="shrink-0 rounded px-1.5 py-0.5 text-accent hover:bg-accent-muted/20 transition-colors cursor-pointer"
-                    >
-                        {t('transcriptVocabulary.clearFilter', { defaultValue: '显示全部' })}
-                    </button>
-                </div>
-            )}
+            <TranscriptStatusBanners
+                showAutoAsrHint={showAutoAsrHint}
+                subtitleOrigin={trackActions.subtitleOrigin}
+                isGenerating={trackActions.isGenerating}
+                generationProgress={trackActions.generationProgress}
+                cancelling={trackActions.cancelling}
+                hasActiveTask={trackActions.taskId !== undefined}
+                hasLocalAsrTrack={Boolean(trackActions.localAsrTrack)}
+                switchingTrack={trackActions.switchingTrack}
+                onCancelGeneration={() => { void trackActions.cancelGeneration(); }}
+                onSwitchToLocalAsr={() => {
+                    if (trackActions.localAsrTrack) {
+                        void trackActions.switchTrack(trackActions.localAsrTrack.path);
+                    }
+                }}
+                onRegenerateLocalSubtitle={() => { void trackActions.regenerateLocalSubtitle(); }}
+                onDismissOriginHint={trackActions.dismissOriginHint}
+                vocabularyFilter={vocabularyFilter}
+                shownSentenceCount={displaySentences.length}
+                totalSentenceCount={subtitle.length}
+                onClearVocabularyFilter={() => setVocabularyFilter('all')}
+            />
 
             <div className="flex-1 min-h-0 relative">
                 {/*

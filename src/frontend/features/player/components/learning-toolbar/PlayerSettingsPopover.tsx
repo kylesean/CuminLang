@@ -315,7 +315,7 @@ export default function PlayerSettingsPopover({
                         >
                             <span className="flex items-center gap-1.5">
                                 <Settings2 className="h-3.5 w-3.5 text-secondary group-hover:text-primary transition-colors" />
-                                <span>{t('controlBox.allSettings', { defaultValue: '全部播放设置' })}</span>
+                                <span>{t('controlBox.allSettings', { defaultValue: '外观与界面设置' })}</span>
                             </span>
                             <ChevronRight className="h-3.5 w-3.5 text-secondary group-hover:text-primary transition-colors" />
                         </button>
@@ -469,7 +469,7 @@ export default function PlayerSettingsPopover({
                                 if (!fileHash) return;
                                 void playerApi.deleteTimestampAdjustment(fileHash).then(() => {
                                     usePlaybackSession.getState().reloadSubtitles();
-                                    toast(t('clearAdjust.done'), { icon: '👏' });
+                                    toast.success(t('clearAdjust.done'));
                                 });
                             }}
                         />

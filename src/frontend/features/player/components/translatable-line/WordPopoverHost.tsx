@@ -142,6 +142,16 @@ export const WordPopoverHost: React.FC = () => {
     const [updatingStatusPopKey, setUpdatingStatusPopKey] = useState<string | null>(null);
     const [optimisticSaved, setOptimisticSaved] = useState<{ popKey: string; version: number } | null>(null);
     const [optimisticStatusState, setOptimisticStatusState] = useState<{ popKey: string; status: WordStatus } | null>(null);
+    const [prevOpen, setPrevOpen] = useState(open);
+
+    // 浮层关闭时清理乐观态，避免同一词卡下次打开残留上次本地覆盖值
+    if (open !== prevOpen) {
+        setPrevOpen(open);
+        if (!open) {
+            setOptimisticSaved(null);
+            setOptimisticStatusState(null);
+        }
+    }
 
     const guidanceRaw = useSetting((state) => state.values.get('player.vocabularyGuidance'));
     const pauseOnWordHover = useSetting((state) => state.values.get('player.pauseOnWordHover')) === 'true';
@@ -387,16 +397,8 @@ export const WordPopoverHost: React.FC = () => {
     const role = useRole(context, { role: 'dialog' });
     const { getFloatingProps } = useInteractions([hover, dismiss, role]);
 
-    // 弹窗打开时暂停播放并记录 open/hover 遭遇事件
-    useEffect(() => {
-        if (!open || !target || !cleanWord) {
-            return;
-        }
-        const action = mode === 'hover' ? 'hover' : 'open';
-        if (action === 'hover' && !shouldRecordEncounter('hover', `${cleanWord}:${sentenceHash ?? ''}`)) {
-            return;
-        }
-        if (action === 'open' && !shouldRecordEncounter('open', cleanWord)) {
+    const recordEncounter = useCallback((action: 'hover' | 'open' | 'save' | 'known' | 'ignore') => {
+        if (!cleanWord) {
             return;
         }
         const session = usePlaybackSession.getState();
@@ -413,12 +415,28 @@ export const WordPopoverHost: React.FC = () => {
             sentenceHash,
             context: sentenceText,
         });
-    }, [cleanWord, mode, open, sentenceHash, sentenceIndex, sentenceText, target]);
+    }, [cleanWord, sentenceHash, sentenceIndex, sentenceText]);
+
+    // 弹窗打开时暂停播放并记录 open/hover 遭遇事件
+    useEffect(() => {
+        if (!open || !target || !cleanWord) {
+            return;
+        }
+        const action = mode === 'hover' ? 'hover' : 'open';
+        if (action === 'hover' && !shouldRecordEncounter('hover', `${cleanWord}:${sentenceHash ?? ''}`)) {
+            return;
+        }
+        if (action === 'open' && !shouldRecordEncounter('open', cleanWord)) {
+            return;
+        }
+        recordEncounter(action);
+    }, [cleanWord, mode, open, recordEncounter, sentenceHash, target]);
 
     const dictionaryEntry = useDictionaryStream((state) => (
         original ? state.getActiveEntry(original, sentenceText) : undefined
     ));
     const shouldFetch = open && Boolean(target) && Boolean(original);
+    const proactiveGuidance = isProactiveGuidance(vocabularyGuidance);
 
     const { data: wordMemory } = useSWR(
         shouldFetch && cleanWord ? ['vocabulary/word-memory', cleanWord] : null,
@@ -430,17 +448,17 @@ export const WordPopoverHost: React.FC = () => {
     );
 
     const { data: contextPack } = useSWR(
-        shouldFetch && sentenceText && target?.kind === 'word'
+        shouldFetch && proactiveGuidance && sentenceText && target?.kind === 'word'
             ? contextPackKey(
                 { fileHash: sentenceHash ?? '', index: sentenceIndex ?? 0, text: sentenceText },
-                isProactiveGuidance(vocabularyGuidance) ? vocabularyGuidance : 'calm',
+                vocabularyGuidance,
             )
             : null,
         () => videoLearningApi.contextPack({
             text: sentenceText ?? '',
             fileHash: sentenceHash,
             sentenceIndex,
-            guidance: isProactiveGuidance(vocabularyGuidance) ? vocabularyGuidance : 'calm',
+            guidance: vocabularyGuidance,
         }),
         {
             revalidateOnFocus: false,
@@ -583,20 +601,7 @@ export const WordPopoverHost: React.FC = () => {
                     popKey: activePopKey,
                     version: useVocabularyStore.getState().version,
                 });
-                const session = usePlaybackSession.getState();
-                const sessionSrtHash = session.srtHash;
-                const sentenceFileHash = sentenceHash ? sentenceHash.split(':')[0] || undefined : undefined;
-                const isSameSessionSubtitle = !sentenceFileHash
-                    || (sessionSrtHash !== null && sessionSrtHash.length > 0 && (sentenceFileHash === sessionSrtHash || Boolean(sentenceHash?.startsWith(sessionSrtHash))));
-                void videoLearningApi.recordWordEncounter({
-                    word: cleanWord,
-                    action: 'save',
-                    videoId: isSameSessionSubtitle ? (session.videoId ?? undefined) : undefined,
-                    fileHash: (isSameSessionSubtitle ? sessionSrtHash : sentenceFileHash) || sentenceFileHash || sessionSrtHash || undefined,
-                    sentenceIndex,
-                    sentenceHash,
-                    context: sentenceText,
-                });
+                recordEncounter('save');
             } else {
                 toast.error(result.error || t('favoriteWordFailed'));
             }
@@ -606,7 +611,7 @@ export const WordPopoverHost: React.FC = () => {
         } finally {
             setFavoritingPopKey((prev) => (prev === activePopKey ? null : prev));
         }
-    }, [cleanWord, dictionaryResponse, effectiveFavorited, favoritingPopKey, getBaseWord, original, removeVocabularyWords, sentenceHash, sentenceIndex, sentenceText, setWordStatus, t, target]);
+    }, [cleanWord, dictionaryResponse, effectiveFavorited, favoritingPopKey, getBaseWord, original, recordEncounter, removeVocabularyWords, setWordStatus, t, target]);
 
     const handleStatusChange = useCallback(async (next: WordStatus) => {
         if (!target || updatingStatusPopKey === target.popKey) return;
@@ -618,20 +623,7 @@ export const WordPopoverHost: React.FC = () => {
             if (result.success) {
                 setWordStatus(cleanWord, nextTarget);
                 setOptimisticStatusState({ popKey: activePopKey, status: nextTarget });
-                const session = usePlaybackSession.getState();
-                const sessionSrtHash = session.srtHash;
-                const sentenceFileHash = sentenceHash ? sentenceHash.split(':')[0] || undefined : undefined;
-                const isSameSessionSubtitle = !sentenceFileHash
-                    || (sessionSrtHash !== null && sessionSrtHash.length > 0 && (sentenceFileHash === sessionSrtHash || Boolean(sentenceHash?.startsWith(sessionSrtHash))));
-                void videoLearningApi.recordWordEncounter({
-                    word: cleanWord,
-                    action: nextTarget === 'known' ? 'known' : nextTarget === 'ignored' ? 'ignore' : 'save',
-                    videoId: isSameSessionSubtitle ? (session.videoId ?? undefined) : undefined,
-                    fileHash: (isSameSessionSubtitle ? sessionSrtHash : sentenceFileHash) || sentenceFileHash || sessionSrtHash || undefined,
-                    sentenceIndex,
-                    sentenceHash,
-                    context: sentenceText,
-                });
+                recordEncounter(nextTarget === 'known' ? 'known' : nextTarget === 'ignored' ? 'ignore' : 'save');
             } else {
                 toast.error(result.error || t('wordStateUpdateFailed'));
             }
@@ -641,7 +633,7 @@ export const WordPopoverHost: React.FC = () => {
         } finally {
             setUpdatingStatusPopKey((prev) => (prev === activePopKey ? null : prev));
         }
-    }, [cleanWord, effectiveWordStatus, sentenceHash, sentenceIndex, sentenceText, setWordStatus, t, target, updatingStatusPopKey]);
+    }, [cleanWord, effectiveWordStatus, recordEncounter, setWordStatus, t, target, updatingStatusPopKey]);
 
     // 划词短语弹出时自动提供可选短语朗读能力（点击收藏等仍不阻塞）
     useEffect(() => {

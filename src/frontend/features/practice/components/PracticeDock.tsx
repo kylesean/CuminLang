@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/refs -- Astryx usePopover 把 triggerRef/triggerProps/render 作为渲染期 API 返回，会被 refs 规则误判 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'react-hot-toast';
@@ -34,7 +33,6 @@ import { cn } from '@/frontend/lib/utils';
 import { getRendererLogger } from '@/frontend/log/simple-logger';
 import { isApplePlatform, isInteractiveTarget, isTextEntryTarget } from '@/frontend/lib/keyboard';
 import { createBoostedAudio, useAudioVolume } from '@/frontend/infrastructure/audio/audioVolume';
-import { usePopover } from '@astryxdesign/core/Popover';
 import { CONTROL_POPOVER_PANEL } from '@/frontend/features/player/components/ControlPopover';
 import { settingsApi } from '@/frontend/features/settings/settingsApi';
 import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
@@ -57,6 +55,7 @@ import {
 } from '../practiceUnit';
 import { recordPracticeWordEvidence } from '../practiceWordEvidence';
 import BlindDictation from './BlindDictation';
+import PracticePopoverButton from './PracticePopoverButton';
 import ShadowingStudio from './ShadowingStudio';
 import type { RhythmTrendVO } from '@/common/learning/rhythmTrend';
 import { describeAsrFailure } from '@/common/utils/practice/asr-error';
@@ -212,24 +211,8 @@ export default function PracticeDock() {
     const [autoFlowRequest, setAutoFlowRequest] = useState<{ unitKey: string; nonce: number } | null>(null);
     const autoFlowSeqRef = useRef(0);
     const lastStartedClipUnitKeyRef = useRef<string | null>(null);
-    const filterPopover = usePopover({
-        className: cn('w-48 p-1.5', CONTROL_POPOVER_PANEL),
-        hasSurface: false,
-        isModal: false,
-        dialogLabel: t('filter.title', { defaultValue: '句子筛选' }),
-    });
-    const historyPopover = usePopover({
-        className: cn('w-64 p-2', CONTROL_POPOVER_PANEL),
-        hasSurface: false,
-        isModal: false,
-        dialogLabel: t('result.history'),
-    });
-    const volumePopover = usePopover({
-        className: cn('w-60 p-3', CONTROL_POPOVER_PANEL),
-        hasSurface: false,
-        isModal: false,
-        dialogLabel: t('panel.recordingGain', { defaultValue: '我的录音回放增益' }),
-    });
+    const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+    const [historyPopoverOpen, setHistoryPopoverOpen] = useState(false);
     const recordingGain = useAudioVolume((s) => s.recordingGain);
     const setRecordingGain = useAudioVolume((s) => s.setRecordingGain);
 
@@ -546,7 +529,7 @@ export default function PracticeDock() {
             const isInteractive = isInteractiveTarget(target);
 
             if (e.key === 'Escape') {
-                if (useWordPopoverStore.getState().open || filterPopover.isOpen || historyPopover.isOpen || recorderProcessing) return;
+                if (useWordPopoverStore.getState().open || filterPopoverOpen || historyPopoverOpen || recorderProcessing) return;
                 e.preventDefault();
                 exitOverlayView();
                 return;
@@ -647,11 +630,11 @@ export default function PracticeDock() {
             window.removeEventListener('blur', onWindowBlur);
         };
     }, [
-        filterPopover.isOpen,
+        filterPopoverOpen,
         focusMode,
         handleReplay,
         handleSlowReplay,
-        historyPopover.isOpen,
+        historyPopoverOpen,
         mode,
         navigateOffset,
         recorderBusy,
@@ -806,73 +789,71 @@ export default function PracticeDock() {
                             </button>
                         </Tooltip>
 
-                        <button
-                            type="button"
-                            ref={filterPopover.triggerRef}
-                            aria-disabled={recorderBusy}
-                            onClick={() => {
-                                if (recorderBusy) return;
-                                filterPopover.toggle();
-                            }}
-                            {...filterPopover.triggerProps}
-                            className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono tabular-nums text-primary hover:bg-muted/60 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed cursor-pointer"
-                        >
-                            <span>
-                                {filteredUnits.length === 0
-                                    ? '0/0'
-                                    : `${currentFilteredPos >= 0 ? currentFilteredPos + 1 : 1}/${filteredUnits.length}`}
-                            </span>
-                            <span className="inline-flex items-center gap-0.5 font-sans text-secondary">
-                                <Filter className="h-3 w-3" />
-                                {filterLabelMap[sentenceFilter]}
-                            </span>
-                        </button>
-                        {filterPopover.render(
-                            <>
-                                {(['all', 'unpracticed', 'weak', 'vocab'] as PracticeSentenceFilter[]).map((key) => (
-                                    <label
-                                        key={key}
-                                        className={cn(
-                                            'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
-                                            sentenceFilter === key
-                                                ? 'bg-accent-bg/15 text-accent font-medium'
-                                                : 'text-primary hover:bg-muted/50',
-                                        )}
-                                    >
-                                        <span>{filterLabelMap[key]}</span>
-                                        <span className="flex items-center gap-2">
-                                            <span className="font-mono text-metadata text-secondary tabular-nums">
-                                                {filterCounts[key]}
-                                            </span>
-                                            <input
-                                                type="radio"
-                                                name="practice-sentence-filter"
-                                                className="sr-only"
-                                                checked={sentenceFilter === key}
-                                                onChange={() => {
-                                                    if (recorderBusy) return;
-                                                    setSentenceFilter(key);
-                                                    filterPopover.hide();
-                                                    if (key !== 'all') {
-                                                        const nextMatched = units.filter((u) =>
-                                                            matchesPracticeFilter(u, key, summaryByIndex, vocabChecker),
-                                                        );
-                                                        if (nextMatched.length > 0 && !nextMatched.some((u) => u.key === activeUnit.key)) {
-                                                            usePlayer.getState().seekToTarget?.({
-                                                                time: nextMatched[0].range.start,
-                                                                target: nextMatched[0].anchor,
-                                                                play: false,
-                                                            });
+                        <PracticePopoverButton
+                            dialogLabel={t('filter.title', { defaultValue: '句子筛选' })}
+                            popoverClassName={cn('w-48 p-1.5', CONTROL_POPOVER_PANEL)}
+                            isDisabled={recorderBusy}
+                            onOpenChange={setFilterPopoverOpen}
+                            triggerClassName="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono tabular-nums text-primary hover:bg-muted/60 aria-disabled:opacity-40 aria-disabled:cursor-not-allowed cursor-pointer"
+                            triggerChildren={(
+                                <>
+                                    <span>
+                                        {filteredUnits.length === 0
+                                            ? '0/0'
+                                            : `${currentFilteredPos >= 0 ? currentFilteredPos + 1 : 1}/${filteredUnits.length}`}
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5 font-sans text-secondary">
+                                        <Filter className="h-3 w-3" />
+                                        {filterLabelMap[sentenceFilter]}
+                                    </span>
+                                </>
+                            )}
+                            renderContent={(hide) => (
+                                <>
+                                    {(['all', 'unpracticed', 'weak', 'vocab'] as PracticeSentenceFilter[]).map((key) => (
+                                        <label
+                                            key={key}
+                                            className={cn(
+                                                'flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-focus-ring',
+                                                sentenceFilter === key
+                                                    ? 'bg-accent-bg/15 text-accent font-medium'
+                                                    : 'text-primary hover:bg-muted/50',
+                                            )}
+                                        >
+                                            <span>{filterLabelMap[key]}</span>
+                                            <span className="flex items-center gap-2">
+                                                <span className="font-mono text-metadata text-secondary tabular-nums">
+                                                    {filterCounts[key]}
+                                                </span>
+                                                <input
+                                                    type="radio"
+                                                    name="practice-sentence-filter"
+                                                    className="sr-only"
+                                                    checked={sentenceFilter === key}
+                                                    onChange={() => {
+                                                        if (recorderBusy) return;
+                                                        setSentenceFilter(key);
+                                                        hide();
+                                                        if (key !== 'all') {
+                                                            const nextMatched = units.filter((u) =>
+                                                                matchesPracticeFilter(u, key, summaryByIndex, vocabChecker),
+                                                            );
+                                                            if (nextMatched.length > 0 && !nextMatched.some((u) => u.key === activeUnit.key)) {
+                                                                usePlayer.getState().seekToTarget?.({
+                                                                    time: nextMatched[0].range.start,
+                                                                    target: nextMatched[0].anchor,
+                                                                    play: false,
+                                                                });
+                                                            }
                                                         }
-                                                    }
-                                                }}
-                                            />
-                                        </span>
-                                    </label>
-                                ))}
-                            </>,
-                            { placement: 'below', alignment: 'end', offset: 6 },
-                        )}
+                                                    }}
+                                                />
+                                            </span>
+                                        </label>
+                                    ))}
+                                </>
+                            )}
+                        />
 
                         <Tooltip content={t('panel.nextSentence', { defaultValue: '下一句 (↓)' })} placement="below">
                             <button
@@ -895,24 +876,24 @@ export default function PracticeDock() {
 
                     {/* 单句历史角标弹出层 */}
                     {history && history.length > 0 && (
-                        <>
-                            <button
-                                type="button"
-                                ref={historyPopover.triggerRef}
-                                onClick={historyPopover.toggle}
-                                {...historyPopover.triggerProps}
-                                aria-label={`${t('result.history')} ${history.length}`}
-                                className={cn(
-                                    'inline-flex h-[var(--size-element-sm)] items-center gap-1 rounded-lg border border-border/60 px-2 text-[length:var(--text-supporting-size)] font-mono tabular-nums transition-colors cursor-pointer',
-                                    summary && summary.bestScore >= PRACTICE_PASS_SCORE
-                                        ? 'bg-success/10 text-success-text border-success/30'
-                                        : 'bg-muted/40 text-secondary hover:text-primary',
-                                )}
-                            >
-                                <History className="h-3 w-3" />
-                                <span>{summary ? Math.round(summary.bestScore) : history.length}</span>
-                            </button>
-                            {historyPopover.render(
+                        <PracticePopoverButton
+                            dialogLabel={t('result.history')}
+                            popoverClassName={cn('w-64 p-2', CONTROL_POPOVER_PANEL)}
+                            onOpenChange={setHistoryPopoverOpen}
+                            triggerLabel={`${t('result.history')} ${history.length}`}
+                            triggerClassName={cn(
+                                'inline-flex h-[var(--size-element-sm)] items-center gap-1 rounded-lg border border-border/60 px-2 text-[length:var(--text-supporting-size)] font-mono tabular-nums transition-colors cursor-pointer',
+                                summary && summary.bestScore >= PRACTICE_PASS_SCORE
+                                    ? 'bg-success/10 text-success-text border-success/30'
+                                    : 'bg-muted/40 text-secondary hover:text-primary',
+                            )}
+                            triggerChildren={(
+                                <>
+                                    <History className="h-3 w-3" />
+                                    <span>{summary ? Math.round(summary.bestScore) : history.length}</span>
+                                </>
+                            )}
+                            renderContent={() => (
                                 <>
                                     <div className="mb-1.5 px-1 text-metadata font-semibold text-secondary">
                                         {t('result.history')} ({history.length})
@@ -951,10 +932,9 @@ export default function PracticeDock() {
                                             </div>
                                         ))}
                                     </div>
-                                </>,
-                                { placement: 'below', alignment: 'end', offset: 6 },
+                                </>
                             )}
-                        </>
+                        />
                     )}
 
                     {openedFromLearning ? (
@@ -1011,36 +991,32 @@ export default function PracticeDock() {
                         />
                     </Tooltip>
 
-                    <Tooltip content={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })} placement="below">
-                        <IconButton
-                            ref={volumePopover.triggerRef}
-                            {...volumePopover.triggerProps}
-                            label={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
-                            icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-                            variant="ghost"
-                            size="sm"
-                            onClick={volumePopover.toggle}
-                        />
-                    </Tooltip>
-                    {volumePopover.render(
-                        <div className="space-y-1.5 text-metadata">
-                            <div className="flex items-center justify-between text-primary">
-                                <span>{t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}</span>
-                                <span className="font-mono tabular-nums text-secondary">{recordingGain.toFixed(1)}×</span>
+                    <PracticePopoverButton
+                        dialogLabel={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
+                        popoverClassName={cn('w-60 p-3', CONTROL_POPOVER_PANEL)}
+                        triggerVariant="icon"
+                        triggerLabel={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
+                        triggerTooltip={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
+                        triggerIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+                        renderContent={() => (
+                            <div className="space-y-1.5 text-metadata">
+                                <div className="flex items-center justify-between text-primary">
+                                    <span>{t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}</span>
+                                    <span className="font-mono tabular-nums text-secondary">{recordingGain.toFixed(1)}×</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    aria-label={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
+                                    min={0.5}
+                                    max={2.5}
+                                    step={0.1}
+                                    value={recordingGain}
+                                    onChange={(e) => setRecordingGain(Number(e.target.value))}
+                                    className="w-full accent-accent-bg cursor-pointer"
+                                />
                             </div>
-                            <input
-                                type="range"
-                                aria-label={t('panel.recordingGain', { defaultValue: '我的录音回放增益' })}
-                                min={0.5}
-                                max={2.5}
-                                step={0.1}
-                                value={recordingGain}
-                                onChange={(e) => setRecordingGain(Number(e.target.value))}
-                                className="w-full accent-accent-bg cursor-pointer"
-                            />
-                        </div>,
-                        { placement: 'below', alignment: 'end', offset: 6 },
-                    )}
+                        )}
+                    />
 
                     <Tooltip
                         content={focusMode

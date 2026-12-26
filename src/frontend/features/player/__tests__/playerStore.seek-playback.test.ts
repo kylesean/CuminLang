@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePlayer } from '@/frontend/features/player/playerStore';
+import { getPlaybackClockTime, subscribePlaybackClock } from '@/frontend/features/player/playbackClock';
 import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
 import type { Sentence } from '@/common/types/SentenceC';
 
@@ -202,5 +203,78 @@ describe('playerStore seek 与播放意图', () => {
         expect(usePlayer.getState().internal.onPlaySeekTime).toBeNull();
         expect(usePlayer.getState().internal.seekInFlight).toBe(false);
         expect(usePlayer.getState().internal.timeOverride).toEqual({ active: false, time: 0 });
+        expect(usePlayer.getState().internal.exactPlayTime).toBe(0);
+        expect(getPlaybackClockTime()).toBe(0);
+    });
+
+    it('updateExactPlayTime 不触发无关 usePlayer 订阅者，仅通知 playbackClock 且实时更新 getExactPlayTime', () => {
+        const timedSentences = [
+            { key: 'h-0', index: 0, fileHash: 'h', text: 'first', start: 0, end: 1, adjustedStart: null, adjustedEnd: null },
+            { key: 'h-1', index: 1, fileHash: 'h', text: 'second', start: 1, end: 2, adjustedStart: null, adjustedEnd: null },
+        ] as unknown as Sentence[];
+        usePlayer.setState({ playing: false });
+        usePlayer.getState().loadSubtitles(timedSentences);
+        usePlayer.setState({ currentSentence: timedSentences[0], playing: true });
+
+        const storeListener = vi.fn();
+        const clockListener = vi.fn();
+        const unsubStore = usePlayer.subscribe(storeListener);
+        const unsubClock = subscribePlaybackClock(clockListener);
+        try {
+            usePlayer.getState().updateExactPlayTime(0.42);
+            usePlayer.getState().updateExactPlayTime(0.46);
+
+            // 两帧都在同一句内：不触发 Zustand store 订阅扇出
+            expect(storeListener).not.toHaveBeenCalled();
+            expect(clockListener).toHaveBeenCalledTimes(2);
+            expect(usePlayer.getState().getExactPlayTime()).toBe(0.46);
+            expect(getPlaybackClockTime()).toBe(0.46);
+        } finally {
+            unsubStore();
+            unsubClock();
+        }
+    });
+
+    it('adjustCurrentEnd 仅触发一次目标尾部 seek，不再先跳句首造成双重 seek', () => {
+        const timedSentences = [
+            { key: 'h-0', index: 0, fileHash: 'h', text: 'first', start: 0, end: 1, adjustedStart: null, adjustedEnd: null },
+            { key: 'h-1', index: 1, fileHash: 'h', text: 'second', start: 1, end: 2, adjustedStart: null, adjustedEnd: null },
+        ] as unknown as Sentence[];
+        usePlayer.setState({ playing: false });
+        usePlayer.getState().loadSubtitles(timedSentences);
+        usePlayer.setState({ currentSentence: timedSentences[0], playing: false });
+
+        const seekEvents: Array<{ time: number; requestId: number | undefined }> = [];
+        const unsub = usePlayer.subscribe((state, prev) => {
+            if (state.seekTime?.requestId !== prev.seekTime?.requestId) {
+                seekEvents.push({ time: state.seekTime.time, requestId: state.seekTime.requestId });
+            }
+        });
+        try {
+            usePlayer.getState().adjustCurrentEnd(0.2);
+
+            expect(seekEvents).toHaveLength(1);
+            expect(seekEvents[0]?.time).toBeCloseTo(1.15, 5);
+        } finally {
+            unsub();
+        }
+    });
+
+    it('singleRepeat 分支在 getByTime 返回空值时安全跳过不抛错', () => {
+        arrange(true);
+        const origTender = usePlayer.getState().srtTender!;
+        const nullableTender = {
+            ...origTender,
+            mapSeekTime: (s: Sentence) => origTender.mapSeekTime(s),
+            getByTime: () => undefined as unknown as Sentence,
+        };
+        usePlayer.setState({
+            singleRepeat: true,
+            srtTender: nullableTender as never,
+        });
+
+        expect(() => {
+            usePlayer.getState().updateExactPlayTime(0.5);
+        }).not.toThrow();
     });
 });

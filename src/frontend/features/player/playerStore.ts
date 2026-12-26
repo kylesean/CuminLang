@@ -22,6 +22,7 @@ import {
   type SentenceEndBooleanMode,
 } from '@/frontend/features/player/lib/sentence-end-mode';
 import { resolvePlaybackIntervention } from '@/frontend/features/player/lib/playback-intervention';
+import { setPlaybackClockTime } from '@/frontend/features/player/playbackClock';
 
 /**
  * seek 请求：目标时间与是否继续播放的意图。
@@ -546,6 +547,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
         tailPreview,
       },
     }));
+    setPlaybackClockTime(time);
   };
 
   /**
@@ -670,71 +672,129 @@ export const usePlayer = create<PlayerState>((set, get) => {
     return internal.exactPlayTime;
   };
 
-  const buildNavUnits = (): NavUnit[] => {
-    const { sentences, virtualGroup } = get();
-    if (sentences.length === 0) return [];
+  let navUnitsCache: {
+    sentences: Sentence[];
+    vgActive: boolean;
+    vgSentences: Sentence[];
+    units: NavUnit[];
+    unitIndexByKey: Map<string, number>;
+  } | null = null;
 
-    // 避免不必要的排序：若本身已按 index 非递减，直接使用原数组
-    const ordered = isNonDecreasingByIndex(sentences)
-      ? sentences
-      : [...sentences].sort((a, b) => a.index - b.index);
-    if (!virtualGroup.active || virtualGroup.sentences.length === 0) {
-      // 意群块整体作为一个导航单位（复用 vg 语义，跳转/循环以块为单位）；
-      // 用户手动拖选的虚拟组优先级更高，激活时维持既有行为。
-      const blocks = getSentenceBlocks(ordered);
-      if (blocks.length > 0) {
-        return blocks.map((block) => ({ type: 'vg' as const, sentences: block.sentences, repr: block.repr }));
-      }
-      return ordered.map((s) => ({ type: 'sentence' as const, s }));
+  const getNavUnitsCache = () => {
+    const { sentences, virtualGroup } = get();
+    if (
+      navUnitsCache
+      && navUnitsCache.sentences === sentences
+      && navUnitsCache.vgActive === virtualGroup.active
+      && navUnitsCache.vgSentences === virtualGroup.sentences
+    ) {
+      return navUnitsCache;
     }
 
-    const vgSet = new Set(virtualGroup.sentences.map((s) => sentenceKey(s)));
-    const groupAll = ordered.filter((s) => vgSet.has(sentenceKey(s)));
-    const fallbackRepr = virtualGroup.sentences.slice().sort((a, b) => a.index - b.index)[0];
-    const repr = groupAll[0] ?? fallbackRepr;
     const units: NavUnit[] = [];
-    let placed = false;
+    if (sentences.length > 0) {
+      // 避免不必要的排序：若本身已按 index 非递减，直接使用原数组
+      const ordered = isNonDecreasingByIndex(sentences)
+        ? sentences
+        : [...sentences].sort((a, b) => a.index - b.index);
+      if (!virtualGroup.active || virtualGroup.sentences.length === 0) {
+        // 意群块整体作为一个导航单位（复用 vg 语义，跳转/循环以块为单位）；
+        // 用户手动拖选的虚拟组优先级更高，激活时维持既有行为。
+        const blocks = getSentenceBlocks(ordered);
+        if (blocks.length > 0) {
+          for (const block of blocks) {
+            units.push({ type: 'vg', sentences: block.sentences, repr: block.repr });
+          }
+        } else {
+          for (const s of ordered) {
+            units.push({ type: 'sentence', s });
+          }
+        }
+      } else {
+        const vgSet = new Set(virtualGroup.sentences.map((s) => sentenceKey(s)));
+        const groupAll = ordered.filter((s) => vgSet.has(sentenceKey(s)));
+        const fallbackRepr = virtualGroup.sentences.slice().sort((a, b) => a.index - b.index)[0];
+        const repr = groupAll[0] ?? fallbackRepr;
+        let placed = false;
 
-    for (const s of ordered) {
-      if (vgSet.has(sentenceKey(s))) {
+        for (const s of ordered) {
+          if (vgSet.has(sentenceKey(s))) {
+            if (!placed && repr) {
+              units.push({ type: 'vg', sentences: groupAll.length > 0 ? groupAll : [repr], repr });
+              placed = true;
+            }
+            continue;
+          }
+          units.push({ type: 'sentence', s });
+        }
+
         if (!placed && repr) {
           units.push({ type: 'vg', sentences: groupAll.length > 0 ? groupAll : [repr], repr });
-          placed = true;
         }
-        continue;
       }
-      units.push({ type: 'sentence', s });
     }
 
-    if (!placed && repr) {
-      units.push({ type: 'vg', sentences: groupAll.length > 0 ? groupAll : [repr], repr });
-    }
-
-    return units;
-  };
-
-  const findFocusedNavIndex = (): number => {
-    const units = buildNavUnits();
-    if (units.length === 0) return -1;
-    const focus = getFocusedSentence();
-    if (!focus) return -1;
-    const key = sentenceKey(focus);
+    const unitIndexByKey = new Map<string, number>();
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
       if (unit.type === 'sentence') {
-        if (sentenceKey(unit.s) === key) return i;
-      } else if (unit.sentences.some((s) => sentenceKey(s) === key)) {
-        return i;
+        unitIndexByKey.set(sentenceKey(unit.s), i);
+      } else {
+        for (const s of unit.sentences) {
+          unitIndexByKey.set(sentenceKey(s), i);
+        }
       }
     }
-    return -1;
+
+    navUnitsCache = {
+      sentences,
+      vgActive: virtualGroup.active,
+      vgSentences: virtualGroup.sentences,
+      units,
+      unitIndexByKey,
+    };
+    return navUnitsCache;
+  };
+
+  const buildNavUnits = (): NavUnit[] => getNavUnitsCache().units;
+
+  const findFocusedNavIndex = (): number => {
+    const cache = getNavUnitsCache();
+    if (cache.units.length === 0) return -1;
+    const focus = getFocusedSentence();
+    if (!focus) return -1;
+    return cache.unitIndexByKey.get(sentenceKey(focus)) ?? -1;
   };
 
   const isFocusInVirtualGroup = (): boolean => {
-    const idx = findFocusedNavIndex();
-    if (idx < 0) return false;
-    const units = buildNavUnits();
-    return units[idx]?.type === 'vg';
+    const cache = getNavUnitsCache();
+    if (cache.units.length === 0) return false;
+    const focus = getFocusedSentence();
+    if (!focus) return false;
+    const idx = cache.unitIndexByKey.get(sentenceKey(focus));
+    return idx !== undefined && cache.units[idx]?.type === 'vg';
+  };
+
+  const resolveLoopRange = (focusInGroup: boolean, block: SentenceBlock | null): Range => {
+    const { singleRepeat, virtualGroup, srtTender, currentSentence } = get();
+    if (!singleRepeat) {
+      return get().mapCurrentRange();
+    }
+    /*
+      单句循环属于精听场景，和跟读一样需要「完整的一句话」：
+      贴边循环会在每一遍都切掉首尾音，反复听反而强化了错误的边界感。
+      自动暂停（autoPause）不加留白——它只需要在句末停住，不需要多播一段。
+    */
+    if (focusInGroup && virtualGroup.active && srtTender && virtualGroup.sentences.length > 0) {
+      return padPracticeClipRange(calcRangeForSentences(srtTender, virtualGroup.sentences), get().duration);
+    }
+    if (srtTender && block) {
+      return padPracticeClipRange(calcRangeForSentences(srtTender, block.sentences), get().duration);
+    }
+    if (currentSentence && srtTender) {
+      return padPracticeClipRange(srtTender.mapSeekTime(currentSentence), get().duration);
+    }
+    return { start: 0, end: 0 };
   };
 
   const getLogicalCountInternal = (): number => buildNavUnits().length;
@@ -1030,9 +1090,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // SingleRepeat：组优先（单句冻结，虚拟组/意群块内允许高亮随时间移动）
       case 'singleRepeat': {
         if (playing) {
-          const { start, end } = state.getLoopRange();
           const focusInGroup = isFocusInVirtualGroup();
           const block = getCurrentBlock();
+          const { start, end } = resolveLoopRange(focusInGroup, block);
           const focusInBlock = block !== null;
           if (reachedLoopEnd(effectiveTime, start, end, rate)) {
             if (focusInGroup && virtualGroup.active && virtualGroup.sentences.length > 0) {
@@ -1049,13 +1109,12 @@ export const usePlayer = create<PlayerState>((set, get) => {
           if (focusInGroup && virtualGroup.active && virtualGroup.sentences.length > 0) {
             const vgSet = new Set(virtualGroup.sentences.map((s) => `${s.fileHash}-${s.index}`));
             const next = srtTender.getByTime(effectiveTime);
-            const nextKey = `${next.fileHash}-${next.index}`;
-            if (vgSet.has(nextKey) && next !== currentSentence) {
+            if (next && vgSet.has(`${next.fileHash}-${next.index}`) && next !== currentSentence) {
               set({ currentSentence: next });
             }
           } else if (focusInBlock && block) {
             const next = srtTender.getByTime(effectiveTime);
-            if (block.sentences.some((s) => s.key === next.key) && next !== currentSentence) {
+            if (next && block.sentences.some((s) => s.key === next.key) && next !== currentSentence) {
               set({ currentSentence: next });
             }
           }
@@ -1276,6 +1335,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
           indexing: null // 清理索引
         }
       });
+      setPlaybackClockTime(0);
     },
 
     loadSubtitles: (sentences, tender) => {
@@ -1327,6 +1387,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
         virtualGroup: { active: false, sentences: [] },
         internal: {
           ...prev.internal,
+          exactPlayTime: 0,
           indexing: null, // 清理索引
           seekInFlight: false,
           onPlaySeekTime: null,
@@ -1334,6 +1395,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
           timeOverride: { active: false, time: 0 },
         }
       }));
+      setPlaybackClockTime(0);
     },
 
     /**
@@ -1412,6 +1474,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
           timeOverride: { active: true, time: next.time },
         }
       }));
+      setPlaybackClockTime(next.time);
     },
 
     /**
@@ -1491,6 +1554,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
           exactPlayTime: actualTime,
         }
       }));
+      setPlaybackClockTime(actualTime);
       if (clipStopBound && !clipStopBound.settled) {
         if (actualTime >= clipStopBound.start - 0.4 && actualTime <= clipStopBound.end + 0.05) {
           clipStopBound.settled = true;
@@ -1607,9 +1671,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
         }
       }
       lastSampleTs = now;
-      set((prev) => ({
-        internal: { ...prev.internal, exactPlayTime: currentTime }
-      }));
+      // 22Hz 热路径不走 Zustand set()，避免唤醒与播放时间无关的整树订阅者；
+      // 高频 UI 订阅独立 playbackClock，离散逻辑与测试仍可直接读 internal.exactPlayTime。
+      get().internal.exactPlayTime = currentTime;
+      setPlaybackClockTime(currentTime);
       onTimeUpdate();
     },
 
@@ -1631,32 +1696,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
       return padPracticeClipRange(calcRangeForSentences(srtTender, virtualGroup.sentences), get().duration);
     },
 
-    getLoopRange: () => {
-      const { singleRepeat, virtualGroup, srtTender, currentSentence } = get();
-      if (!singleRepeat) {
-        return get().mapCurrentRange();
-      }
-      /*
-        单句循环属于精听场景，和跟读一样需要「完整的一句话」：
-        贴边循环会在每一遍都切掉首尾音，反复听反而强化了错误的边界感。
-        自动暂停（autoPause）不加留白——它只需要在句末停住，不需要多播一段。
-      */
-      const focusInGroup = isFocusInVirtualGroup();
-      if (focusInGroup && virtualGroup.active && srtTender && virtualGroup.sentences.length > 0) {
-        return padPracticeClipRange(calcRangeForSentences(srtTender, virtualGroup.sentences), get().duration);
-      }
-      // 单句循环的循环区间取整个意群块。
-      if (srtTender) {
-        const block = getCurrentBlock();
-        if (block) {
-          return padPracticeClipRange(calcRangeForSentences(srtTender, block.sentences), get().duration);
-        }
-      }
-      if (currentSentence && srtTender) {
-        return padPracticeClipRange(srtTender.mapSeekTime(currentSentence), get().duration);
-      }
-      return { start: 0, end: 0 };
-    },
+    getLoopRange: () => resolveLoopRange(isFocusInVirtualGroup(), getCurrentBlock()),
 
     getCurrentBlock,
 
@@ -1955,8 +1995,6 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const updated = srtTender.adjustEnd(target, safeDelta);
       patchSentenceInStore(updated);
 
-      state.repeatCurrent({ loop: false, play: state.playing });
-
       const { subtitlePath } = usePlaybackSession.getState();
       if (!StrUtil.isBlank(subtitlePath)) {
         const { start: start2, end: end2 } = srtTender.mapSeekTime(updated);
@@ -2054,4 +2092,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
       return idx === cnt - 1;
     },
   };
+});
+
+// 兼容测试或外部直接通过 usePlayer.setState 写入 internal.exactPlayTime 的路径：
+// 仅在离散状态提交时运行，不参与 22Hz 热路径。
+usePlayer.subscribe((state) => {
+  const time = state.internal?.exactPlayTime;
+  if (typeof time === 'number') {
+    setPlaybackClockTime(time);
+  }
 });

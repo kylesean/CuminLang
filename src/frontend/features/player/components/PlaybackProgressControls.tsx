@@ -3,6 +3,7 @@ import { Slider } from '@astryxdesign/core/Slider';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { cn } from '@/frontend/lib/utils';
 import { usePlayer } from '@/frontend/features/player/playerStore';
+import { useExactPlayTime } from '@/frontend/features/player/playbackClock';
 import { MEDIA_SLIDER_STYLE } from '@/frontend/features/player/components/mediaSurface';
 import TimeUtil from '@/common/utils/TimeUtil';
 
@@ -36,7 +37,7 @@ export const PlaybackTimeReadout = memo(function PlaybackTimeReadout({
     className = 'h-full flex items-center font-mono text-sm text-media-fg/80 tabular-nums',
     durationWrapperClassName = 'hidden lg:inline-flex items-center',
 }: PlaybackTimeReadoutProps) {
-    const playTime = usePlayer((s) => s.internal.exactPlayTime);
+    const playTime = useExactPlayTime();
     const duration = usePlayer((s) => s.duration);
     const shownTime = previewTime ?? playTime;
 
@@ -85,7 +86,7 @@ export const PlaybackProgressSlider = memo(function PlaybackProgressSlider({
     step = 0.1,
 }: PlaybackProgressSliderProps) {
     const { t } = useI18nTranslation('player');
-    const playTime = usePlayer((s) => s.internal.exactPlayTime);
+    const playTime = useExactPlayTime();
     const duration = usePlayer((s) => s.duration);
     const [draggingTime, setDraggingTime] = useState<number | null>(null);
     const holdTimerRef = useRef<number | null>(null);

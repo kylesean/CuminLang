@@ -8,6 +8,7 @@ import { useWordPopoverStore } from '../wordPopoverStore';
 import { playerApi } from '@/frontend/features/player/playerApi';
 import { videoLearningApi } from '@/frontend/features/video-learning/videoLearningApi';
 import useSetting from '@/frontend/features/settings/settingsStore';
+import { useVocabularyStore } from '@/frontend/features/player/vocabularyStore';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -62,6 +63,8 @@ describe('Word + WordPopoverHost', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         useWordPopoverStore.getState().closePopover();
+        useSetting.setState({ values: new Map() });
+        useVocabularyStore.getState().clearVocabularyWords();
     });
 
     it('未激活时不挂载浮层、也不触发任何词典查询；点击单个单词才查词并展示释义', async () => {
@@ -350,5 +353,73 @@ describe('Word + WordPopoverHost', () => {
         expect(useWordPopoverStore.getState().open).toBe(true);
         expect(useWordPopoverStore.getState().mode).toBe('click');
         expect(screen.getByText('meaning of insight')).toBeDefined();
+    });
+
+    it('词汇提示关闭（off / calm）时不发起 contextPack 请求，主动提示（coach）时才发起', async () => {
+        useSetting.setState({ values: new Map([['player.vocabularyGuidance', 'off']]) });
+        renderWithHost(
+            <Word
+                word="subtle"
+                original="subtle"
+                lemma="subtle"
+                sentenceText="A subtle nuance."
+                sentenceIndex={5}
+                sentenceHash="hash-5"
+                popKey="hash-5:5:0"
+                show={true}
+            />,
+        );
+
+        fireEvent.click(screen.getByText('subtle'));
+        expect(await screen.findByText('meaning of subtle')).toBeDefined();
+        expect(videoLearningApi.contextPack).not.toHaveBeenCalled();
+
+        // 切到 coach 后重开才拉取 contextPack
+        fireEvent.click(screen.getByRole('button', { name: 'close' }));
+        useSetting.setState({ values: new Map([['player.vocabularyGuidance', 'coach']]) });
+        fireEvent.click(screen.getByText('subtle'));
+        await waitFor(() => {
+            expect(videoLearningApi.contextPack).toHaveBeenCalledWith(expect.objectContaining({
+                text: 'A subtle nuance.',
+                guidance: 'coach',
+            }));
+        });
+    });
+
+    it('关闭浮层后清理乐观状态，再次打开同词卡以词表最新状态为准而不残留旧覆盖', async () => {
+        renderWithHost(
+            <Word
+                word="ephemeral"
+                original="ephemeral"
+                lemma="ephemeral"
+                sentenceText="Fame is ephemeral."
+                sentenceIndex={6}
+                sentenceHash="hash-6"
+                popKey="hash-6:6:0"
+                show={true}
+            />,
+        );
+
+        fireEvent.click(screen.getByText('ephemeral'));
+        expect(await screen.findByText('meaning of ephemeral')).toBeDefined();
+
+        // 标为已掌握写入乐观态
+        fireEvent.click(screen.getByRole('button', { name: 'markWordKnown' }));
+        await waitFor(() => {
+            expect(videoLearningApi.updateWordState).toHaveBeenCalledWith('ephemeral', 'known');
+        });
+
+        // 关闭浮层，并模拟外部词表把该词清空
+        fireEvent.click(screen.getByRole('button', { name: 'close' }));
+        useVocabularyStore.getState().clearVocabularyWords();
+
+        // 再次打开同一 popKey，再次点击 markWordKnown 应发送 'known'（而非被旧乐观态 'known' 反转为 'learning'）
+        vi.mocked(videoLearningApi.updateWordState).mockClear();
+        fireEvent.click(screen.getByText('ephemeral'));
+        expect(await screen.findByText('meaning of ephemeral')).toBeDefined();
+        fireEvent.click(screen.getByRole('button', { name: 'markWordKnown' }));
+        await waitFor(() => {
+            expect(videoLearningApi.updateWordState).toHaveBeenCalledWith('ephemeral', 'known');
+        });
     });
 });

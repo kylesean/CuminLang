@@ -353,10 +353,25 @@ describe('ScriptReaderPage - Refactored Book & Inspector Intensive Studio', () =
                         translationKey: 'h-edited-1:0',
                         struct: { original: '', blocks: [] },
                     },
+                    {
+                        fileHash: 'h-edited-1',
+                        index: 1,
+                        start: 30,
+                        end: 34,
+                        adjustedStart: null,
+                        adjustedEnd: null,
+                        text: 'Stay hungry, stay foolish.',
+                        textZH: '求知若饥，虚心若愚。',
+                        key: 'k-1',
+                        transGroup: 1,
+                        translationKey: 'h-edited-1:1',
+                        struct: { original: '', blocks: [] },
+                    },
                 ],
             },
             resolution: { origin: 'user_edited', subtitlePath: '/videos/stanford.edited.srt', tracks: [] },
         });
+        const parseCallsBeforeEdit = mockParseSubtitleToSentences.mock.calls.length;
         fireEvent.click(screen.getByTestId('inspector-proofread-btn'));
         const inlineEditor = await screen.findByTestId('script-inline-editor');
         fireEvent.change(inlineEditor, { target: { value: 'I am deeply honored to be here today.' } });
@@ -369,7 +384,10 @@ describe('ScriptReaderPage - Refactored Book & Inspector Intensive Studio', () =
                     oldFileHash: 'h-101',
                 }),
             );
+            expect(screen.getByTestId('script-sentence-row-0').textContent).toContain('I am deeply honored to be here today.');
         });
+        // 保存校对后原地更新句子与文档路径，不得触发整页字幕重解析瀑布
+        expect(mockParseSubtitleToSentences).toHaveBeenCalledTimes(parseCallsBeforeEdit);
 
         // 点击第 2 句后点右侧定位图标跳转播放器
         fireEvent.click(screen.getByTestId('script-sentence-row-1'));

@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
     ArrowRightLeft,
     Loader2,
     Mic,
-    Minus,
-    Pause,
-    Play,
-    Plus,
     Radio,
-    RotateCcw,
-    SkipForward,
     Square,
     Volume2,
 } from 'lucide-react';
@@ -21,7 +16,6 @@ import type { SentencePracticeResultVO } from '@/common/contracts/sentence-pract
 import type { RhythmTrendVO } from '@/common/learning/rhythmTrend';
 import UrlUtil from '@/common/utils/UrlUtil';
 import { usePlayer } from '@/frontend/features/player/playerStore';
-import { useTrainingModeStore } from '@/frontend/features/player/trainingStore';
 import { getRendererLogger } from '@/frontend/log/simple-logger';
 import { cn } from '@/frontend/lib/utils';
 import { isInteractiveTarget, isTextEntryTarget } from '@/frontend/lib/keyboard';
@@ -30,7 +24,11 @@ import { decodeRecordedAudioSummary, playMicReadyCue, playSentencePassCue } from
 import type { PracticeUnit } from '../practiceUnit';
 import usePracticePanel, { type ShadowingStyle } from '../practiceStore';
 import { resolveVadLimits, usePracticeRecorder, type RecordedAudioArtifact } from '../usePracticeRecorder';
+import { BeatShadowingView } from './BeatShadowingView';
 import PracticeDiffSentence from './PracticeDiffSentence';
+import { RhythmFeedback } from './RhythmFeedback';
+
+export { RhythmFeedback } from './RhythmFeedback';
 
 const logger = getRendererLogger('ShadowingStudio');
 
@@ -69,190 +67,6 @@ interface LocalRecordingSnapshot {
 
 type AbContrastPhase = 'idle' | 'playing-original' | 'gap' | 'playing-mine';
 
-/** 节拍跟读倒计时进度条：按 rAF 流畅刷新剩余留白时间。 */
-function BeatPauseMeter({
-    untilTs,
-    durationMs,
-    onSkip,
-}: {
-    untilTs: number;
-    durationMs: number;
-    onSkip: () => void;
-}) {
-    const { t } = useTranslation('practice');
-    const [remainingMs, setRemainingMs] = useState(() => Math.max(0, untilTs - Date.now()));
-
-    useEffect(() => {
-        let rafId = 0;
-        const tick = () => {
-            const left = Math.max(0, untilTs - Date.now());
-            setRemainingMs(left);
-            if (left > 0) {
-                rafId = requestAnimationFrame(tick);
-            }
-        };
-        rafId = requestAnimationFrame(tick);
-        return () => cancelAnimationFrame(rafId);
-    }, [untilTs]);
-
-    const ratio = durationMs > 0 ? Math.max(0, Math.min(1, 1 - remainingMs / durationMs)) : 1;
-
-    return (
-        <div className="flex items-center gap-3 rounded-xl border border-success/30 bg-success/8 px-3 py-2">
-            <div className="flex-1 flex flex-col gap-1 min-w-0">
-                <div className="flex items-center justify-between text-sm font-medium text-success-text">
-                    <span>{t('shadowing.beatWaiting', { defaultValue: '请开口跟读 · 停顿倒计时' })}</span>
-                    <span className="tabular-nums font-mono">{(remainingMs / 1000).toFixed(1)}s</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-success/20">
-                    <div
-                        className="h-full rounded-full bg-success transition-[width] duration-75"
-                        style={{ width: `${Math.round(ratio * 100)}%` }}
-                    />
-                </div>
-            </div>
-            <Button
-                variant="ghost"
-                size="sm"
-                icon={<SkipForward className="h-3.5 w-3.5" />}
-                label={t('shadowing.beatSkip', { defaultValue: '跳过' })}
-                onClick={onSkip}
-            />
-        </div>
-    );
-}
-
-/**
- * 节拍留白跟读视图（原训练菜单中的「影子跟读」合流于此）。
- * 无需下载语音识别模型，按句末留白倍率留出跟读停顿后顺畅过渡下一句。
- */
-function BeatShadowingView({
-    unit,
-    translationText,
-}: {
-    unit: PracticeUnit;
-    translationText: string;
-}) {
-    const { t } = useTranslation('practice');
-    const playing = usePlayer((s) => s.playing);
-    const shadowingPause = usePlayer((s) => s.shadowingPause);
-    const shadowingRatio = useTrainingModeStore((s) => s.config.shadowingRatio);
-    const updateConfig = useTrainingModeStore((s) => s.updateConfig);
-
-    useEffect(() => {
-        usePlayer.getState().setShadowing?.(true);
-        return () => {
-            usePlayer.getState().setShadowing?.(false);
-        };
-    }, []);
-
-    // 节拍跟读支持 Space 一键启停，与禁用后播放器热键形成无缝衔接
-    useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.defaultPrevented) return;
-            if (e.key !== ' ' || e.repeat) return;
-            const target = e.target as HTMLElement | null;
-            if (isTextEntryTarget(target) || isInteractiveTarget(target)) return;
-            e.preventDefault();
-            const player = usePlayer.getState();
-            if (player.playing || player.shadowingPause !== null) {
-                player.pause();
-            } else {
-                player.gotoSentence(unit.anchor);
-                player.play();
-            }
-        };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [unit.anchor]);
-
-    const adjustRatio = (delta: number): void => {
-        const next = Math.round(Math.max(0.5, Math.min(3.0, shadowingRatio + delta)) * 10) / 10;
-        updateConfig({ shadowingRatio: next });
-    };
-
-    const isBeatActive = playing || shadowingPause !== null;
-
-    return (
-        <div className="flex flex-col gap-3">
-            <PracticeDiffSentence unit={unit} />
-            {translationText ? (
-                <p className="text-sm text-secondary leading-relaxed">{translationText}</p>
-            ) : null}
-
-            {shadowingPause && (
-                <BeatPauseMeter
-                    key={shadowingPause.untilTs}
-                    untilTs={shadowingPause.untilTs}
-                    durationMs={shadowingPause.durationMs}
-                    onSkip={() => usePlayer.getState().nextSentence?.()}
-                />
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center gap-2">
-                    <Button
-                        variant="primary"
-                        size="sm"
-                        icon={isBeatActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                        label={isBeatActive
-                            ? t('panel.stop')
-                            : t('shadowing.beatStart', { defaultValue: '开始节拍连读' })}
-                        onClick={() => {
-                            if (isBeatActive) {
-                                usePlayer.getState().pause();
-                            } else {
-                                usePlayer.getState().gotoSentence(unit.anchor);
-                                usePlayer.getState().play();
-                            }
-                        }}
-                    />
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={<RotateCcw className="h-3.5 w-3.5" />}
-                        label={t('panel.replay')}
-                        onClick={() => {
-                            usePlayer.getState().gotoSentence(unit.anchor);
-                            usePlayer.getState().play();
-                        }}
-                    />
-                </div>
-
-                {/* 句末停顿倍率行内微调 */}
-                <div
-                    title={t('shadowing.beatRatioTooltip', {
-                        defaultValue: '每句播完自动暂停 [原句时长 × {{ratio}}] 留给你跟读（例：4秒原句停 {{ex}}秒）',
-                        ratio: shadowingRatio.toFixed(1),
-                        ex: (4 * shadowingRatio).toFixed(1),
-                    })}
-                    className="inline-flex h-[var(--size-element-sm)] items-center gap-1 rounded-lg border border-border/60 bg-muted/40 px-1.5 text-[length:var(--text-supporting-size)] text-secondary"
-                >
-                    <button
-                        type="button"
-                        aria-label={t('shadowing.ratioDecrease', { defaultValue: '缩短停顿倍率' })}
-                        onClick={() => adjustRatio(-0.2)}
-                        className="rounded p-1 hover:bg-muted hover:text-primary transition-colors cursor-pointer"
-                    >
-                        <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="px-1 font-mono tabular-nums text-primary">
-                        {t('shadowing.beatRatioLabel', { defaultValue: '句末停顿 {{ratio}}×', ratio: shadowingRatio.toFixed(1) })}
-                    </span>
-                    <button
-                        type="button"
-                        aria-label={t('shadowing.ratioIncrease', { defaultValue: '延长停顿倍率' })}
-                        onClick={() => adjustRatio(0.2)}
-                        className="rounded p-1 hover:bg-muted hover:text-primary transition-colors cursor-pointer"
-                    >
-                        <Plus className="h-3 w-3" />
-                    </button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
 /**
  * 录音对比跟读视图：
  * - 长按 Space 对讲或自动流水线（播完滴声开麦 + VAD 静音停麦）；
@@ -277,6 +91,7 @@ function RecordShadowingView({
     onRegisterStopAudio,
 }: Omit<ShadowingStudioProps, 'style'>) {
     const { t } = useTranslation('practice');
+    const navigate = useNavigate();
     const autoRecordFlow = usePracticePanel((s) => s.autoRecordFlow);
     const setAutoRecordFlow = usePracticePanel((s) => s.setAutoRecordFlow);
 
@@ -801,8 +616,8 @@ function RecordShadowingView({
                         {!asrReady && localRecording && !result && (
                             <button
                                 type="button"
-                                onClick={() => { window.location.hash = '#/settings/resources'; }}
-                                className="rounded-full bg-warning-muted px-2.5 py-0.5 text-warning-text hover:underline cursor-pointer"
+                                onClick={() => navigate('/settings/resources')}
+                                className="rounded-full bg-warning-muted px-2.5 py-0.5 text-warning-text hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 {t('shadowing.asrOptionalHint', { defaultValue: '未装识别模型(仅声纹对比) · 去安装' })}
                             </button>
@@ -1038,171 +853,6 @@ function RecordShadowingView({
                     )}
                 </div>
             </div>
-        </div>
-    );
-}
-
-/**
- * 跟读节奏反馈：语速、重读位置与可解释提示。
- *
- * 只展示本地声学信号，不冒充发音准确度评分。
- */
-export function RhythmFeedback({
-    feedback,
-    trend,
-}: {
-    feedback: NonNullable<SentencePracticeResultVO['rhythm']>;
-    trend?: RhythmTrendVO | null;
-}) {
-    const { t } = useTranslation('practice');
-    const [wordsExpanded, setWordsExpanded] = useState(false);
-    const hasLongWordList = feedback.words.length > 10;
-    const showWords = !hasLongWordList || wordsExpanded;
-    const paceLabel = feedback.pace === 'fast'
-        ? t('rhythm.paceFast', { defaultValue: '偏快' })
-        : feedback.pace === 'slow'
-            ? t('rhythm.paceSlow', { defaultValue: '偏慢' })
-            : feedback.pace === 'steady'
-                ? t('rhythm.paceSteady', { defaultValue: '接近原速' })
-                : null;
-    const noteText = (note: (typeof feedback.notes)[number]): string => {
-        if (note === 'pace-fast') return t('rhythm.noteFast', { defaultValue: '整体语速偏快，重读容易糊在一起。' });
-        if (note === 'pace-slow') return t('rhythm.noteSlow', { defaultValue: '整体语速偏慢，可以试着更连贯地连读。' });
-        if (note === 'syllables-fewer') {
-            return t('rhythm.noteSyllablesFewer', {
-                defaultValue: '比参考音节少了一些，可能有音节被吞掉或连读过度。',
-            });
-        }
-        if (note === 'syllables-more') {
-            return t('rhythm.noteSyllablesMore', {
-                defaultValue: '比参考音节多了一些，可能把辅音拆成了独立音节。',
-            });
-        }
-        if (note === 'stress-shifted') {
-            return t('rhythm.noteStressShifted', {
-                defaultValue: '多数词的重音位置和词典不同，试着把重音放回标注的音节。',
-            });
-        }
-        return t('rhythm.noteFlat', { defaultValue: '重音起伏不明显，找一两个关键词说得更重。' });
-    };
-
-    return (
-        <div
-            data-testid="practice-rhythm-feedback"
-            className="flex flex-col gap-1.5 rounded-xl border border-border/50 bg-body/50 px-3 py-2"
-        >
-            <div className="flex flex-wrap items-center gap-2 text-sm text-secondary">
-                <span className="font-medium text-primary">
-                    {t('rhythm.title', { defaultValue: '节奏与重读' })}
-                </span>
-                {paceLabel && (
-                    <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-metadata tabular-nums">
-                        {t('rhythm.pace', {
-                            defaultValue: '语速 {{pace}}',
-                            pace: paceLabel,
-                        })}
-                    </span>
-                )}
-                {feedback.paceRatio !== null && (
-                    <span
-                        className="rounded-full bg-muted px-2 py-0.5 font-mono text-metadata tabular-nums"
-                        title={t('rhythm.paceRatioHint', {
-                            defaultValue: '词均时长相对原声倍率（1.00× 为原速，>1.20× 偏慢，<0.85× 偏快）',
-                        })}
-                    >
-                        {feedback.paceRatio.toFixed(2)}×
-                    </span>
-                )}
-            </div>
-            {showWords && (
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-metadata leading-relaxed">
-                    {feedback.words.map((word, index) => (
-                        <span
-                            key={`${word.word}-${index}`}
-                            title={word.durationSec === null
-                                ? t('rhythm.missingWord', { defaultValue: '这句没有说完整' })
-                                : word.phonetic
-                                    ? `${word.phonetic}${word.stressAligned === false ? ` · ${t('rhythm.stressShiftedWord', { defaultValue: '重音位置与词典不同' })}` : ''}`
-                                    : undefined}
-                            className={cn(
-                                'transition-colors',
-                                word.stressAligned === false
-                                    ? 'font-semibold text-warning-text underline decoration-warning/50 decoration-2 underline-offset-4'
-                                    : word.stressed
-                                    ? 'font-semibold text-accent underline decoration-accent/50 decoration-2 underline-offset-4'
-                                    : word.durationSec === null
-                                        ? 'text-secondary/50 line-through'
-                                        : 'text-secondary',
-                            )}
-                        >
-                            {word.word}
-                        </span>
-                    ))}
-                </div>
-            )}
-            {feedback.notes.length > 0 && (
-                <ul className="flex flex-col gap-0.5 text-sm leading-relaxed text-secondary">
-                    {feedback.notes.map((note) => (
-                        <li key={note}>{noteText(note)}</li>
-                    ))}
-                </ul>
-            )}
-            {hasLongWordList && (
-                <div>
-                    <button
-                        type="button"
-                        onClick={() => setWordsExpanded((prev) => !prev)}
-                        className="text-metadata text-secondary hover:text-primary transition-colors cursor-pointer"
-                    >
-                        {wordsExpanded
-                            ? t('rhythm.wordStressHide', { defaultValue: '收起逐词重读' })
-                            : t('rhythm.wordStressShow', {
-                                defaultValue: '查看逐词重读 ({{count}} 词)',
-                                count: feedback.words.length,
-                            })}
-                    </button>
-                </div>
-            )}
-            {trend && trend.verdict !== 'insufficient' && trend.points.length > 0 && (
-                <div
-                    data-testid="practice-rhythm-trend"
-                    className="flex flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-metadata text-secondary"
-                >
-                    <span className="font-medium text-primary">
-                        {t('rhythm.trendTitle', { defaultValue: '最近几次' })}
-                    </span>
-                    <span
-                        className={cn(
-                            'rounded-full px-2 py-0.5 font-medium',
-                            trend.verdict === 'improving'
-                                ? 'bg-success/10 text-success-text'
-                                : trend.verdict === 'regressing'
-                                    ? 'bg-warning/10 text-warning-text'
-                                    : 'bg-muted text-secondary',
-                        )}
-                    >
-                        {trend.verdict === 'improving'
-                            ? t('rhythm.trendImproving', { defaultValue: '在变稳' })
-                            : trend.verdict === 'regressing'
-                                ? t('rhythm.trendRegressing', { defaultValue: '有波动' })
-                                : t('rhythm.trendSteady', { defaultValue: '基本持平' })}
-                    </span>
-                    <span className="font-mono tabular-nums">
-                        {t('rhythm.trendSamples', {
-                            defaultValue: '{{count}} 次有录音的练习',
-                            count: trend.points.length,
-                        })}
-                    </span>
-                    {trend.stressDelta !== null && trend.stressDelta !== 0 && (
-                        <span className="font-mono tabular-nums">
-                            {t('rhythm.trendStress', {
-                                defaultValue: '重音错位 {{delta}}',
-                                delta: trend.stressDelta > 0 ? `+${trend.stressDelta}` : trend.stressDelta,
-                            })}
-                        </span>
-                    )}
-                </div>
-            )}
         </div>
     );
 }

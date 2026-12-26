@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { toast } from 'react-hot-toast';
@@ -45,6 +46,10 @@ const shouldIgnorePlayerShortcut = (event: KeyboardEvent): boolean => {
         return true;
     }
     return false;
+};
+
+const ALWAYS_ENABLED_HOTKEY_OPTIONS = {
+    ignoreEventWhen: shouldIgnorePlayerShortcut,
 };
 
 /**
@@ -101,9 +106,31 @@ export default function PlayerShortCut() {
         openControlPanel: s.values.get('shortcut.openControlPanel') ?? '',
     })));
 
-    // 模式开关的写入统一走 usePlayer.getState()，此处只订阅展示用的值
-    const singleRepeat = usePlayer((s) => s.singleRepeat);
-    const autoPause = usePlayer((s) => s.autoPause);
+    const keys = useMemo(() => ({
+        previousSentence: process(shortcuts.previousSentence),
+        nextSentence: process(shortcuts.nextSentence),
+        repeatSentence: process(shortcuts.repeatSentence),
+        playPause: process(shortcuts.playPause),
+        repeatSingleSentence: process(shortcuts.repeatSingleSentence),
+        autoPause: process(shortcuts.autoPause),
+        toggleEnglishDisplay: process(shortcuts.toggleEnglishDisplay),
+        toggleChineseDisplay: process(shortcuts.toggleChineseDisplay),
+        toggleBilingualDisplay: process(shortcuts.toggleBilingualDisplay),
+        adjustBeginMinus: process(shortcuts.adjustBeginMinus),
+        adjustBeginPlus: process(shortcuts.adjustBeginPlus),
+        adjustEndMinus: process(shortcuts.adjustEndMinus),
+        adjustEndPlus: process(shortcuts.adjustEndPlus),
+        clearAdjust: process(shortcuts.clearAdjust),
+        toggleWordLevelDisplay: process(shortcuts.toggleWordLevelDisplay),
+        nextPlaybackRate: process(shortcuts.nextPlaybackRate),
+        aiChat: process(shortcuts.aiChat),
+        volumeUp: process(shortcuts.volumeUp),
+        volumeDown: process(shortcuts.volumeDown),
+        seekBackward: process(shortcuts.seekBackward),
+        seekForward: process(shortcuts.seekForward),
+        openControlPanel: process(shortcuts.openControlPanel),
+    }), [shortcuts]);
+
     const learningVisible = useChatPanel((s) => s.learningVisible);
     const practiceVisible = usePracticePanel((s) => s.visible);
     // 跟读录音进行中（含学习页内的复述录音）全部播放类快捷键停用：
@@ -113,23 +140,26 @@ export default function PlayerShortCut() {
     const showSideBar = useLayout((s) => s.showSideBar);
     const changeSideBar = useLayout((s) => s.changeSideBar);
 
-    const playbackHotkeyOptions = {
+    const playbackHotkeyOptions = useMemo(() => ({
         enabled: playbackKeysEnabled,
         ignoreEventWhen: shouldIgnorePlayerShortcut,
-    };
+    }), [playbackKeysEnabled]);
 
-    useHotkeys(process(shortcuts.openControlPanel), () => {
+    useHotkeys(keys.openControlPanel, () => {
         changeSideBar(!showSideBar);
-    }, { ignoreEventWhen: shouldIgnorePlayerShortcut }, [changeSideBar, showSideBar]);
+    }, ALWAYS_ENABLED_HOTKEY_OPTIONS, [changeSideBar, showSideBar]);
 
-    const toggleSingleRepeat = () => {
-        usePlayer.getState().setSingleRepeat(!singleRepeat);
-    };
-    const toggleAutoPause = () => {
-        usePlayer.getState().setAutoPause(!autoPause);
-    };
+    // 从 store 实时读取当前值以保持回调引用稳定，避免单句循环/自动暂停切换触发整组热键重绑
+    const toggleSingleRepeat = useCallback(() => {
+        const state = usePlayer.getState();
+        state.setSingleRepeat(!state.singleRepeat);
+    }, []);
+    const toggleAutoPause = useCallback(() => {
+        const state = usePlayer.getState();
+        state.setAutoPause(!state.autoPause);
+    }, []);
 
-    useHotkeys(process(shortcuts.previousSentence), (e) => {
+    useHotkeys(keys.previousSentence, (e) => {
         e.preventDefault();
         usePlayer.getState().prevSentence();
         if (scrollState === 'USER_BROWSING') {
@@ -137,7 +167,7 @@ export default function PlayerShortCut() {
         }
     }, playbackHotkeyOptions, [onUserFinishScrolling, scrollState]);
 
-    useHotkeys(process(shortcuts.nextSentence), (e) => {
+    useHotkeys(keys.nextSentence, (e) => {
         e.preventDefault();
         usePlayer.getState().nextSentence();
         if (scrollState === 'USER_BROWSING') {
@@ -145,7 +175,7 @@ export default function PlayerShortCut() {
         }
     }, playbackHotkeyOptions, [onUserFinishScrolling, scrollState]);
 
-    useHotkeys(process(shortcuts.repeatSentence), (e) => {
+    useHotkeys(keys.repeatSentence, (e) => {
         e.preventDefault();
         usePlayer.getState().repeatCurrent({ loop: false });
         if (scrollState === 'USER_BROWSING') {
@@ -153,63 +183,63 @@ export default function PlayerShortCut() {
         }
     }, playbackHotkeyOptions, [onUserFinishScrolling, scrollState]);
 
-    useHotkeys(process(shortcuts.playPause), (e) => {
+    useHotkeys(keys.playPause, (e) => {
         e.preventDefault();
         usePlayer.getState().togglePlay();
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.repeatSingleSentence), toggleSingleRepeat, playbackHotkeyOptions, [toggleSingleRepeat]);
-    useHotkeys(process(shortcuts.autoPause), toggleAutoPause, playbackHotkeyOptions, [toggleAutoPause]);
-    useHotkeys(process(shortcuts.toggleEnglishDisplay), changeShowEn, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.toggleChineseDisplay), changeShowCn, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.toggleBilingualDisplay), changeShowEnCn, playbackHotkeyOptions);
+    useHotkeys(keys.repeatSingleSentence, toggleSingleRepeat, playbackHotkeyOptions, [toggleSingleRepeat]);
+    useHotkeys(keys.autoPause, toggleAutoPause, playbackHotkeyOptions, [toggleAutoPause]);
+    useHotkeys(keys.toggleEnglishDisplay, changeShowEn, playbackHotkeyOptions);
+    useHotkeys(keys.toggleChineseDisplay, changeShowCn, playbackHotkeyOptions);
+    useHotkeys(keys.toggleBilingualDisplay, changeShowEnCn, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.adjustBeginMinus), () => {
+    useHotkeys(keys.adjustBeginMinus, () => {
         usePlayer.getState().adjustCurrentBegin(-0.2);
     }, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.adjustBeginPlus), () => {
+    useHotkeys(keys.adjustBeginPlus, () => {
         usePlayer.getState().adjustCurrentBegin(0.2);
     }, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.adjustEndMinus), () => {
+    useHotkeys(keys.adjustEndMinus, () => {
         usePlayer.getState().adjustCurrentEnd(-0.2);
     }, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.adjustEndPlus), () => {
+    useHotkeys(keys.adjustEndPlus, () => {
         usePlayer.getState().adjustCurrentEnd(0.2);
     }, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.clearAdjust), () => {
+    useHotkeys(keys.clearAdjust, () => {
         void usePlayer.getState().clearAdjust();
     }, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.toggleWordLevelDisplay), changeShowWordLevel, playbackHotkeyOptions);
-    useHotkeys(process(shortcuts.nextPlaybackRate), () => {
+    useHotkeys(keys.toggleWordLevelDisplay, changeShowWordLevel, playbackHotkeyOptions);
+    useHotkeys(keys.nextPlaybackRate, () => {
         usePlayer.getState().cyclePlaybackRate();
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.volumeUp), (e) => {
+    useHotkeys(keys.volumeUp, (e) => {
         e.preventDefault();
         const current = usePlayer.getState().volume;
         usePlayer.getState().setVolume(Math.min(1, Math.round((current + 0.1) * 10) / 10));
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.volumeDown), (e) => {
+    useHotkeys(keys.volumeDown, (e) => {
         e.preventDefault();
         const current = usePlayer.getState().volume;
         usePlayer.getState().setVolume(Math.max(0, Math.round((current - 0.1) * 10) / 10));
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.seekBackward), (e) => {
+    useHotkeys(keys.seekBackward, (e) => {
         e.preventDefault();
         const currentTime = usePlayer.getState().internal.exactPlayTime;
         usePlayer.getState().seekTo({ time: Math.max(0, currentTime - 5) });
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.seekForward), (e) => {
+    useHotkeys(keys.seekForward, (e) => {
         e.preventDefault();
         const currentTime = usePlayer.getState().internal.exactPlayTime;
         const duration = usePlayer.getState().duration;
         usePlayer.getState().seekTo({ time: Math.min(duration, currentTime + 5) });
     }, playbackHotkeyOptions);
 
-    useHotkeys(process(shortcuts.aiChat), () => {
+    useHotkeys(keys.aiChat, () => {
         // 同一个快捷键开关学习页：进入时学习页会自行暂停播放，返回时不动播放状态。
         // 已打开时用 exitOverlayView 退出：音频文件原来在播客模式，必须回到播客，
         // 直接 hideLearning 会掉进没有画面的普通舞台。
@@ -222,7 +252,7 @@ export default function PlayerShortCut() {
         useChatPanel.getState().createFromCurrent().catch((error) => {
             toast.error(error instanceof Error ? error.message : String(error));
         });
-    }, { ignoreEventWhen: shouldIgnorePlayerShortcut }, []);
+    }, ALWAYS_ENABLED_HOTKEY_OPTIONS, []);
 
     return <></>;
 }

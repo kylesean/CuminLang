@@ -6,9 +6,8 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Text } from '@astryxdesign/core/Text';
-import { BookOpenText, FileText, Headphones, Loader2, Plus, Settings, Upload } from 'lucide-react';
+import { BookOpenText, FileText, Plus } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { useShallow } from 'zustand/react/shallow';
 
 import type {
     ReaderDocumentSummary,
@@ -16,6 +15,7 @@ import type {
     SavedSentenceVO,
 } from '@/common/types/contextStudio';
 import type { Sentence } from '@/common/types/SentenceC';
+import type { WordStatus } from '@/common/types/vocabulary';
 import MediaUtil, { SupportedAudioFormats } from '@/common/utils/MediaUtil';
 import PageHeader from '@/frontend/components/shared/common/PageHeader';
 import useDpTaskCenter from '@/frontend/app/stores/dpTaskStore';
@@ -24,7 +24,6 @@ import { useSavedSentences } from '@/frontend/features/context-studio/savedSente
 import {
     groupSentencesIntoBlocks,
     groupSentencesIntoParagraphs,
-    type SentenceBlock,
 } from '@/frontend/features/player/lib/sentence-grouping';
 import {
     replaceSentenceRangeText,
@@ -45,12 +44,13 @@ import {
 import { useVocabularyState, useVocabularyStore } from '@/frontend/features/player/vocabularyStore';
 import useSubtitleTranslation, { EMPTY_TRANSLATIONS } from '@/frontend/features/player/translationStore';
 import { videoLearningApi } from '@/frontend/features/video-learning/videoLearningApi';
-import { playContextAudio, stopActiveAudio } from '@/frontend/infrastructure/audio/AudioPlayer';
 import { settingsApi } from '@/frontend/features/settings/settingsApi';
+import { ReaderAudioPendingView } from './components/ReaderAudioPendingView';
 import { ScriptArticleParagraph } from './components/ScriptArticleParagraph';
 import { ScriptDocDrawer } from './components/ScriptDocDrawer';
 import { ScriptReaderInspector, type UnitSaveContext } from './components/ScriptReaderInspector';
 import { ScriptReaderToolbar } from './components/ScriptReaderToolbar';
+import { useReaderUnitAudio } from './hooks/useReaderUnitAudio';
 import { buildReaderMarkdown } from './lib/exportReaderMarkdown';
 import {
     collectReaderVocabularySummary,
@@ -61,6 +61,7 @@ import {
 } from './lib/readerProgress';
 
 const VIRTUALIZE_PARAGRAPH_THRESHOLD = 40;
+const PLAIN_SCROLL_THROTTLE_MS = 250;
 const AUDIO_EXTENSIONS = SupportedAudioFormats.map((ext) => ext.replace(/^\./, ''));
 const AUDIO_AND_SRT_EXTENSIONS = [...AUDIO_EXTENSIONS, 'srt'];
 
@@ -100,7 +101,6 @@ export default function ScriptReaderPage() {
         videoId: routeVideoId,
         index: null,
     });
-    const [playingAudioScope, setPlayingAudioScope] = useState<{ videoId: string; index: number } | null>(null);
     const [editingState, setEditingState] = useState<{ videoId: string; key: string } | null>(null);
     const [isSavingEdit, setIsSavingEdit] = useState(false);
     const [importingAudio, setImportingAudio] = useState(false);
@@ -119,11 +119,17 @@ export default function ScriptReaderPage() {
 
     const savedKeys = useSavedSentences((s) => s.savedKeys);
     const toggleSavedSentence = useSavedSentences((s) => s.toggleSentence);
-    const { getWordStatus, version: vocabVersion } = useVocabularyState(
-        useShallow((s) => ({
-            getWordStatus: s.getWordStatus,
-            version: s.version,
-        })),
+    const wordStatuses = useVocabularyState((s) => s.wordStatuses);
+    const resolveWordStatus = useCallback(
+        (word: string, lemma?: string): WordStatus | undefined => {
+            const normalizedWord = word.toLowerCase().trim();
+            if (normalizedWord && wordStatuses[normalizedWord]) {
+                return wordStatuses[normalizedWord];
+            }
+            const normalizedLemma = lemma?.toLowerCase().trim();
+            return normalizedLemma ? wordStatuses[normalizedLemma] : undefined;
+        },
+        [wordStatuses],
     );
 
     const taskIdsByVideo = useSubtitleGenerationStore((s) => s.taskIdsByVideo);
@@ -135,9 +141,11 @@ export default function ScriptReaderPage() {
 
     const paragraphVirtuosoRef = useRef<VirtuosoHandle | null>(null);
     const plainScrollerRef = useRef<HTMLDivElement | null>(null);
-    const audioEpochRef = useRef(0);
     const showTranslationRef = useRef(showTranslation);
     const pendingScrollRef = useRef<{ videoId: string; index: number } | null>(null);
+    const skipReloadForSrtRef = useRef<{ videoId: string; srtFile: string; reloadToken: number } | null>(null);
+    const scrollThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastScrollTranslateTsRef = useRef(0);
     const [scrollTick, setScrollTick] = useState(0);
 
     useEffect(() => {
@@ -192,10 +200,12 @@ export default function ScriptReaderPage() {
         };
     }, []);
 
-    // 卸载页面时确保停止单句点读音频
+    // 卸载页面时确保清理滚动翻译节流定时器
     useEffect(() => () => {
-        audioEpochRef.current += 1;
-        stopActiveAudio();
+        if (scrollThrottleTimerRef.current !== null) {
+            clearTimeout(scrollThrottleTimerRef.current);
+            scrollThrottleTimerRef.current = null;
+        }
     }, []);
 
     const effectiveVideoId = routeVideoId || selectedVideoId;
@@ -203,21 +213,23 @@ export default function ScriptReaderPage() {
         () => documents.find((d) => d.videoId === effectiveVideoId) ?? null,
         [documents, effectiveVideoId],
     );
-    const activeHasSubtitle = Boolean(activeDoc && activeDoc.srtFile.trim().length > 0);
-    const loadingScript = Boolean(activeDoc && activeHasSubtitle) && scriptLoadState?.videoId !== activeDoc?.videoId;
-    const scriptLoadError = Boolean(activeDoc && activeHasSubtitle)
-        && scriptLoadState?.videoId === activeDoc?.videoId
+    const activeDocVideoId = activeDoc?.videoId ?? '';
+    const activeDocSrtFile = activeDoc?.srtFile ?? '';
+    const activeHasSubtitle = Boolean(activeDocVideoId && activeDocSrtFile.trim().length > 0);
+    const loadingScript = Boolean(activeDocVideoId && activeHasSubtitle) && scriptLoadState?.videoId !== activeDocVideoId;
+    const scriptLoadError = Boolean(activeDocVideoId && activeHasSubtitle)
+        && scriptLoadState?.videoId === activeDocVideoId
         && scriptLoadState?.status === 'error';
     const activeSentences = useMemo(
-        () => (activeDoc && activeHasSubtitle ? sentences : []),
-        [activeDoc, activeHasSubtitle, sentences],
+        () => (activeDocVideoId && activeHasSubtitle ? sentences : []),
+        [activeDocVideoId, activeHasSubtitle, sentences],
     );
 
-    const stopSingleAudio = useCallback(() => {
-        audioEpochRef.current += 1;
-        stopActiveAudio();
-        setPlayingAudioScope(null);
-    }, []);
+    const {
+        playingAudioScope,
+        playSingleUnit: handlePlaySingleUnit,
+        stopSingleAudio,
+    } = useReaderUnitAudio(activeDoc);
 
     // 当 routeVideoId（如浏览器前进/后退或外部跳链）切换篇目时，立即停止上一篇单句点读音频并重置筛选态
     const prevEffectiveVideoIdRef = useRef(effectiveVideoId);
@@ -226,6 +238,10 @@ export default function ScriptReaderPage() {
             const hadPrevious = prevEffectiveVideoIdRef.current !== '';
             prevEffectiveVideoIdRef.current = effectiveVideoId;
             stopSingleAudio();
+            if (scrollThrottleTimerRef.current !== null) {
+                clearTimeout(scrollThrottleTimerRef.current);
+                scrollThrottleTimerRef.current = null;
+            }
             if (hadPrevious) {
                 setFilter('all');
                 setSearchQuery('');
@@ -249,12 +265,22 @@ export default function ScriptReaderPage() {
 
     // 加载当前文档字幕、金句笔记、生词状态与场景分节
     useEffect(() => {
-        if (!activeDoc) {
+        if (!activeDocVideoId) {
+            return;
+        }
+        // 原地校对保存已经把最新句子与 .edited.srt 路径写入本地状态，跳过本次路径切换引发的整页重载瀑布
+        if (
+            skipReloadForSrtRef.current
+            && skipReloadForSrtRef.current.videoId === activeDocVideoId
+            && skipReloadForSrtRef.current.srtFile === activeDocSrtFile
+            && skipReloadForSrtRef.current.reloadToken === docReloadToken
+        ) {
+            skipReloadForSrtRef.current = null;
             return;
         }
         let cancelled = false;
 
-        void useSavedSentences.getState().loadForVideo(activeDoc.videoId);
+        void useSavedSentences.getState().loadForVideo(activeDocVideoId);
         if (typeof contextStudioApi.listSavedSentences === 'function') {
             void contextStudioApi
                 .listSavedSentences()
@@ -262,7 +288,7 @@ export default function ScriptReaderPage() {
                     if (cancelled) return;
                     const map = new Map<string, SavedSentenceVO>();
                     for (const item of items) {
-                        if (item.videoId === activeDoc.videoId) {
+                        if (item.videoId === activeDocVideoId) {
                             map.set(item.sentenceKey, item);
                         }
                     }
@@ -273,24 +299,24 @@ export default function ScriptReaderPage() {
                 });
         }
 
-        if (!activeDoc.srtFile.trim()) {
+        if (!activeDocSrtFile.trim()) {
             return () => {
                 cancelled = true;
             };
         }
 
-        const sessionId = `reader-${activeDoc.videoId}-${Date.now()}`;
+        const sessionId = `reader-${activeDocVideoId}-${Date.now()}`;
         const activateDocSubtitle = async () => {
             if (typeof playerApi.getPlayerDetail === 'function') {
                 try {
-                    await playerApi.getPlayerDetail(activeDoc.videoId);
+                    await playerApi.getPlayerDetail(activeDocVideoId);
                 } catch {
                     // 忽略详情读取失败，直接尝试解析字幕
                 }
             }
             return playerApi.parseSubtitleToSentences({
-                subtitlePath: activeDoc.srtFile,
-                videoId: activeDoc.videoId,
+                subtitlePath: activeDocSrtFile,
+                videoId: activeDocVideoId,
                 playbackSessionId: sessionId,
             });
         };
@@ -305,14 +331,14 @@ export default function ScriptReaderPage() {
 
                 const fileHash = parsed?.fileHash ?? parsedSentences[0]?.fileHash;
                 if (fileHash) {
-                    const resumeIdx = getSavedReaderProgress(activeDoc.videoId) ?? parsedSentences[0]?.index ?? 0;
+                    const resumeIdx = getSavedReaderProgress(activeDocVideoId) ?? parsedSentences[0]?.index ?? 0;
                     requestReaderTranslation(fileHash, resumeIdx);
                 }
                 if (fileHash && typeof playerApi.matchSubtitleVocabulary === 'function') {
                     void playerApi
                         .matchSubtitleVocabulary({
                             fileHash,
-                            videoId: activeDoc.videoId,
+                            videoId: activeDocVideoId,
                             playbackSessionId: sessionId,
                         })
                         .then((match) => {
@@ -330,7 +356,7 @@ export default function ScriptReaderPage() {
                         .then((res) => {
                             if (!cancelled && Array.isArray(res?.words)) {
                                 setCandidateState({
-                                    videoId: activeDoc.videoId,
+                                    videoId: activeDocVideoId,
                                     words: res.words,
                                 });
                             }
@@ -344,7 +370,7 @@ export default function ScriptReaderPage() {
                 if (!cancelled) {
                     setSentences([]);
                     setScriptLoadState({
-                        videoId: activeDoc.videoId,
+                        videoId: activeDocVideoId,
                         status: 'error',
                         errorMessage: error instanceof Error ? error.message : undefined,
                     });
@@ -353,14 +379,14 @@ export default function ScriptReaderPage() {
             })
             .finally(() => {
                 if (!cancelled && succeeded) {
-                    setScriptLoadState({ videoId: activeDoc.videoId, status: 'ready' });
+                    setScriptLoadState({ videoId: activeDocVideoId, status: 'ready' });
                 }
             });
 
         return () => {
             cancelled = true;
         };
-    }, [activeDoc, docReloadToken, requestReaderTranslation]);
+    }, [activeDocVideoId, activeDocSrtFile, docReloadToken, requestReaderTranslation]);
 
     const filteredDocs = useMemo(() => {
         const q = docQuery.trim().toLowerCase();
@@ -381,19 +407,18 @@ export default function ScriptReaderPage() {
     );
 
     const effectiveCandidateWords = useMemo(() => {
-        if (!activeDoc || candidateState.videoId !== activeDoc.videoId || candidateState.words.length === 0) {
+        if (!activeDocVideoId || candidateState.videoId !== activeDocVideoId || candidateState.words.length === 0) {
             return new Set<string>();
         }
         const next = new Set<string>();
         for (const word of candidateState.words) {
-            const status = getWordStatus(word);
+            const status = resolveWordStatus(word);
             if (status !== 'known' && status !== 'ignored' && status !== 'familiar') {
                 next.add(word);
             }
         }
         return next;
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeDoc, candidateState, getWordStatus, vocabVersion]);
+    }, [activeDocVideoId, candidateState, resolveWordStatus]);
 
     const displaySentences = useMemo(
         () => filterReaderSentences({
@@ -419,9 +444,8 @@ export default function ScriptReaderPage() {
     );
 
     const vocabSummary = useMemo(
-        () => collectReaderVocabularySummary(activeSentences, getWordStatus, 10, effectiveCandidateWords),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [activeSentences, getWordStatus, vocabVersion, effectiveCandidateWords],
+        () => collectReaderVocabularySummary(activeSentences, resolveWordStatus, 10, effectiveCandidateWords),
+        [activeSentences, resolveWordStatus, effectiveCandidateWords],
     );
 
     const fallbackSentenceIndex = useMemo(() => {
@@ -468,6 +492,55 @@ export default function ScriptReaderPage() {
     }, [logicalUnits, activeSentenceIndex]);
 
     const activeUnit = currentUnitOrder !== null ? logicalUnits[currentUnitOrder] ?? null : null;
+
+    const initialVirtuosoIndex = useMemo(() => {
+        if (fallbackSentenceIndex === null || paragraphs.length <= VIRTUALIZE_PARAGRAPH_THRESHOLD) {
+            return undefined;
+        }
+        const blockPos = paragraphs.findIndex((b) =>
+            b.sentences.some((s) => s.index === fallbackSentenceIndex),
+        );
+        return blockPos > 0 ? blockPos : undefined;
+    }, [fallbackSentenceIndex, paragraphs]);
+
+    const flushPlainScrollTranslation = useCallback((el: HTMLDivElement) => {
+        if (paragraphs.length === 0) return;
+        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+        const ratio = Math.min(1, Math.max(0, el.scrollTop / maxScroll));
+        const approxIdx = Math.min(
+            paragraphs.length - 1,
+            Math.floor(ratio * paragraphs.length),
+        );
+        const target = paragraphs[approxIdx]?.sentences[0];
+        if (target) {
+            requestReaderTranslation(target.fileHash, target.index);
+        }
+    }, [paragraphs, requestReaderTranslation]);
+
+    const handlePlainScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+        const el = e.currentTarget;
+        const now = Date.now();
+        const elapsed = now - lastScrollTranslateTsRef.current;
+        if (elapsed >= PLAIN_SCROLL_THROTTLE_MS) {
+            if (scrollThrottleTimerRef.current !== null) {
+                clearTimeout(scrollThrottleTimerRef.current);
+                scrollThrottleTimerRef.current = null;
+            }
+            lastScrollTranslateTsRef.current = now;
+            flushPlainScrollTranslation(el);
+            return;
+        }
+        if (scrollThrottleTimerRef.current === null) {
+            scrollThrottleTimerRef.current = setTimeout(() => {
+                scrollThrottleTimerRef.current = null;
+                lastScrollTranslateTsRef.current = Date.now();
+                const scroller = plainScrollerRef.current;
+                if (scroller) {
+                    flushPlainScrollTranslation(scroller);
+                }
+            }, PLAIN_SCROLL_THROTTLE_MS - elapsed);
+        }
+    }, [flushPlainScrollTranslation]);
 
     const scrollToSentenceIndex = useCallback((sentenceIndex: number) => {
         const blockPos = paragraphs.findIndex((b) => b.sentences.some((s) => s.index === sentenceIndex));
@@ -565,32 +638,6 @@ export default function ScriptReaderPage() {
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [activeDoc, handleStepUnit, logicalUnits.length]);
-
-    const handlePlaySingleUnit = useCallback(async (unit: SentenceBlock) => {
-        if (!activeDoc || unit.sentences.length === 0) return;
-        const docId = activeDoc.videoId;
-        const epoch = ++audioEpochRef.current;
-        const first = unit.sentences[0];
-        const last = unit.sentences[unit.sentences.length - 1];
-        const fullText = unit.sentences.map((s) => s.text.trim()).filter(Boolean).join(' ');
-        setPlayingAudioScope({ videoId: docId, index: unit.repr.index });
-        try {
-            await playContextAudio({
-                text: fullText,
-                videoPath: activeDoc.videoPath,
-                startTime: first.adjustedStart ?? first.start,
-                endTime: last.adjustedEnd ?? last.end,
-                playbackRate: 1,
-                waitForEnd: true,
-            });
-        } catch {
-            // 播放失败静默收回播放态
-        } finally {
-            if (audioEpochRef.current === epoch) {
-                setPlayingAudioScope(null);
-            }
-        }
-    }, [activeDoc]);
 
     const handleToggleTranslation = useCallback(() => {
         const next = !showTranslation;
@@ -750,9 +797,21 @@ export default function ScriptReaderPage() {
                 oldFileHash: targetSentence.fileHash,
                 lines: nextLines,
             });
+            const nextSrtPath = response.srt.filePath;
+            if (
+                prevEffectiveVideoIdRef.current === targetVideoId
+                && nextSrtPath
+                && nextSrtPath !== activeDoc.srtFile
+            ) {
+                skipReloadForSrtRef.current = {
+                    videoId: targetVideoId,
+                    srtFile: nextSrtPath,
+                    reloadToken: docReloadToken,
+                };
+            }
             setDocuments((prev) => prev.map((d) => (
                 d.videoId === targetVideoId
-                    ? { ...d, srtFile: response.srt.filePath, hasSubtitle: true }
+                    ? { ...d, srtFile: nextSrtPath, hasSubtitle: true }
                     : d
             )));
             if (prevEffectiveVideoIdRef.current !== targetVideoId) {
@@ -771,7 +830,7 @@ export default function ScriptReaderPage() {
         } finally {
             setIsSavingEdit(false);
         }
-    }, [activeDoc, activeSentences, isSavingEdit, t]);
+    }, [activeDoc, activeSentences, docReloadToken, isSavingEdit, t]);
 
     const startAudioTranscription = useCallback(async (videoId: string) => {
         const modelReady = await isAnyLocalAsrModelReady();
@@ -1000,92 +1059,20 @@ export default function ScriptReaderPage() {
                                     className="flex-1 min-w-0 flex flex-col min-h-0 bg-body/60"
                                 >
                                     {!activeHasSubtitle ? (
-                                        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-4">
-                                            {isTranscribingActive ? (
-                                                <>
-                                                    <Loader2 className="h-8 w-8 text-accent animate-spin" />
-                                                    <Text type="body" weight="medium">
-                                                        {t('scriptReader.transcribingTitle', { defaultValue: '正在本地语音转写生成精读文稿...' })}
-                                                    </Text>
-                                                    <Text type="supporting" color="secondary" role="status" aria-live="polite">
-                                                        {activeProgress ?? t('scriptReader.transcribingPreparing', { defaultValue: '准备声学识别引擎中...' })}
-                                                    </Text>
-                                                    {typeof activePercent === 'number' && (
-                                                        <div className="w-64 h-1.5 rounded-full bg-muted overflow-hidden">
-                                                            <div
-                                                                className="h-full bg-accent transition-all duration-300"
-                                                                style={{ width: `${Math.min(100, Math.max(4, activePercent))}%` }}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    <Button
-                                                        size="sm"
-                                                        variant="secondary"
-                                                        isDisabled={!canCancelSubtitleGeneration(activeGenerationPhase)}
-                                                        label={t('scriptReader.cancelTranscribe', { defaultValue: '取消转写' })}
-                                                        onClick={() => void cancelGeneration(
-                                                            activeDoc.videoId,
-                                                            (msg) => t('scriptReader.transcribeFailed', { defaultValue: '转写失败: {{message}}', message: msg }),
-                                                        )}
-                                                    />
-                                                </>
-                                            ) : asrMissingForVideoId === activeDoc.videoId ? (
-                                                <>
-                                                    <Headphones className="h-8 w-8 text-secondary/70" />
-                                                    <Text type="body" weight="medium">
-                                                        {t('scriptReader.asrMissingTitle', { defaultValue: '尚未安装本地语音识别模型' })}
-                                                    </Text>
-                                                    <Text type="supporting" color="secondary" className="max-w-md">
-                                                        {t('scriptReader.asrMissingDesc', {
-                                                            defaultValue: '纯音频转写需要本地离线语音识别模型，你可以前往设置一键安装，或直接挂载同音频对应的 .srt 字幕文件。',
-                                                        })}
-                                                    </Text>
-                                                    <div className="flex items-center gap-2">
-                                                        <Button
-                                                            size="sm"
-                                                            variant="primary"
-                                                            icon={<Settings className="h-3.5 w-3.5" />}
-                                                            label={t('scriptReader.goInstallAsr', { defaultValue: '前往设置安装模型' })}
-                                                            onClick={() => navigate('/settings/resources')}
-                                                        />
-                                                        <Button
-                                                            size="sm"
-                                                            variant="secondary"
-                                                            icon={<Upload className="h-3.5 w-3.5" />}
-                                                            label={t('scriptReader.attachSrtBtn', { defaultValue: '挂载已有 .srt' })}
-                                                            onClick={() => void handleAttachExternalSrt(activeDoc)}
-                                                        />
-                                                    </div>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Headphones className="h-8 w-8 text-accent/80" />
-                                                    <Text type="body" weight="medium">
-                                                        {t('scriptReader.audioPendingTitle', { defaultValue: '该音频尚无配套文稿' })}
-                                                    </Text>
-                                                    <Text type="supporting" color="secondary" className="max-w-md">
-                                                        {t('scriptReader.audioPendingDesc', {
-                                                            defaultValue: '可直接使用本地识别模型转写为按意群排版的精读文稿，或挂载已有的 .srt 字幕文件。',
-                                                        })}
-                                                    </Text>
-                                                    <div className="flex items-center gap-2">
-                                                        <Button
-                                                            size="sm"
-                                                            variant="primary"
-                                                            label={t('scriptReader.startTranscribe', { defaultValue: '开始本地识别转写' })}
-                                                            onClick={() => void startAudioTranscription(activeDoc.videoId)}
-                                                        />
-                                                        <Button
-                                                            size="sm"
-                                                            variant="secondary"
-                                                            icon={<Upload className="h-3.5 w-3.5" />}
-                                                            label={t('scriptReader.attachSrtBtn', { defaultValue: '挂载已有 .srt' })}
-                                                            onClick={() => void handleAttachExternalSrt(activeDoc)}
-                                                        />
-                                                    </div>
-                                                </>
+                                        <ReaderAudioPendingView
+                                            isTranscribing={isTranscribingActive}
+                                            activeProgress={activeProgress}
+                                            activePercent={activePercent}
+                                            canCancel={canCancelSubtitleGeneration(activeGenerationPhase)}
+                                            asrMissing={asrMissingForVideoId === activeDoc.videoId}
+                                            onCancelTranscribe={() => void cancelGeneration(
+                                                activeDoc.videoId,
+                                                (msg) => t('scriptReader.transcribeFailed', { defaultValue: '转写失败: {{message}}', message: msg }),
                                             )}
-                                        </div>
+                                            onGoInstallAsr={() => navigate('/settings/resources')}
+                                            onStartTranscribe={() => void startAudioTranscription(activeDoc.videoId)}
+                                            onAttachExternalSrt={() => void handleAttachExternalSrt(activeDoc)}
+                                        />
                                     ) : loadingScript ? (
                                         <div className="py-12 text-center text-sm text-secondary">
                                             {t('scriptReader.loadingScript', { defaultValue: '加载文稿中...' })}
@@ -1116,6 +1103,7 @@ export default function ScriptReaderPage() {
                                             ref={paragraphVirtuosoRef}
                                             className="flex-1 min-h-0 scrollbar-thin scrollbar-thumb-rounded-full"
                                             data={paragraphs}
+                                            initialTopMostItemIndex={initialVirtuosoIndex}
                                             computeItemKey={(idx, block) => `para-${block.sentences[0]?.index ?? idx}`}
                                             rangeChanged={({ startIndex, endIndex }) => {
                                                 const midBlockIdx = Math.min(
@@ -1148,20 +1136,7 @@ export default function ScriptReaderPage() {
                                     ) : (
                                         <div
                                             ref={plainScrollerRef}
-                                            onScroll={(e) => {
-                                                if (paragraphs.length === 0) return;
-                                                const el = e.currentTarget;
-                                                const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-                                                const ratio = Math.min(1, Math.max(0, el.scrollTop / maxScroll));
-                                                const approxIdx = Math.min(
-                                                    paragraphs.length - 1,
-                                                    Math.floor(ratio * paragraphs.length),
-                                                );
-                                                const target = paragraphs[approxIdx]?.sentences[0];
-                                                if (target) {
-                                                    requestReaderTranslation(target.fileHash, target.index);
-                                                }
-                                            }}
+                                            onScroll={handlePlainScroll}
                                             className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full px-10 py-8 flex flex-col gap-6"
                                         >
                                             {paragraphs.map((block, idx) => (

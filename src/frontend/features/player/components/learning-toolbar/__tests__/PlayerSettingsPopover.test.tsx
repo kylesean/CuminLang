@@ -97,7 +97,7 @@ describe('PlayerSettingsPopover', () => {
         const trigger = screen.getByRole('button', { name: /controlBox\.title/i });
         fireEvent.click(trigger);
 
-        const allSettingsBtn = screen.getByRole('button', { name: /全部播放设置/i });
+        const allSettingsBtn = screen.getByRole('button', { name: /外观与界面设置/i });
         fireEvent.click(allSettingsBtn);
         expect(mockNavigate).toHaveBeenCalledWith('/settings/appearance');
     });

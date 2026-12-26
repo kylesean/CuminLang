@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import React, { lazy, Suspense, useEffect } from 'react';
+import React, { lazy, Suspense, useEffect, useRef } from 'react';
 import useSetting from '@/frontend/features/settings/settingsStore';
 import { HashRouter, Link as RouterLink, type LinkProps as RouterLinkProps, Navigate, Route, Routes } from 'react-router-dom';
 import { LinkProvider } from '@astryxdesign/core/Link';
@@ -19,9 +19,13 @@ import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { applyLanguageSetting } from '@/frontend/i18n';
 import { PlayerLoadingSkeleton, StartupLoading } from '@/frontend/components/shared/LoadingStates';
 import { Theme } from '@astryxdesign/core/theme';
-import { themes, type ThemeSlug } from '../../astryx-themes';
 import type { AppearanceThemeFamily } from '@/common/contracts/appearance-setting-vo';
-import { DARK_ONLY_THEME_SLUGS, THEME_SLUG_BY_FAMILY } from '@/frontend/app/themeFamilies';
+import {
+    DARK_ONLY_THEME_SLUGS,
+    THEME_SLUG_BY_FAMILY,
+    useAstryxTheme,
+    type ThemeSlug,
+} from '@/frontend/app/themeLoader';
 import { resolveStartupGate, type StartupGate } from '@/frontend/app/lib/startup-gate';
 import {
     normalizeMirroredTheme,
@@ -83,6 +87,10 @@ RouterLinkAdapter.displayName = 'RouterLinkAdapter';
  */
 export const App = () => {
     const { t } = useI18nTranslation('toast');
+    const tRef = useRef(t);
+    useEffect(() => {
+        tRef.current = t;
+    }, [t]);
     const settingsInit = useSetting((s) => s.init);
     const theme = useSetting((s) => s.values.get('appearance.theme'));
     const themeFamily = useSetting((s) => s.values.get('appearance.themeFamily')) || 'neutral';
@@ -183,13 +191,14 @@ export const App = () => {
                     return;
                 }
                 const latest = result.releases[0];
-                const versionTitle = t('updateAvailableTitle', { version: latest.version });
+                const translate = tRef.current;
+                const versionTitle = translate('updateAvailableTitle', { version: latest.version });
                 showNotification({
                     id: UPDATE_TOAST_ID,
                     duration: 8000,
                     message: versionTitle,
                     action: {
-                        label: t('updateAvailableAction'),
+                        label: translate('updateAvailableAction'),
                         onClick: () => {
                             void backendClient.call('system/open-url', latest.url).catch((error) => {
                                 showNotification({
@@ -206,7 +215,7 @@ export const App = () => {
         }, UPDATE_CHECK_DELAY_MS);
 
         return () => window.clearTimeout(timer);
-    }, [isDesktopLyricsRoute, t]);
+    }, [isDesktopLyricsRoute]);
 
     const effectiveThemeMode = resolveEffectiveThemeMode({
         settingsInit,
@@ -214,7 +223,7 @@ export const App = () => {
         theme,
         isDarkOnlyTheme,
     });
-    const activeTheme = themes[themeSlug] ?? themes['dp-neutral'];
+    const activeTheme = useAstryxTheme(themeSlug);
 
     if (isDesktopLyricsRoute) {
         return (
@@ -337,6 +346,7 @@ export const App = () => {
                                             element={<Eb key="import"><YoutubeImportSetting /></Eb>}
                                         />
                                     </Route>
+                                    <Route path="*" element={<Navigate to="/" replace />} />
                                 </Route>
                             </Route>
                                 </Routes>
@@ -356,8 +366,12 @@ export const App = () => {
                     className: 'border border-border/80 bg-body/95 text-primary shadow-lg backdrop-blur-md text-sm font-medium rounded-lg',
                 }}
             />
-            <GlobalShortCut />
-            <WordPopoverHost />
+            {gate?.kind === 'main' && (
+                <>
+                    <GlobalShortCut />
+                    <WordPopoverHost />
+                </>
+            )}
         </Theme>
     );
 };

@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import usePracticePanel from '@/frontend/features/practice/practiceStore';
@@ -110,7 +111,11 @@ describe('PracticePanel 录音与页签切换（真实调用路径）', () => {
     });
 
     it('录音中点「听写」页签后，麦克风停止且 recording 归位', async () => {
-        render(<PracticePanel />);
+        render(
+            <MemoryRouter>
+                <PracticePanel />
+            </MemoryRouter>,
+        );
 
         // 录音按钮：录音态下文案为 "recorder.stop"
         const startButton = await screen.findByText('recorder.start');

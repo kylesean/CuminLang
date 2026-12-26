@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sentence } from '@/common/types/SentenceC';
 import { practiceApi } from '@/frontend/features/practice/practiceApi';
@@ -126,6 +127,12 @@ const makeSentence = (index: number, text: string): Sentence => ({
     struct: { original: text, blocks: [] },
 });
 
+const renderPracticePanel = () => render(
+    <MemoryRouter>
+        <PracticePanel />
+    </MemoryRouter>,
+);
+
 describe('PracticeDock 重构工坊核心交互', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -161,7 +168,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('词槽即时听写：空格校验推进词槽，/ 提示首字母，末词自动提交评分', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         const input = screen.getByLabelText('dictation.placeholder') as HTMLInputElement;
         fireEvent.change(input, { target: { value: 'hello' } });
@@ -195,7 +202,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('词槽听写拼错词后按空格不卡死，保留误拼并自动跳下一词；尾随空格同步触发推进', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         const input0 = screen.getByLabelText('dictation.placeholder') as HTMLInputElement;
         // 拼错第一个词按空格：仍应跳到第二个词（value 清空进入第 2 槽）
@@ -223,7 +230,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('支持切换到整句盲听挑战并在 Enter 提交后显示内联差异', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         fireEvent.click(screen.getByText('整句盲听'));
         expect(usePracticePanel.getState().dictationStyle).toBe('blind');
@@ -243,7 +250,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     it('跟读模式下未装本地 ASR 模型仍允许录音（优雅降级，不锁定按钮）', () => {
         mockAsrReady.value = false;
         usePracticePanel.setState({ mode: 'shadowing', shadowingStyle: 'record' });
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         const micBtn = screen.getByText('recorder.start').closest('button')!;
         expect(micBtn).not.toBeDisabled();
@@ -252,7 +259,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
 
     it('切换跟读「节拍流」时自动接管播放器影子留白模式并可调整倍率', () => {
         usePracticePanel.setState({ mode: 'shadowing', shadowingStyle: 'record' });
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         fireEvent.click(screen.getByText('节拍流'));
         expect(usePlayer.getState().shadowing).toBe(true);
@@ -268,7 +275,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('支持切换专注态与按筛选队列计数（全部/未练/低分）', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         const focusBtn = screen.getByLabelText('切换专注模式');
         fireEvent.click(focusBtn);
@@ -285,7 +292,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('筛选队列匹配为 0 句时不静默回退全量，展示空态与重置按钮；退出时重置专注态', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         fireEvent.click(screen.getByLabelText('切换专注模式'));
         expect(usePracticePanel.getState().focusMode).toBe(true);
@@ -314,7 +321,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
             clearPracticeClip: vi.fn(),
         } as never);
 
-        render(<PracticePanel />);
+        renderPracticePanel();
         fireEvent.click(screen.getByText('整句盲听'));
 
         const textarea = screen.getByLabelText('dictation.placeholder') as HTMLTextAreaElement;
@@ -349,7 +356,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
         } as never);
 
         usePracticePanel.setState({ mode: 'shadowing', shadowingStyle: 'record', autoRecordFlow: true });
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         // 点「开始录音」在自动流下先进入原声示范等待态，点「取消示范」可中止
         fireEvent.click(screen.getByText('recorder.start').closest('button')!);
@@ -367,7 +374,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('打开查词浮层时按 Esc 不得连带关闭练习工作台', () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
         act(() => {
             useWordPopoverStore.setState({ open: true });
         });
@@ -381,7 +388,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
     });
 
     it('词槽听写空格跳过后再回退到原空槽，仍能再次按空格跳往下一槽', async () => {
-        render(<PracticePanel />);
+        renderPracticePanel();
 
         const input0 = screen.getByLabelText('dictation.placeholder') as HTMLInputElement;
         fireEvent.keyDown(input0, { key: ' ' });
@@ -444,7 +451,7 @@ describe('PracticeDock 重构工坊核心交互', () => {
         }];
 
         try {
-            render(<PracticePanel />);
+            renderPracticePanel();
             fireEvent.click(screen.getByLabelText('result.history 1'));
             fireEvent.click(await screen.findByLabelText('result.playMine'));
             expect(audioPlayMock).toHaveBeenCalledTimes(1);

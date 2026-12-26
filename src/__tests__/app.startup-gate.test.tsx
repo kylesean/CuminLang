@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { App } from '../frontend/app/App';
 
+let currentT = (key: string) => key;
+
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
-        t: (key: string) => key,
+        t: currentT,
     }),
 }));
 
@@ -47,6 +49,12 @@ function stubStartupState(options: {
 describe('应用启动门槛', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        currentT = (key: string) => key;
+        window.location.hash = '#/';
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it('从未完成过引导时，启动进入首次使用引导页', async () => {
@@ -84,5 +92,51 @@ describe('应用启动门槛', () => {
 
         expect(screen.getByRole('status', { name: 'loading' })).toBeDefined();
         expect(screen.getByText('loading')).toBeDefined();
+    });
+
+    it('主界面访问未知路径时重定向回首页，不渲染空白 Outlet', async () => {
+        window.location.hash = '#/unknown-route-xyz';
+        stubStartupState({ onboardingCompletedVersion: '1', migrationFailed: false });
+
+        render(<App />);
+
+        expect(await screen.findByRole('button', { name: 'home' })).toBeDefined();
+        expect(window.location.hash).toBe('#/');
+    });
+
+    it('非 main 启动阶段不注册 WordPopoverHost 的全局 mouseup 监听', async () => {
+        const addEventSpy = vi.spyOn(document, 'addEventListener');
+        try {
+            stubStartupState({ onboardingCompletedVersion: null, migrationFailed: false });
+            render(<App />);
+
+            expect(await screen.findByText('steps.storage.heroTitle')).toBeDefined();
+            const mouseupAdds = addEventSpy.mock.calls.filter(([eventName]) => eventName === 'mouseup');
+            expect(mouseupAdds).toHaveLength(0);
+        } finally {
+            addEventSpy.mockRestore();
+        }
+    });
+
+    it('切换语言导致 t 引用变化时，不重置 6 秒自动检查更新定时器', () => {
+        vi.useFakeTimers();
+        electronCall.mockImplementation((path: string) => {
+            if (path === 'system/check-update') {
+                return Promise.resolve({ status: 'ok', releases: [], shouldNotify: false });
+            }
+            return new Promise(() => undefined);
+        });
+
+        const { rerender } = render(<App />);
+
+        vi.advanceTimersByTime(4000);
+        // 模拟语言切换产生新 t 函数引用并触发重渲染
+        currentT = (key: string) => `en:${key}`;
+        rerender(<App />);
+
+        // 再过 2000ms（累计 6000ms）应即刻触发检查，而非被重置重新等 6000ms
+        vi.advanceTimersByTime(2000);
+        const checkUpdateCalls = electronCall.mock.calls.filter(([path]) => path === 'system/check-update');
+        expect(checkUpdateCalls).toHaveLength(1);
     });
 });

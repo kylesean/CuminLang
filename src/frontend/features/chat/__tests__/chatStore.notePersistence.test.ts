@@ -50,7 +50,8 @@ import useChatPanel from '../chatStore';
 
 type SaveStudyNoteParams = {
     sentenceKey: string;
-    noteSummary: string;
+    noteSummary?: string;
+    messages?: Array<{ id: string; role: 'user' | 'assistant'; plainText: string }>;
 };
 
 /** 把会话面板摆到「视频 A 第 0 行、笔记为指定文本」的基线。 */
@@ -87,6 +88,7 @@ describe('chatStore 笔记持久化串行化', () => {
         vi.clearAllMocks();
         playbackState.videoId = 'video-a';
         vi.mocked(chatApi.saveStudyNote).mockResolvedValue(undefined as never);
+        vi.mocked(chatApi.createSession).mockResolvedValue({ sessionId: 'sess-recreated' } as never);
         seedNoteContext('v1');
     });
 
@@ -193,5 +195,83 @@ describe('chatStore 笔记持久化串行化', () => {
         const calls = vi.mocked(chatApi.saveStudyNote).mock.calls as unknown as SaveStudyNoteParams[][];
         expect(calls).toHaveLength(1);
         expect(calls[0]?.[0]?.noteSummary).toBe('v1');
+    });
+
+    it('saveNoteSummary 与 persistLatestMessages 共享串行链，不并发写入且切句时丢弃过期消息落盘', async () => {
+        const resolvers = stubManualSave();
+
+        const noteSave = useChatPanel.getState().saveNoteSummary();
+        const msgSave = useChatPanel.getState().persistLatestMessages([
+            { id: 'm1', role: 'user', blocks: [{ kind: 'text', text: 'Explain this idiom' }], plainText: 'Explain this idiom' },
+        ]);
+        await vi.waitFor(() => {
+            expect(chatApi.saveStudyNote).toHaveBeenCalledTimes(1);
+        });
+
+        // 切句后：排队中的 persistLatestMessages 必须因锚点变更被丢弃
+        useChatPanel.setState({ anchorIndex: 2, anchorFileHash: 'hash-a', topicKey: 'Sentence 2' });
+        resolvers[0]?.();
+        await Promise.allSettled([noteSave, msgSave]);
+
+        const calls = vi.mocked(chatApi.saveStudyNote).mock.calls as unknown as SaveStudyNoteParams[][];
+        expect(calls).toHaveLength(1);
+        expect(calls[0]?.[0]?.noteSummary).toBe('v1');
+    });
+
+    it('resetConversationView 串行排在在途写入之后，并使排队中的旧对话轮次 persistLatestMessages 作废', async () => {
+        const resolvers = stubManualSave();
+
+        const firstSave = useChatPanel.getState().saveNoteSummary();
+        await vi.waitFor(() => {
+            expect(chatApi.saveStudyNote).toHaveBeenCalledTimes(1);
+        });
+
+        // 在第一次写入未决期间：先排入旧对话消息，再触发重置对话
+        const staleMsgSave = useChatPanel.getState().persistLatestMessages([
+            { id: 'm-old', role: 'user', blocks: [{ kind: 'text', text: 'old turn' }], plainText: 'old turn' },
+        ]);
+        useChatPanel.getState().resetConversationView();
+
+        // 放行第一次保存：staleMsgSave 因 conversationEpoch 过期直接跳过，紧接着只执行 reset 的清空写入
+        resolvers[0]?.();
+        await vi.waitFor(() => {
+            expect(chatApi.saveStudyNote).toHaveBeenCalledTimes(2);
+        });
+
+        resolvers[1]?.();
+        await Promise.allSettled([firstSave, staleMsgSave]);
+
+        const calls = vi.mocked(chatApi.saveStudyNote).mock.calls as unknown as SaveStudyNoteParams[][];
+        expect(calls).toHaveLength(2);
+        expect(calls[0]?.[0]?.noteSummary).toBe('v1');
+        expect(calls[1]?.[0]?.messages).toEqual([]);
+    });
+
+    it('resetConversationView 排队期间发生 clear/切句时，旧句的清空写入被代际校验拦下', async () => {
+        const resolvers = stubManualSave();
+
+        const firstSave = useChatPanel.getState().saveNoteSummary();
+        await vi.waitFor(() => {
+            expect(chatApi.saveStudyNote).toHaveBeenCalledTimes(1);
+        });
+
+        useChatPanel.getState().resetConversationView();
+        // reset 写入尚未执行即被 clear 并切到新上下文
+        useChatPanel.getState().clear();
+        seedNoteContext('new context');
+
+        resolvers[0]?.();
+        const afterClearSave = useChatPanel.getState().saveNoteSummary('after clear');
+        await vi.waitFor(() => {
+            expect(chatApi.saveStudyNote).toHaveBeenCalledTimes(2);
+        });
+        resolvers[1]?.();
+        await Promise.allSettled([firstSave, afterClearSave]);
+
+        const calls = vi.mocked(chatApi.saveStudyNote).mock.calls as unknown as SaveStudyNoteParams[][];
+        // 第 1 次为最初保存，第 2 次为新上下文的 'after clear'；中间旧句 reset 的 messages: [] 被跳过
+        expect(calls).toHaveLength(2);
+        expect(calls[1]?.[0]?.noteSummary).toBe('after clear');
+        expect(calls.some((call) => Array.isArray(call[0]?.messages) && call[0].messages.length === 0)).toBe(false);
     });
 });
