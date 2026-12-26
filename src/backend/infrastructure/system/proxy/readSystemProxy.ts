@@ -141,6 +141,15 @@ const readFromEnv = (): SystemProxyInfo | null => {
 };
 
 /**
+ * 系统代理查询子进程约束：限制单次执行最长 5 秒并在 Windows 下隐藏控制台窗口，
+ * 防止系统命令挂起永久锁死 `ProxyService.proxyApplyQueue`。
+ */
+const SYSTEM_PROXY_COMMAND_OPTIONS = {
+    timeout: 5_000,
+    windowsHide: true,
+} as const;
+
+/**
  * 读取操作系统级代理配置。
  *
  * 平台差异：
@@ -152,14 +161,15 @@ const readFromEnv = (): SystemProxyInfo | null => {
  */
 export const readSystemProxy = async (): Promise<SystemProxyInfo | null> => {
     if (process.platform === 'darwin') {
-        const { stdout } = await execFileAsync('scutil', ['--proxy']);
+        const { stdout } = await execFileAsync('scutil', ['--proxy'], SYSTEM_PROXY_COMMAND_OPTIONS);
         return parseMacScutil(stdout);
     }
     if (process.platform === 'win32') {
-        const { stdout } = await execFileAsync('reg', [
-            'query',
-            'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
-        ]);
+        const { stdout } = await execFileAsync(
+            'reg',
+            ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+            SYSTEM_PROXY_COMMAND_OPTIONS,
+        );
         return parseWindowsReg(stdout);
     }
     return readFromEnv();

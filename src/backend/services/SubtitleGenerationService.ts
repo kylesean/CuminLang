@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'path';
 import { inject, injectable, optional } from 'inversify';
 import { getMainLogger } from '@/backend/infrastructure/logger';
@@ -7,6 +9,7 @@ import type FfmpegService from '@/backend/services/FfmpegService';
 import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAssetMigrationService';
 import type WatchHistoryService from '@/backend/services/WatchHistoryService';
 import type TranscriptionEngineSelector from '@/backend/services/TranscriptionEngineSelector';
+import type AsrCacheRepository from '@/backend/services/repositories/AsrCacheRepository';
 import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import type SpeechRecognitionGateway from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 import type { SpeechRecognitionToken } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
@@ -18,6 +21,7 @@ import type LocalModelService from '@/backend/services/models/LocalModelService'
 import MatchSrt from '@/backend/utils/MatchSrt';
 import { ObjUtil } from '@/backend/utils/ObjUtil';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
+import { computeAudioFingerprint } from '@/backend/utils/media/audioFingerprint';
 import { reconcileAudioAndTextSubtitles } from '@/backend/utils/subtitle/AudioTextReconciler';
 import EnglishSubtitleSegmenter from '@/backend/utils/subtitle/EnglishSubtitleSegmenter';
 import { DpTaskState } from '@/common/contracts/dp-task';
@@ -43,6 +47,89 @@ const CHUNK_SECONDS = 24;
 const CHUNK_OVERLAP_SECONDS = 1.5;
 /** 尾片小于该阈值时直接并入上一分片（仍满足 ≤ 30s），避免为极短残片额外起一次识别进程。 */
 const MIN_TAIL_CHUNK_SECONDS = 4.5;
+/** 断点续跑 checkpoint 文件结构版本。 */
+const CHECKPOINT_VERSION = 1;
+/** checkpoint 文件名（存于视频稳定临时目录内）。 */
+const CHECKPOINT_FILE_NAME = 'checkpoint.json';
+/** 内容寻址 ASR 缓存保留上限，避免 SQLite 无限膨胀。 */
+const ASR_CACHE_MAX_ENTRIES = 200;
+
+interface VideoFileMeta {
+    size: number;
+    mtimeMs: number;
+}
+
+interface SubtitleGenerationCheckpoint {
+    version: number;
+    videoSize: number;
+    videoMtimeMs: number;
+    engine: string;
+    ranges: Array<{ start: number; end: number }>;
+    cutPoints: number[];
+    completed: Record<number, SpeechRecognitionToken[]>;
+}
+
+async function readVideoFileMeta(videoPath: string): Promise<VideoFileMeta | null> {
+    try {
+        const stat = await fs.stat(videoPath);
+        if (!stat.isFile()) {
+            return null;
+        }
+        return { size: stat.size, mtimeMs: stat.mtimeMs };
+    } catch {
+        return null;
+    }
+}
+
+function isValidToken(value: unknown): value is SpeechRecognitionToken {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.text !== 'string' || typeof record.start !== 'number' || !Number.isFinite(record.start)) {
+        return false;
+    }
+    if (record.end !== undefined && (typeof record.end !== 'number' || !Number.isFinite(record.end))) {
+        return false;
+    }
+    return true;
+}
+
+function rangesMatch(
+    saved: unknown,
+    expected: ReadonlyArray<{ start: number; end: number }>,
+): boolean {
+    if (!Array.isArray(saved) || saved.length !== expected.length) {
+        return false;
+    }
+    for (let i = 0; i < expected.length; i++) {
+        const item = saved[i] as Record<string, unknown> | null;
+        if (
+            typeof item !== 'object'
+            || item === null
+            || typeof item.start !== 'number'
+            || typeof item.end !== 'number'
+            || Math.abs(item.start - expected[i].start) > 1e-6
+            || Math.abs(item.end - expected[i].end) > 1e-6
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function cutPointsMatch(saved: unknown, expected: readonly number[]): boolean {
+    if (!Array.isArray(saved) || saved.length !== expected.length) {
+        return false;
+    }
+    for (let i = 0; i < expected.length; i++) {
+        const value = saved[i];
+        if (typeof value !== 'number' || Math.abs(value - expected[i]) > 1e-6) {
+            return false;
+        }
+    }
+    return true;
+}
 
 /**
  * 为指定媒体时长规划本地 ASR 分片抽取区间与词级合并切分点。
@@ -159,6 +246,8 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
         private readonly parakeetModelService?: LocalModelService,
         @optional() @inject(TYPES.WhisperCppModelService)
         private readonly whisperCppModelService?: LocalModelService,
+        @optional() @inject(TYPES.AsrCacheRepository)
+        private readonly asrCacheRepo?: AsrCacheRepository,
     ) {}
 
     /**
@@ -393,8 +482,311 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
         return `subtitle-generation:${taskId}`;
     }
 
+    private notifyAssetMigrationWarning(
+        title: string,
+        message: string,
+        dedupeKey: string,
+        job: string,
+    ): void {
+        if (!this.rendererGateway) {
+            return;
+        }
+        try {
+            this.rendererGateway.fireAndForget('ui/show-toast', {
+                title,
+                message,
+                variant: 'warning',
+                duration: 6500,
+                dedupeKey,
+            });
+        } catch (notifyError) {
+            this.logger.warn('failed to notify renderer of subtitle asset migration warning', {
+                job,
+                error: notifyError instanceof Error ? notifyError.message : String(notifyError),
+            });
+        }
+    }
+
+    /** 按视频路径派生的稳定临时目录，供断点续跑复用未清理的 checkpoint。 */
+    private checkpointFolderOf(tempRoot: string, videoPath: string): string {
+        const videoKey = createHash('sha1').update(videoPath).digest('hex').slice(0, 16);
+        return path.join(tempRoot, 'subtitle-generation', videoKey);
+    }
+
+    /** 渐进预览轨路径（`<stem>.local.srt.partial`）。 */
+    private partialSrtPathOf(srtPath: string): string {
+        return `${srtPath}.partial`;
+    }
+
+    /** 先写同目录临时文件再原子 rename，防止中断留下半份文件。 */
+    private async writeTextFileAtomically(filePath: string, content: string): Promise<void> {
+        if (typeof this.fileSystemGateway.moveFile === 'function') {
+            const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`;
+            try {
+                await this.fileSystemGateway.writeTextFile(tempPath, content);
+                await this.fileSystemGateway.moveFile(tempPath, filePath);
+            } catch (error) {
+                await this.removeFileQuietly(tempPath);
+                throw error;
+            }
+            return;
+        }
+        await this.fileSystemGateway.writeTextFile(filePath, content);
+    }
+
     /**
-     * 任务主体：预读取参考轨 → 分片识别 → 音文对账 → 意群分句 → 资产迁移 → 落盘并挂载。
+     * 安全覆盖最终 `.local.srt`：已存在旧文件时先保留单版本 `.local.srt.bak` 回退备份，再原子落盘。
+     */
+    private async writeFinalSrtSafely(srtPath: string, content: string): Promise<void> {
+        const backupPath = `${srtPath}.bak`;
+        if (await this.fileSystemGateway.fileExists(srtPath)) {
+            if (typeof this.fileSystemGateway.copyFile === 'function') {
+                await this.fileSystemGateway.copyFile(srtPath, backupPath);
+            } else {
+                const previous = await this.fileSystemGateway.readTextFile(srtPath);
+                await this.fileSystemGateway.writeTextFile(backupPath, previous);
+            }
+        }
+        await this.writeTextFileAtomically(srtPath, content);
+    }
+
+    private async removeFileQuietly(filePath: string): Promise<void> {
+        if (typeof this.fileSystemGateway.removeFileIfExists !== 'function') {
+            return;
+        }
+        try {
+            await this.fileSystemGateway.removeFileIfExists(filePath);
+        } catch {
+            // 清理失败不影响主流程
+        }
+    }
+
+    /** 读取并校验同视频、同引擎、同分片计划的有效断点。 */
+    private async loadCheckpoint(
+        checkpointPath: string,
+        videoMeta: VideoFileMeta,
+        engine: string,
+        ranges: ReadonlyArray<{ start: number; end: number }>,
+        cutPoints: readonly number[],
+    ): Promise<Map<number, SpeechRecognitionToken[]> | null> {
+        try {
+            if (!await this.fileSystemGateway.fileExists(checkpointPath)) {
+                return null;
+            }
+            const raw = await this.fileSystemGateway.readTextFile(checkpointPath);
+            const parsed = JSON.parse(raw) as Partial<SubtitleGenerationCheckpoint> | null;
+            if (
+                typeof parsed !== 'object'
+                || parsed === null
+                || parsed.version !== CHECKPOINT_VERSION
+                || parsed.videoSize !== videoMeta.size
+                || parsed.videoMtimeMs !== videoMeta.mtimeMs
+                || parsed.engine !== engine
+                || !rangesMatch(parsed.ranges, ranges)
+                || !cutPointsMatch(parsed.cutPoints, cutPoints)
+                || typeof parsed.completed !== 'object'
+                || parsed.completed === null
+                || Array.isArray(parsed.completed)
+            ) {
+                return null;
+            }
+            const completed = new Map<number, SpeechRecognitionToken[]>();
+            for (const [rawIndex, rawTokens] of Object.entries(parsed.completed)) {
+                const idx = Number(rawIndex);
+                if (!Number.isInteger(idx) || idx < 0 || idx >= ranges.length || !Array.isArray(rawTokens)) {
+                    return null;
+                }
+                const tokens: SpeechRecognitionToken[] = [];
+                for (const item of rawTokens) {
+                    if (!isValidToken(item)) {
+                        return null;
+                    }
+                    tokens.push(
+                        item.end === undefined
+                            ? { text: item.text, start: item.start }
+                            : { text: item.text, start: item.start, end: item.end },
+                    );
+                }
+                completed.set(idx, tokens);
+            }
+            return completed;
+        } catch {
+            return null;
+        }
+    }
+
+    private async saveCheckpoint(
+        tempFolder: string,
+        checkpointPath: string,
+        videoMeta: VideoFileMeta,
+        engine: string,
+        ranges: Array<{ start: number; end: number }>,
+        cutPoints: number[],
+        completedMap: ReadonlyMap<number, SpeechRecognitionToken[]>,
+        job: string,
+    ): Promise<void> {
+        try {
+            if (typeof this.fileSystemGateway.ensureDirectory === 'function') {
+                await this.fileSystemGateway.ensureDirectory(tempFolder);
+            }
+            const completed: Record<number, SpeechRecognitionToken[]> = {};
+            for (const [index, tokens] of completedMap.entries()) {
+                completed[index] = tokens;
+            }
+            const payload: SubtitleGenerationCheckpoint = {
+                version: CHECKPOINT_VERSION,
+                videoSize: videoMeta.size,
+                videoMtimeMs: videoMeta.mtimeMs,
+                engine,
+                ranges,
+                cutPoints,
+                completed,
+            };
+            await this.writeTextFileAtomically(checkpointPath, JSON.stringify(payload));
+        } catch (error) {
+            this.logger.warn('failed to persist subtitle generation checkpoint', {
+                job,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    }
+
+    /**
+     * 将从第 0 片起的连续已完成分片合成只读渐进预览轨并推送给前端。
+     */
+    private async publishProgressivePreview(args: {
+        videoId: string;
+        partialSrtPath: string;
+        completedMap: ReadonlyMap<number, SpeechRecognitionToken[]>;
+        cutPoints: readonly number[];
+        totalChunks: number;
+        job: string;
+    }): Promise<void> {
+        const contiguousTimelines: SpeechRecognitionToken[][] = [];
+        const contiguousCutPoints: number[] = [];
+        for (let idx = 0; idx < args.totalChunks; idx++) {
+            const tokens = args.completedMap.get(idx);
+            if (!tokens) {
+                break;
+            }
+            contiguousTimelines.push(tokens);
+            contiguousCutPoints.push(args.cutPoints[idx]);
+        }
+        if (contiguousTimelines.length === 0) {
+            return;
+        }
+        try {
+            const mergedTokens = this.segmenter.mergeTimelines(contiguousTimelines, contiguousCutPoints);
+            const previewWords = this.segmenter.createWords(mergedTokens);
+            const previewLines = this.segmenter.segmentWords(previewWords)
+                .map((line, index) => ({ ...line, index: index + 1 }));
+            if (previewLines.length === 0) {
+                return;
+            }
+            await this.writeTextFileAtomically(args.partialSrtPath, toSrtContent(previewLines));
+            this.rendererGateway?.fireAndForget('subtitle/track-progress', {
+                videoId: args.videoId,
+                partialSubtitlePath: args.partialSrtPath,
+                completedChunks: contiguousTimelines.length,
+                totalChunks: args.totalChunks,
+            });
+        } catch (error) {
+            this.logger.warn('failed to publish progressive subtitle preview', {
+                job: args.job,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    }
+
+    /**
+     * 完成落盘后的统一收尾：资产迁移、挂载观看记录、静默热切换通知与任务完成态推送。
+     */
+    private async finalizeGeneratedSubtitle(args: {
+        taskId: number;
+        videoId: string;
+        videoPath: string;
+        srtPath: string;
+        newContent: string;
+        lines: SrtLine[];
+        preContext: PreGenerationContext;
+        options?: SubtitleGenerationOptions;
+        job: string;
+        doneProgress: string;
+    }): Promise<void> {
+        const {
+            taskId,
+            videoId,
+            videoPath,
+            srtPath,
+            newContent,
+            lines,
+            preContext,
+            options,
+            job,
+            doneProgress,
+        } = args;
+
+        if (this.assetMigrationService && preContext.migrationSource) {
+            const newFileHash = ObjUtil.hash(newContent);
+            try {
+                const summary = await this.assetMigrationService.migrateTrackAssets({
+                    oldFileHash: preContext.migrationSource.fileHash,
+                    oldSentences: preContext.migrationSource.sentences,
+                    newFileHash,
+                    newSentences: lines,
+                });
+                const unmatched = summary?.unmatchedCount ?? 0;
+                if (unmatched > 0) {
+                    this.logger.warn('subtitle asset migration skipped unmatched items', {
+                        job,
+                        ...summary,
+                    });
+                    this.notifyAssetMigrationWarning(
+                        '部分学习记录未自动迁移',
+                        `有 ${unmatched} 条收藏、笔记或练习记录与新字幕匹配度不足，已保留在原字幕轨中，未做强制关联。`,
+                        `subtitle-asset-migration-unmatched:${videoId}`,
+                        job,
+                    );
+                }
+            } catch (migrationError) {
+                this.logger.warn('subtitle asset migration failed', {
+                    job,
+                    error: migrationError instanceof Error ? migrationError.message : String(migrationError),
+                });
+                this.notifyAssetMigrationWarning(
+                    '学习记录迁移失败',
+                    '新字幕已生成，但原有收藏、笔记或练习记录未能迁移到新轨道，原记录仍保留在旧轨道上。',
+                    `subtitle-asset-migration-failed:${videoId}`,
+                    job,
+                );
+            }
+        }
+
+        await this.watchHistoryService.attachSrt(videoPath, srtPath);
+
+        if (options?.silent && this.rendererGateway) {
+            try {
+                this.rendererGateway.fireAndForget('subtitle/track-refined', {
+                    videoId,
+                    subtitlePath: srtPath,
+                });
+            } catch (notifyError) {
+                this.logger.warn('failed to notify renderer of refined track', {
+                    job,
+                    error: notifyError instanceof Error ? notifyError.message : String(notifyError),
+                });
+            }
+        }
+
+        this.dpTaskService.finish(taskId, {
+            progress: doneProgress,
+            progressMeta: { code: 'done' },
+            result: srtPath,
+        });
+    }
+
+    /**
+     * 任务主体：预读取参考轨 → 内容指纹缓存命中 → 断点续跑分片识别与渐进预览 → 音文对账 → 意群分句 → 资产迁移 → 落盘并挂载。
      */
     private async run(
         taskId: number,
@@ -404,7 +796,24 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
         options?: SubtitleGenerationOptions,
     ): Promise<void> {
         const job = this.jobOf(taskId);
+        const partialSrtPath = this.partialSrtPathOf(srtPath);
         let tempFolder: string | null = null;
+        let keepResumeArtifacts = false;
+        let artifactsCleaned = false;
+        const cleanupResumeArtifacts = async (): Promise<void> => {
+            if (artifactsCleaned) {
+                return;
+            }
+            artifactsCleaned = true;
+            await this.removeFileQuietly(partialSrtPath);
+            if (tempFolder) {
+                try {
+                    await this.fileSystemGateway.removeDirectoryIfExists(tempFolder);
+                } catch (cleanupError) {
+                    this.logger.warn('subtitle generation temp cleanup failed', { job, error: cleanupError });
+                }
+            }
+        };
         try {
             const preContext = await this.capturePreGenerationContext(
                 videoId,
@@ -413,6 +822,7 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
             );
 
             const modelsRoot = await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.MODELS);
+            const engine = this.engineSelector.currentEngine();
             const gateway = this.engineSelector.select();
             this.gatewayByTask.set(taskId, gateway);
             this.dpTaskService.registerTask(taskId, {
@@ -431,44 +841,157 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
                 throw new Error(`无法读取媒体时长：${duration}`);
             }
 
+            const tempRoot = await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.TEMP);
+            tempFolder = this.checkpointFolderOf(tempRoot, videoPath);
+
+            // 内容寻址缓存：普通生成与后台静默精修优先复用同内容指纹结果；用户显式重生成绕过读缓存并刷新写缓存。
+            const rawFingerprint = await computeAudioFingerprint(videoPath, duration);
+            const cacheKey = rawFingerprint ? `${engine}:${rawFingerprint}` : null;
+            const shouldCheckCache = Boolean(this.asrCacheRepo && cacheKey)
+                && (!options?.regenerate || Boolean(options?.silent));
+            if (shouldCheckCache && this.asrCacheRepo && cacheKey) {
+                try {
+                    const cached = await this.asrCacheRepo.findByFingerprint(cacheKey);
+                    if (cached && cached.srtContent.trim().length > 0) {
+                        const cachedLines = parseSrt(cached.srtContent)
+                            .map((line, index) => ({ ...line, index: index + 1 }));
+                        if (cachedLines.length > 0) {
+                            this.dpTaskService.checkCancel(taskId);
+                            await this.writeFinalSrtSafely(srtPath, cached.srtContent);
+                            await cleanupResumeArtifacts();
+                            await this.finalizeGeneratedSubtitle({
+                                taskId,
+                                videoId,
+                                videoPath,
+                                srtPath,
+                                newContent: cached.srtContent,
+                                lines: cachedLines,
+                                preContext,
+                                options,
+                                job,
+                                doneProgress: '命中缓存，字幕生成完成',
+                            });
+                            this.logger.info('subtitle generated from asr cache', {
+                                job,
+                                engine: cached.engine,
+                                lines: cachedLines.length,
+                                srtPath,
+                            });
+                            return;
+                        }
+                    }
+                } catch (cacheError) {
+                    this.logger.warn('asr cache lookup skipped', {
+                        job,
+                        error: cacheError instanceof Error ? cacheError.message : String(cacheError),
+                    });
+                }
+            }
+
             const { ranges, cutPoints } = buildRecognitionChunkPlan(duration);
+            const checkpointPath = path.join(tempFolder, CHECKPOINT_FILE_NAME);
+            const videoMeta = await readVideoFileMeta(videoPath);
+
+            const completedMap = new Map<number, SpeechRecognitionToken[]>();
+            if (videoMeta) {
+                const loaded = await this.loadCheckpoint(checkpointPath, videoMeta, engine, ranges, cutPoints);
+                if (loaded) {
+                    for (const [idx, tokens] of loaded.entries()) {
+                        completedMap.set(idx, tokens);
+                    }
+                } else {
+                    await this.removeFileQuietly(checkpointPath);
+                    await this.removeFileQuietly(partialSrtPath);
+                }
+            }
 
             this.dpTaskService.checkCancel(taskId);
-            const tempRoot = await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.TEMP);
-            tempFolder = path.join(tempRoot, 'subtitle-generation', String(taskId));
-            const wavPaths = await this.ffmpegService.createRecognitionWavChunks({
-                inputFile: videoPath,
-                ranges,
-                outputFolder: tempFolder,
-                job,
-                isCancelled: () => this.cancelledTasks.has(taskId),
-                registerCancel: (cancel) => this.dpTaskService.registerTask(taskId, { cancel }),
-            });
+            const pendingIndices = ranges
+                .map((_, idx) => idx)
+                .filter((idx) => !completedMap.has(idx));
 
-            const timelines: SpeechRecognitionToken[][] = [];
-            for (let index = 0; index < wavPaths.length; index++) {
+            const wavByIndex = new Map<number, string>();
+            if (pendingIndices.length > 0) {
+                const pendingRanges = pendingIndices.map((idx) => ranges[idx]);
+                const wavPaths = await this.ffmpegService.createRecognitionWavChunks({
+                    inputFile: videoPath,
+                    ranges: pendingRanges,
+                    outputFolder: tempFolder,
+                    job,
+                    isCancelled: () => this.cancelledTasks.has(taskId),
+                    registerCancel: (cancel) => this.dpTaskService.registerTask(taskId, { cancel }),
+                });
+                for (let i = 0; i < pendingIndices.length; i++) {
+                    wavByIndex.set(pendingIndices[i], wavPaths[i]);
+                }
+            }
+
+            // 续跑时若已有连续完成分片且仍有待识别分片，先刷新一次渐进预览让播放页立即恢复字幕展示。
+            if (!options?.silent && completedMap.size > 0 && pendingIndices.length > 0) {
+                await this.publishProgressivePreview({
+                    videoId,
+                    partialSrtPath,
+                    completedMap,
+                    cutPoints,
+                    totalChunks: ranges.length,
+                    job,
+                });
+            }
+
+            for (const index of pendingIndices) {
                 this.dpTaskService.checkCancel(taskId);
-                const percent = Math.floor((index / Math.max(wavPaths.length, 1)) * 100);
+                const completedCount = completedMap.size;
+                const percent = Math.floor((completedCount / Math.max(ranges.length, 1)) * 100);
                 this.dpTaskService.process(taskId, {
-                    progress: `识别中 ${index + 1}/${wavPaths.length}（${percent}%）`,
+                    progress: `识别中 ${completedCount + 1}/${ranges.length}（${percent}%）`,
                     progressMeta: {
                         code: 'transcribingChunk',
                         percent,
-                        params: { current: index + 1, total: wavPaths.length },
+                        params: { current: completedCount + 1, total: ranges.length },
                     },
                 });
+                const wavPath = wavByIndex.get(index);
+                if (!wavPath) {
+                    throw new Error(`缺少分片音频文件：chunk ${index}`);
+                }
                 const result = await gateway.transcribe({
-                    audioPath: wavPaths[index],
+                    audioPath: wavPath,
                     modelsRoot,
                     job,
                     isCancelled: () => this.cancelledTasks.has(taskId),
                 });
                 const offset = ranges[index].start;
-                timelines.push(result.tokens.map((token) => ({
+                const shiftedTokens = result.tokens.map((token) => ({
                     ...token,
                     start: token.start + offset,
                     end: token.end === undefined ? undefined : token.end + offset,
-                })));
+                }));
+                completedMap.set(index, shiftedTokens);
+
+                if (videoMeta) {
+                    await this.saveCheckpoint(
+                        tempFolder,
+                        checkpointPath,
+                        videoMeta,
+                        engine,
+                        ranges,
+                        cutPoints,
+                        completedMap,
+                        job,
+                    );
+                }
+
+                // 仍有未完成分片时推送渐进预览；最后一片完成后直接落盘正式 .local.srt，避免无效写入与瞬时删除。
+                if (!options?.silent && completedMap.size < ranges.length) {
+                    await this.publishProgressivePreview({
+                        videoId,
+                        partialSrtPath,
+                        completedMap,
+                        cutPoints,
+                        totalChunks: ranges.length,
+                        job,
+                    });
+                }
             }
 
             this.dpTaskService.checkCancel(taskId);
@@ -477,6 +1000,7 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
                 progressMeta: { code: 'reconciling' },
             });
 
+            const timelines = ranges.map((_, idx) => completedMap.get(idx) ?? []);
             const mergedTokens = this.segmenter.mergeTimelines(timelines, cutPoints);
             const asrWords = this.segmenter.createWords(mergedTokens);
             const reconciled = reconcileAudioAndTextSubtitles({
@@ -491,40 +1015,37 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
             }
 
             const newContent = toSrtContent(lines);
-            await this.fileSystemGateway.writeTextFile(srtPath, newContent);
+            await this.writeFinalSrtSafely(srtPath, newContent);
+            await cleanupResumeArtifacts();
 
-            if (this.assetMigrationService && preContext.migrationSource) {
-                const newFileHash = ObjUtil.hash(newContent);
+            if (this.asrCacheRepo && cacheKey) {
                 try {
-                    await this.assetMigrationService.migrateTrackAssets({
-                        oldFileHash: preContext.migrationSource.fileHash,
-                        oldSentences: preContext.migrationSource.sentences,
-                        newFileHash,
-                        newSentences: lines,
+                    await this.asrCacheRepo.upsert({
+                        audioFingerprint: cacheKey,
+                        engine,
+                        srtContent: newContent,
                     });
-                } catch (migrationError) {
-                    this.logger.warn('subtitle asset migration failed', {
+                    await this.asrCacheRepo.pruneOldest(ASR_CACHE_MAX_ENTRIES);
+                } catch (cacheError) {
+                    this.logger.warn('asr cache write skipped', {
                         job,
-                        error: migrationError instanceof Error ? migrationError.message : String(migrationError),
+                        error: cacheError instanceof Error ? cacheError.message : String(cacheError),
                     });
                 }
             }
 
-            await this.watchHistoryService.attachSrt(videoPath, srtPath);
-
-            if (options?.silent && this.rendererGateway) {
-                try {
-                    this.rendererGateway.fireAndForget('subtitle/track-refined', {
-                        videoId,
-                        subtitlePath: srtPath,
-                    });
-                } catch (notifyError) {
-                    this.logger.warn('failed to notify renderer of refined track', {
-                        job,
-                        error: notifyError instanceof Error ? notifyError.message : String(notifyError),
-                    });
-                }
-            }
+            await this.finalizeGeneratedSubtitle({
+                taskId,
+                videoId,
+                videoPath,
+                srtPath,
+                newContent,
+                lines,
+                preContext,
+                options,
+                job,
+                doneProgress: '字幕生成完成',
+            });
 
             this.logger.info('subtitle generated', {
                 job,
@@ -534,13 +1055,10 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
                 lines: lines.length,
                 srtPath,
             });
-            this.dpTaskService.finish(taskId, {
-                progress: '字幕生成完成',
-                progressMeta: { code: 'done' },
-                result: srtPath,
-            });
         } catch (error) {
             if (error instanceof CancelByUserError) {
+                // 用户主动取消时保留 checkpoint 目录与 .local.srt.partial，供下次断点续跑与临时预览。
+                keepResumeArtifacts = true;
                 this.dpTaskService.update({
                     id: taskId,
                     status: DpTaskState.CANCELLED,
@@ -555,6 +1073,7 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
             }
             const message = error instanceof Error ? error.message : String(error);
             this.logger.error('subtitle generation failed', { job, error: message });
+            await cleanupResumeArtifacts();
             this.dpTaskService.fail(taskId, {
                 progress: '字幕生成失败',
                 progressMeta: { code: 'failed' },
@@ -564,12 +1083,8 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
             this.activeVideos.delete(videoPath);
             this.gatewayByTask.delete(taskId);
             this.cancelledTasks.delete(taskId);
-            if (tempFolder) {
-                try {
-                    await this.fileSystemGateway.removeDirectoryIfExists(tempFolder);
-                } catch (cleanupError) {
-                    this.logger.warn('subtitle generation temp cleanup failed', { job, error: cleanupError });
-                }
+            if (!keepResumeArtifacts) {
+                await cleanupResumeArtifacts();
             }
         }
     }

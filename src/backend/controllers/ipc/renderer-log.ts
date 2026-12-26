@@ -1,8 +1,8 @@
-// src/backend/ipc/renderer-log.ts
 import { ipcMain } from 'electron';
 import type { SimpleEvent, SimpleLevel } from '@/common/log/simple-types';
 import type { RendererEventChannel } from '@/common/api/renderer-event-def';
 import { writeEvent } from '@/backend/infrastructure/logger';
+import { assertTrustedIpcSender } from './registerRoute';
 
 /**
  * 渲染进程日志写入通道。
@@ -22,6 +22,23 @@ const LEVELS: ReadonlySet<string> = new Set<SimpleLevel>(['debug', 'info', 'warn
  * 4MB 轮转阈值（轮转判断发生在写入前），也会让日志本身不可读。
  */
 const MAX_RENDERER_LOG_LENGTH = 8000;
+
+/** 滑动窗口时长（毫秒）。 */
+export const RENDERER_LOG_WINDOW_MS = 1_000;
+
+/** 单个滑动窗口内允许落盘的渲染层日志上限，防止渲染层死循环打爆主进程磁盘 I/O。 */
+export const RENDERER_LOG_MAX_EVENTS_PER_WINDOW = 60;
+
+let recentTimestamps: number[] = [];
+let droppedCount = 0;
+let lastDropSummaryAt = Number.NEGATIVE_INFINITY;
+
+/** 复位滑动窗口状态（供单元测试隔离用例）。 */
+export const resetRendererLogRateLimit = (): void => {
+    recentTimestamps = [];
+    droppedCount = 0;
+    lastDropSummaryAt = Number.NEGATIVE_INFINITY;
+};
 
 /**
  * 把渲染层传来的任意值收敛成可安全落盘的字符串。
@@ -55,7 +72,17 @@ const toIsoTimestamp = (value: unknown): string | null => {
     return Number.isNaN(parsed) ? null : value;
 };
 
-ipcMain.on(RENDERER_LOG_CHANNEL, (_event, raw: unknown) => {
+/**
+ * 处理一条来自渲染层的单向日志写入事件。
+ */
+export const handleRendererLogEvent = (event: unknown, raw: unknown): void => {
+    try {
+        assertTrustedIpcSender(RENDERER_LOG_CHANNEL, event);
+    } catch {
+        // 单向事件监听器不能向外抛未捕获异常，不可信帧直接丢弃。
+        return;
+    }
+
     // 通道载荷来自渲染进程，不能假设形状正确：非对象、非字符串 msg 都会在
     // 下游的 maskSensitiveValues 里抛 TypeError，把主进程的 IPC 回调打崩。
     if (!raw || typeof raw !== 'object') {
@@ -67,8 +94,42 @@ ipcMain.on(RENDERER_LOG_CHANNEL, (_event, raw: unknown) => {
     if (!msg) {
         return;
     }
+
+    const now = Date.now();
+    const cutoff = now - RENDERER_LOG_WINDOW_MS;
+    let firstValidIndex = 0;
+    while (firstValidIndex < recentTimestamps.length && recentTimestamps[firstValidIndex] <= cutoff) {
+        firstValidIndex += 1;
+    }
+    if (firstValidIndex > 0) {
+        recentTimestamps = recentTimestamps.slice(firstValidIndex);
+    }
+
+    if (recentTimestamps.length >= RENDERER_LOG_MAX_EVENTS_PER_WINDOW) {
+        droppedCount += 1;
+        return;
+    }
+
+    if (droppedCount > 0 && now - lastDropSummaryAt >= RENDERER_LOG_WINDOW_MS) {
+        writeEvent({
+            ts: new Date(now).toISOString(),
+            level: 'warn',
+            process: 'main',
+            module: 'renderer-log',
+            msg: 'renderer log rate limited',
+            data: {
+                droppedCount,
+                windowMs: RENDERER_LOG_WINDOW_MS,
+                maxEvents: RENDERER_LOG_MAX_EVENTS_PER_WINDOW,
+            },
+        });
+        droppedCount = 0;
+        lastDropSummaryAt = now;
+    }
+
+    recentTimestamps.push(now);
     writeEvent({
-        ts: toIsoTimestamp(e.ts) ?? new Date().toISOString(),
+        ts: toIsoTimestamp(e.ts) ?? new Date(now).toISOString(),
         level,
         process: 'renderer',
         module: toBoundedString(e.module) || 'unknown',
@@ -76,4 +137,6 @@ ipcMain.on(RENDERER_LOG_CHANNEL, (_event, raw: unknown) => {
         data: e.data,
         traceId: typeof e.traceId === 'string' && e.traceId.length <= 64 ? e.traceId : undefined,
     });
-});
+};
+
+ipcMain.on(RENDERER_LOG_CHANNEL, handleRendererLogEvent);

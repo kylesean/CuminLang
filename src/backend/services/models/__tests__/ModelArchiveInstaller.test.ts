@@ -20,6 +20,61 @@ vi.mock('@/backend/infrastructure/logger', () => ({
     }),
 }));
 
+vi.mock('unbzip2-stream', () => ({
+    default: () => new PassThrough(),
+}));
+
+/**
+ * 构造最小 USTAR TAR 缓冲区（支持普通文件、目录、软链接、硬链接），
+ * 用于在不依赖外部 bzip2/tar 工具的前提下端到端验证 tar-fs 解压过滤策略。
+ */
+function buildTestTar(entries: Array<{
+    name: string;
+    type: 'file' | 'directory' | 'symlink' | 'link';
+    content?: string;
+    linkname?: string;
+}>): Buffer {
+    const blocks: Buffer[] = [];
+    const typeFlagMap = { file: '0', link: '1', symlink: '2', directory: '5' } as const;
+
+    for (const entry of entries) {
+        const header = Buffer.alloc(512, 0);
+        const contentBuf = entry.type === 'file' ? Buffer.from(entry.content ?? '', 'utf8') : Buffer.alloc(0);
+
+        header.write(entry.name, 0, 100, 'utf8');
+        header.write(entry.type === 'directory' ? '0000755\0' : '0000644\0', 100, 8, 'ascii');
+        header.write('0000000\0', 108, 8, 'ascii');
+        header.write('0000000\0', 116, 8, 'ascii');
+        header.write(`${contentBuf.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+        header.write('00000000000\0', 136, 12, 'ascii');
+        header.write('        ', 148, 8, 'ascii');
+        header.write(typeFlagMap[entry.type], 156, 1, 'ascii');
+        if (entry.linkname) {
+            header.write(entry.linkname, 157, 100, 'utf8');
+        }
+        header.write('ustar\0', 257, 6, 'ascii');
+        header.write('00', 263, 2, 'ascii');
+
+        let checksum = 0;
+        for (let i = 0; i < 512; i += 1) {
+            checksum += header[i];
+        }
+        header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+
+        blocks.push(header);
+        if (contentBuf.length > 0) {
+            blocks.push(contentBuf);
+            const remainder = contentBuf.length % 512;
+            if (remainder > 0) {
+                blocks.push(Buffer.alloc(512 - remainder, 0));
+            }
+        }
+    }
+
+    blocks.push(Buffer.alloc(1024, 0));
+    return Buffer.concat(blocks);
+}
+
 /**
  * 渲染层网关测试替身：记录广播事件，不触达真实 IPC。
  */
@@ -57,6 +112,10 @@ class FixedStorageDirectoryProvider implements StorageDirectoryProvider {
 
 /** 暴露受保护方法的安装器，便于直接测试目录定位与替换逻辑。 */
 class ExposedModelArchiveInstaller extends ModelArchiveInstaller {
+    public async extractArchiveForTest(archivePath: string, extractPath: string, signal?: AbortSignal): Promise<void> {
+        return this.extractArchive(archivePath, extractPath, signal);
+    }
+
     public async findModelDirectoryForTest(extractPath: string): Promise<string> {
         return this.findModelDirectory(extractPath);
     }
@@ -329,6 +388,46 @@ describe('模型归档安装器', () => {
             expect(result.success).toBe(true);
             expect(result.message).toBe('测试模型 模型已删除');
             expect(await gateway.pathIsMissing(modelPath)).toBe(true);
+        });
+    });
+
+    describe('归档解压安全过滤', () => {
+        let tmpRoot: string;
+
+        beforeEach(() => {
+            tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cuminlang-tar-extract-'));
+        });
+
+        afterEach(() => {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        });
+
+        it('提取普通文件与目录，忽略归档内的 symlink 与 hardlink 条目', async () => {
+            const realInstaller = new ExposedModelArchiveInstaller(
+                INSTALLER_OPTIONS,
+                rendererGateway,
+                new FixedStorageDirectoryProvider(tmpRoot),
+                new FileSystemGatewayImpl(),
+            );
+            const archivePath = path.join(tmpRoot, 'model.tar.bz2');
+            const extractPath = path.join(tmpRoot, 'extract');
+            fs.mkdirSync(extractPath, { recursive: true });
+
+            const tarBuf = buildTestTar([
+                { name: 'pkg/', type: 'directory' },
+                { name: 'pkg/model.onnx', type: 'file', content: 'onnx-weights' },
+                { name: 'pkg/tokens.txt', type: 'file', content: 'tok' },
+                { name: 'pkg/escape-symlink', type: 'symlink', linkname: '/etc/passwd' },
+                { name: 'pkg/escape-hardlink', type: 'link', linkname: 'pkg/model.onnx' },
+            ]);
+            fs.writeFileSync(archivePath, tarBuf);
+
+            await realInstaller.extractArchiveForTest(archivePath, extractPath);
+
+            expect(fs.readFileSync(path.join(extractPath, 'pkg', 'model.onnx'), 'utf8')).toBe('onnx-weights');
+            expect(fs.readFileSync(path.join(extractPath, 'pkg', 'tokens.txt'), 'utf8')).toBe('tok');
+            expect(fs.lstatSync(path.join(extractPath, 'pkg', 'escape-symlink'), { throwIfNoEntry: false })).toBeUndefined();
+            expect(fs.lstatSync(path.join(extractPath, 'pkg', 'escape-hardlink'), { throwIfNoEntry: false })).toBeUndefined();
         });
     });
 

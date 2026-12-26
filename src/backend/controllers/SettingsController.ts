@@ -28,7 +28,12 @@ import type {
 } from '@/common/types/vo/service-credentials-setting-vo';
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
 import type { ShortcutSettingDetailVO, ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
-import type { ProxySettingDetailVO, ProxySettingSaveVO } from '@/common/contracts/proxy-setting-vo';
+import type {
+    ProxyConnectivityTestResult,
+    ProxySettingDetailVO,
+    ProxySettingSaveVO,
+} from '@/common/contracts/proxy-setting-vo';
+import { testProxyConnectivity } from '@/backend/infrastructure/system/proxy/ProxyService';
 import type { TranscriptionEngine } from '@/common/contracts/transcription-engine';
 import type { AppearanceSettingVO } from '@/common/contracts/appearance-setting-vo';
 import type { StorageSettingVO } from '@/common/contracts/storage-setting-vo';
@@ -100,7 +105,12 @@ export default class SettingsController implements Controller {
      * 保存服务凭据页面数据。
      */
     public async saveServiceCredentials(settings: ServiceCredentialSettingSaveVO): Promise<void> {
-        this.logger.info('update service credentials', { settings });
+        // settings.openai.providers 包含明文密钥，且路由在 QUIET_PATH_POLICIES 中声明了 logParam: false，
+        // 这里只记脱敏元信息，避免密钥落盘。
+        this.logger.info('update service credentials', {
+            providerCount: settings.openai.providers.length,
+            activeProviderId: settings.openai.activeProviderId,
+        });
         await this.settingService.saveServiceCredentials(settings);
     }
 
@@ -205,6 +215,13 @@ export default class SettingsController implements Controller {
     }
 
     /**
+     * 测试当前代理配置对 YouTube 的连通性与延迟。
+     */
+    public async testProxyConnectivity(): Promise<ProxyConnectivityTestResult> {
+        return testProxyConnectivity();
+    }
+
+    /**
      * 获取手机访问设置、运行状态与可用地址。
      */
     public async getMobileAccessDetail(): Promise<MobileAccessSettingDetailVO> {
@@ -280,6 +297,9 @@ export default class SettingsController implements Controller {
         registerRoute('settings/proxy/detail', () => this.getProxySettingDetail());
         registerRoute('settings/proxy/save', (p) => this.saveProxySettings(p), {
             schema: proxySettingSaveSchema,
+            broadcastError: false,
+        });
+        registerRoute('settings/proxy/test', () => this.testProxyConnectivity(), {
             broadcastError: false,
         });
         registerRoute('settings/mobile-access/detail', () => this.getMobileAccessDetail());

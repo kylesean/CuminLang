@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -170,24 +171,27 @@ describe('手机页的浏览器访问链路', () => {
         fs.rmSync(staticDirectory, { recursive: true, force: true });
     });
 
-    it('带令牌打开页面会下发 Cookie，之后去令牌也能靠 Cookie 继续访问', async () => {
-        // 1) 用户在手机浏览器里打开设置页展示的地址（带 ?t=）。
-        const page = await fetch(`${baseUrl}/?t=${TEST_TOKEN}`, {
+    it('带令牌打开页面会下发 Cookie 并 302 剥离 ?t= 参数，之后靠 Cookie 正常访问', async () => {
+        // 1) 用户在手机浏览器里打开设置页展示的地址（带 ?t=），服务端种下 Cookie 并 302 跳到无令牌地址。
+        const page = await fetch(`${baseUrl}/?t=${TEST_TOKEN}&view=recent`, {
             headers: { Accept: 'text/html' },
+            redirect: 'manual',
         });
-        expect(page.status).toBe(200);
-        await expect(page.text()).resolves.toContain('id="root"');
+        expect(page.status).toBe(302);
+        expect(page.headers.get('location')).toBe('/?view=recent');
+        expect(page.headers.get('cache-control')).toBe('no-store');
 
         const setCookie = page.headers.get('set-cookie') ?? '';
         expect(setCookie).toContain('cuminlang_mobile_token=');
         const cookie = setCookie.split(';')[0];
         expect(cookie).toContain(TEST_TOKEN);
 
-        // 2) 前端把地址栏里的令牌抹掉后，刷新仍然可用（靠 Cookie）。
-        const afterStrip = await fetch(`${baseUrl}/`, {
+        // 2) 浏览器跟随重定向后，地址栏已无令牌，靠 Cookie 正常拿到 HTML 页面。
+        const afterRedirect = await fetch(`${baseUrl}/`, {
             headers: { Accept: 'text/html', Cookie: cookie },
         });
-        expect(afterStrip.status).toBe(200);
+        expect(afterRedirect.status).toBe(200);
+        await expect(afterRedirect.text()).resolves.toContain('id="root"');
 
         // 3) 静态资源与接口也靠 Cookie 走通。
         const asset = await fetch(`${baseUrl}/favicon-32.png`, { headers: { Cookie: cookie } });
@@ -205,13 +209,94 @@ describe('手机页的浏览器访问链路', () => {
     });
 
     it('页面响应带 CSP 与防嵌套头', async () => {
-        const response = await fetch(`${baseUrl}/?t=${TEST_TOKEN}`, {
-            headers: { Accept: 'text/html' },
+        const response = await fetch(`${baseUrl}/`, {
+            headers: {
+                Accept: 'text/html',
+                Cookie: `cuminlang_mobile_token=${TEST_TOKEN}`,
+            },
         });
+        expect(response.status).toBe(200);
         expect(response.headers.get('content-security-policy')).toContain("default-src 'self'");
         expect(response.headers.get('x-frame-options')).toBe('DENY');
         expect(response.headers.get('referrer-policy')).toBe('no-referrer');
         expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    });
+
+    it('静态服务拒绝指向静态目录外的软链接和 .map 源码映射文件', async () => {
+        const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-mobile-outside-'));
+        const secretPath = path.join(outsideDir, 'secret.txt');
+        fs.writeFileSync(secretPath, 'outside-secret', 'utf8');
+        fs.symlinkSync(secretPath, path.join(staticDirectory, 'escape.txt'));
+        fs.writeFileSync(path.join(staticDirectory, 'app.js.map'), '{"mappings":""}', 'utf8');
+
+        try {
+            const symlinkResp = await fetch(`${baseUrl}/escape.txt`, {
+                headers: { Cookie: `cuminlang_mobile_token=${TEST_TOKEN}` },
+            });
+            expect(symlinkResp.status).toBe(404);
+            await expect(symlinkResp.text()).resolves.not.toContain('outside-secret');
+
+            const mapResp = await fetch(`${baseUrl}/app.js.map`, {
+                headers: { Cookie: `cuminlang_mobile_token=${TEST_TOKEN}` },
+            });
+            expect(mapResp.status).toBe(404);
+        } finally {
+            fs.rmSync(outsideDir, { recursive: true, force: true });
+        }
+    });
+
+    it('POST 接口带跨源 Origin 头时返回 403，同源 Origin 正常放行', async () => {
+        const postWithOrigin = (origin: string) => fetch(`${baseUrl}/api/videos/x/progress`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CuminLang-Token': TEST_TOKEN,
+                Origin: origin,
+            },
+            body: JSON.stringify({ position: 10 }),
+        });
+
+        expect((await postWithOrigin('https://evil.example')).status).toBe(403);
+        expect((await postWithOrigin('http://192.168.1.99:9999')).status).toBe(403);
+        expect((await postWithOrigin('null')).status).toBe(403);
+        expect((await postWithOrigin(baseUrl)).status).toBe(200);
+    });
+
+    it('loopback 绑定模式校验 Host 头属于回环地址以防 DNS Rebinding', async () => {
+        await server?.stop();
+        server = new MobileWebServer({
+            staticDirectory,
+            source: createSource(),
+            token: TEST_TOKEN,
+        });
+        await server.start(0, '127.0.0.1');
+        const port = server.boundPort()!;
+
+        const sendWithHost = (hostHeader: string): Promise<number> => new Promise((resolve, reject) => {
+            const req = http.request(
+                {
+                    hostname: '127.0.0.1',
+                    port,
+                    path: '/api/recent',
+                    method: 'GET',
+                    headers: {
+                        Host: hostHeader,
+                        'X-CuminLang-Token': TEST_TOKEN,
+                    },
+                },
+                (res) => {
+                    res.resume();
+                    resolve(res.statusCode ?? 0);
+                },
+            );
+            req.on('error', reject);
+            req.end();
+        });
+
+        await expect(sendWithHost(`127.0.0.1:${port}`)).resolves.toBe(200);
+        await expect(sendWithHost(`localhost:${port}`)).resolves.toBe(200);
+        await expect(sendWithHost(`evil.rebind.example:${port}`)).resolves.toBe(403);
+        await expect(sendWithHost(`192.168.1.5:${port}`)).resolves.toBe(403);
     });
 
     it('进度写回只接受 0 到 24 小时之间的 JSON 数字', async () => {

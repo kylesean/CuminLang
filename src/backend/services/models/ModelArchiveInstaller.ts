@@ -426,12 +426,29 @@ export class ModelArchiveInstaller {
      * @param extractPath 解压目录。
      * @param signal 可选取消信号，取消时立即中止流式解压与磁盘写入。
      */
-    private async extractArchive(archivePath: string, extractPath: string, signal?: AbortSignal): Promise<void> {
+    protected async extractArchive(archivePath: string, extractPath: string, signal?: AbortSignal): Promise<void> {
         try {
             await pipeline(
                 fs.createReadStream(archivePath),
                 unbzip2Stream(),
-                tarFs.extract(extractPath),
+                tarFs.extract(extractPath, {
+                    // 模型归档仅包含普通文件与目录；拒绝 symlink/link 等链接条目，
+                    // 防范恶意归档借助软硬链接逃逸解压目录。
+                    ignore: (_name, header) => {
+                        if (!header) {
+                            return false;
+                        }
+                        if (header.type !== 'file' && header.type !== 'directory') {
+                            this.logger.warn('model archive skipped link entry', {
+                                model: this.options.modelDisplayName,
+                                entry: header.name,
+                                type: header.type,
+                            });
+                            return true;
+                        }
+                        return false;
+                    },
+                }),
                 { signal },
             );
         } catch (error) {

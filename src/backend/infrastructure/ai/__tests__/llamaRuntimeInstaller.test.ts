@@ -137,14 +137,72 @@ describe('llamaRuntimeInstaller', () => {
         await expect(fs.stat(oldVersionDir)).rejects.toThrow();
     });
 
-    it('拒绝包含 Zip Slip 路径穿越条目的归档', async () => {
+    it.each([
+        ['../outside.txt'],
+        ['..\\outside.txt'],
+        ['/etc/passwd'],
+        ['sub/../../outside.txt'],
+    ])('拒绝包含 Zip Slip 路径穿越条目 %s 的归档', async (evilName) => {
         tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llama-zipslip-'));
         const zipPath = path.join(tmpDir, 'evil.zip');
         await fs.writeFile(zipPath, buildTestZip([
-            { name: '../outside.txt', content: 'evil' },
+            { name: evilName, content: 'evil' },
         ]));
 
         await expect(extractZipFile(zipPath, path.join(tmpDir, 'dest'))).rejects.toThrow('越界');
+    });
+
+    it('拒绝畸形越界偏移与 Stored 大小不一致的 ZIP 归档', async () => {
+        tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llama-malformed-'));
+        const valid = buildTestZip([{ name: 'ok.txt', content: 'hello' }]);
+
+        // 1) 篡改中央目录中的 compressedSize 使其超出中央目录边界
+        const badCompressed = Buffer.from(valid);
+        const cdOffset = badCompressed.readUInt32LE(badCompressed.length - 6);
+        badCompressed.writeUInt32LE(999_999, cdOffset + 20);
+        const badCompressedPath = path.join(tmpDir, 'bad-compressed.zip');
+        await fs.writeFile(badCompressedPath, badCompressed);
+        await expect(extractZipFile(badCompressedPath, path.join(tmpDir, 'dest1'))).rejects.toThrow('越界');
+
+        // 2) Stored 条目声明的 uncompressedSize 与 compressedSize 不一致
+        const mismatchStored = Buffer.from(valid);
+        mismatchStored.writeUInt32LE(100, cdOffset + 24);
+        const mismatchPath = path.join(tmpDir, 'mismatch-stored.zip');
+        await fs.writeFile(mismatchPath, mismatchStored);
+        await expect(extractZipFile(mismatchPath, path.join(tmpDir, 'dest2'))).rejects.toThrow('大小不一致');
+    });
+
+    it('拦截伪造头部声明的 Zip Bomb 以及累计总解压字节超限', async () => {
+        tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'llama-zipbomb-'));
+
+        // 1) Deflate 条目实际解压 2048 字节，但中央目录谎称只有 16 字节 -> 触发 maxOutputLength 拦截
+        const bombBuf = buildTestZip([{ name: 'bomb.bin', content: 'A'.repeat(2048), deflate: true }]);
+        const cdOffset = bombBuf.readUInt32LE(bombBuf.length - 6);
+        bombBuf.writeUInt32LE(16, cdOffset + 24);
+        const bombPath = path.join(tmpDir, 'bomb.zip');
+        await fs.writeFile(bombPath, bombBuf);
+
+        await expect(
+            extractZipFile(bombPath, path.join(tmpDir, 'dest-bomb'), undefined, {
+                maxEntryBytes: 512,
+                maxTotalBytes: 1024,
+            }),
+        ).rejects.toThrow('超过上限');
+
+        // 2) 单个条目在单文件上限内，但多条目累计超过总解压上限
+        const multiBuf = buildTestZip([
+            { name: 'a.bin', content: 'A'.repeat(400), deflate: true },
+            { name: 'b.bin', content: 'B'.repeat(400), deflate: true },
+        ]);
+        const multiPath = path.join(tmpDir, 'multi.zip');
+        await fs.writeFile(multiPath, multiBuf);
+
+        await expect(
+            extractZipFile(multiPath, path.join(tmpDir, 'dest-multi'), undefined, {
+                maxEntryBytes: 512,
+                maxTotalBytes: 600,
+            }),
+        ).rejects.toThrow('总解压大小超过上限');
     });
 
     it('Linux 运行时自动补齐缺失的 .so.0 SONAME 符号链接并支持手动清理旧版本', async () => {

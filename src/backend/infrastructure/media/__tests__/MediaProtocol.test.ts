@@ -56,6 +56,16 @@ afterAll(() => {
 
 describe('media:// 协议处理器', () => {
     describe('请求校验', () => {
+        it.each(['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'])('拒绝非 GET/HEAD 方法 %s 并返回 405 与 Allow 头', async (method) => {
+            const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => [tempRoot] });
+
+            const response = await handler(buildRequest(mediaFilePath, { method }));
+
+            expect(response.status).toBe(405);
+            expect(response.headers.get('allow')).toBe('GET, HEAD');
+            expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+        });
+
         it('缺少 p 参数时返回 400', async () => {
             const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => [tempRoot] });
 
@@ -205,8 +215,27 @@ describe('media:// 协议处理器', () => {
             expect(response.headers.get('content-type')).toBe('video/mp4');
             expect(response.headers.get('accept-ranges')).toBe('bytes');
             expect(response.headers.get('cache-control')).toBe('no-cache');
+            expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+            expect(response.headers.get('content-security-policy')).toBeNull();
             expect(response.headers.get('content-length')).toBe(String(FILE_CONTENT.length));
             expect(await response.text()).toBe(FILE_CONTENT);
+        });
+
+        it('SVG 响应附加沙盒 CSP 与 nosniff，阻止内嵌脚本执行', async () => {
+            const svgFile = path.join(tempRoot, 'icon.svg');
+            fs.writeFileSync(svgFile, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8');
+            const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => [tempRoot] });
+
+            try {
+                const response = await handler(buildRequest(svgFile));
+
+                expect(response.status).toBe(200);
+                expect(response.headers.get('content-type')).toBe('image/svg+xml');
+                expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+                expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+            } finally {
+                fs.rmSync(svgFile, { force: true });
+            }
         });
 
         it('未知扩展名回落到 application/octet-stream', async () => {
@@ -228,6 +257,7 @@ describe('media:// 协议处理器', () => {
 
             expect(response.status).toBe(200);
             expect(response.headers.get('content-type')).toBe('video/mp4');
+            expect(response.headers.get('x-content-type-options')).toBe('nosniff');
             expect(response.headers.get('content-length')).toBe(String(FILE_CONTENT.length));
             expect(await response.text()).toBe('');
         });
@@ -243,6 +273,7 @@ describe('media:// 协议处理器', () => {
             expect(response.headers.get('content-range')).toBe(`bytes 0-3/${FILE_CONTENT.length}`);
             expect(response.headers.get('content-length')).toBe('4');
             expect(response.headers.get('accept-ranges')).toBe('bytes');
+            expect(response.headers.get('x-content-type-options')).toBe('nosniff');
             const body = await readBody(response);
             expect(body.length).toBe(4);
             expect(Buffer.from(body).toString('utf8')).toBe('0123');
@@ -278,6 +309,7 @@ describe('media:// 协议处理器', () => {
 
             expect(response.status).toBe(416);
             expect(response.headers.get('content-range')).toBe(`bytes */${FILE_CONTENT.length}`);
+            expect(response.headers.get('x-content-type-options')).toBe('nosniff');
         });
 
         it('Range 语法非法时忽略范围并返回完整文件', async () => {

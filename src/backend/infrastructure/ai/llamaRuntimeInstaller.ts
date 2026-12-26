@@ -135,13 +135,25 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_FILE_SIGNATURE = 0x02014b50;
 const LOCAL_FILE_SIGNATURE = 0x04034b50;
 
+/** 单个 ZIP 条目允许的最大解压字节数（512 MiB），防范单文件 Zip Bomb。 */
+export const MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+/** 整个 ZIP 归档累计允许的最大解压字节数（2 GiB），防范多条目累积 Zip Bomb。 */
+export const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024;
+
+export interface ZipExtractLimits {
+    maxEntryBytes?: number;
+    maxTotalBytes?: number;
+}
+
 /**
- * 纯 Node 解压标准 ZIP 归档（支持 Stored=0 与 Deflate=8），并防 Zip Slip 越权写入。
+ * 纯 Node 解压标准 ZIP 归档（支持 Stored=0 与 Deflate=8），并防 Zip Slip 越权写入、
+ * 畸形偏移越界读取与 Zip Bomb 内存/磁盘放大。
  */
 export const extractZipFile = async (
     zipPath: string,
     destDir: string,
     signal?: AbortSignal,
+    limits?: ZipExtractLimits,
 ): Promise<void> => {
     if (signal?.aborted) {
         throw new Error('Aborted');
@@ -163,33 +175,75 @@ export const extractZipFile = async (
         throw new Error('无效的 ZIP 归档：未找到 End of Central Directory');
     }
     const entryCount = buf.readUInt16LE(eocdOffset + 10);
+    const cdSize = buf.readUInt32LE(eocdOffset + 12);
     const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+    if (
+        entryCount === 0xffff
+        || cdSize === 0xffffffff
+        || cdOffset === 0xffffffff
+        || cdOffset > eocdOffset
+        || cdOffset + cdSize > eocdOffset
+    ) {
+        throw new Error('无效的 ZIP 归档：中央目录范围越界或不支持的 ZIP64 格式');
+    }
+
+    const maxEntryBytes = limits?.maxEntryBytes ?? MAX_ZIP_ENTRY_UNCOMPRESSED_BYTES;
+    const maxTotalBytes = limits?.maxTotalBytes ?? MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES;
     const resolvedDest = path.resolve(destDir);
     await fs.promises.mkdir(resolvedDest, { recursive: true });
 
     let cursor = cdOffset;
+    let totalExtractedBytes = 0;
     for (let idx = 0; idx < entryCount; idx += 1) {
         if (signal?.aborted) {
             throw new Error('Aborted');
+        }
+        if (cursor + 46 > eocdOffset) {
+            throw new Error('无效的 ZIP 归档：中央目录越界');
         }
         if (buf.readUInt32LE(cursor) !== CENTRAL_FILE_SIGNATURE) {
             throw new Error('无效的 ZIP 中央目录头');
         }
         const compressionMethod = buf.readUInt16LE(cursor + 10);
         const compressedSize = buf.readUInt32LE(cursor + 20);
+        const uncompressedSize = buf.readUInt32LE(cursor + 24);
         const nameLength = buf.readUInt16LE(cursor + 28);
         const extraLength = buf.readUInt16LE(cursor + 30);
         const commentLength = buf.readUInt16LE(cursor + 32);
         const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+        const nextCursor = cursor + 46 + nameLength + extraLength + commentLength;
+        if (nextCursor > eocdOffset) {
+            throw new Error('无效的 ZIP 归档：中央目录条目越界');
+        }
         const entryName = buf.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8');
-        cursor += 46 + nameLength + extraLength + commentLength;
+        cursor = nextCursor;
 
-        if (entryName.endsWith('/')) {
+        if (entryName.includes('\0')) {
+            throw new Error(`ZIP 条目路径非法：${entryName}`);
+        }
+        // 将反斜杠统一为 POSIX 分隔符，防止 Windows 风格 `..\` 在 Linux/macOS 上绕过越界校验。
+        const normalizedEntryName = entryName.replace(/\\/g, '/');
+        if (normalizedEntryName.startsWith('/') || /^[a-zA-Z]:/.test(normalizedEntryName)) {
+            throw new Error(`ZIP 条目路径越界：${entryName}`);
+        }
+        const targetPath = path.resolve(resolvedDest, normalizedEntryName);
+        const relativeTarget = path.relative(resolvedDest, targetPath);
+        if (
+            relativeTarget === '..'
+            || relativeTarget.startsWith(`..${path.sep}`)
+            || path.isAbsolute(relativeTarget)
+        ) {
+            throw new Error(`ZIP 条目路径越界：${entryName}`);
+        }
+        if (normalizedEntryName.endsWith('/')) {
             continue;
         }
-        const targetPath = path.resolve(resolvedDest, entryName);
-        if (targetPath !== resolvedDest && !targetPath.startsWith(`${resolvedDest}${path.sep}`)) {
+        if (relativeTarget === '') {
             throw new Error(`ZIP 条目路径越界：${entryName}`);
+        }
+
+        if (localHeaderOffset + 30 > cdOffset) {
+            throw new Error(`无效的 ZIP 归档：本地文件头越界（${entryName}）`);
         }
         if (buf.readUInt32LE(localHeaderOffset) !== LOCAL_FILE_SIGNATURE) {
             throw new Error(`无效的 ZIP 本地文件头：${entryName}`);
@@ -197,16 +251,53 @@ export const extractZipFile = async (
         const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
         const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
         const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-        const compressedData = buf.subarray(dataStart, dataStart + compressedSize);
+        const dataEnd = dataStart + compressedSize;
+        if (dataStart > cdOffset || dataEnd > cdOffset) {
+            throw new Error(`无效的 ZIP 归档：条目数据越界（${entryName}）`);
+        }
+
+        if (uncompressedSize > maxEntryBytes) {
+            throw new Error(`ZIP 条目解压大小超过上限：${entryName}`);
+        }
+        if (compressionMethod === 0 && compressedSize !== uncompressedSize) {
+            throw new Error(`ZIP Stored 条目大小不一致：${entryName}`);
+        }
+        const remainingTotalBytes = maxTotalBytes - totalExtractedBytes;
+        if (uncompressedSize > remainingTotalBytes) {
+            throw new Error(`ZIP 归档总解压大小超过上限：${entryName}`);
+        }
+
+        const compressedData = buf.subarray(dataStart, dataEnd);
+        const allowedOutputBytes = Math.min(maxEntryBytes, remainingTotalBytes);
 
         let content: Buffer;
         if (compressionMethod === 0) {
             content = Buffer.from(compressedData);
         } else if (compressionMethod === 8) {
-            content = zlib.inflateRawSync(compressedData);
+            try {
+                // zlib 要求 maxOutputLength >= 1；剩余预算为 0 时由后续长度校验兜底拦截。
+                content = zlib.inflateRawSync(compressedData, {
+                    maxOutputLength: Math.max(1, allowedOutputBytes),
+                });
+            } catch (error) {
+                const code = (error as NodeJS.ErrnoException | undefined)?.code;
+                if (code === 'ERR_BUFFER_TOO_LARGE') {
+                    throw new Error(`ZIP 条目解压大小超过上限：${entryName}`, { cause: error });
+                }
+                throw error;
+            }
         } else {
             throw new Error(`不支持的 ZIP 压缩算法 ${compressionMethod}：${entryName}`);
         }
+
+        if (content.length > allowedOutputBytes) {
+            throw new Error(`ZIP 条目解压大小超过上限：${entryName}`);
+        }
+        if (content.length !== uncompressedSize) {
+            throw new Error(`ZIP 条目解压大小与头部声明不一致：${entryName}`);
+        }
+        totalExtractedBytes += content.length;
+
         await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
         await fs.promises.writeFile(targetPath, content);
     }

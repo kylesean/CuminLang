@@ -136,7 +136,102 @@ const STATIC_CONTENT_TYPES: Record<string, string> = {
     '.woff': 'font/woff',
     '.woff2': 'font/woff2',
     '.ttf': 'font/ttf',
-    '.map': 'application/json; charset=utf-8',
+};
+
+/**
+ * 判断目标路径是否位于指定根目录之内（与 MediaProtocol 保持一致，避免前缀误判）。
+ */
+const isPathInsideRoot = (rootPath: string, targetPath: string): boolean => {
+    const relativePath = path.relative(path.resolve(rootPath), path.resolve(targetPath));
+    if (relativePath === '') {
+        return true;
+    }
+    if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`)) {
+        return false;
+    }
+    return !path.isAbsolute(relativePath);
+};
+
+/** 判断主机名是否为本机回环地址（localhost / ::1 / 127.0.0.0/8）。 */
+const isLoopbackHostname = (hostname: string): boolean => {
+    const lower = hostname.toLowerCase();
+    if (lower === 'localhost' || lower === '::1' || lower === '[::1]') {
+        return true;
+    }
+    const parts = lower.split('.');
+    if (parts.length !== 4 || !parts.every((part) => /^\d+$/.test(part))) {
+        return false;
+    }
+    const octets = parts.map((part) => Number(part));
+    return octets.every((octet) => octet >= 0 && octet <= 255) && octets[0] === 127;
+};
+
+/** 解析并校验 HTTP Host 头，拒绝包含凭据、路径或空白的异常值。 */
+const parseHostHeader = (rawHost: string | undefined): URL | null => {
+    if (typeof rawHost !== 'string') {
+        return null;
+    }
+    const trimmed = rawHost.trim();
+    if (trimmed === '' || /[\s/@\\]/.test(trimmed)) {
+        return null;
+    }
+    try {
+        const parsed = new URL(`http://${trimmed}`);
+        if (
+            parsed.username !== ''
+            || parsed.password !== ''
+            || parsed.pathname !== '/'
+            || parsed.search !== ''
+            || parsed.hash !== ''
+        ) {
+            return null;
+        }
+        return parsed;
+    } catch {
+        return null;
+    }
+};
+
+/** 校验 Origin 头是否与当前 HTTP 服务的 Host 同源。 */
+const isSameOriginAsHost = (originHeader: string, hostHeader: string | undefined): boolean => {
+    const expectedHost = parseHostHeader(hostHeader);
+    if (expectedHost === null) {
+        return false;
+    }
+    let parsedOrigin: URL;
+    try {
+        parsedOrigin = new URL(originHeader);
+    } catch {
+        return false;
+    }
+    return parsedOrigin.origin !== 'null' && parsedOrigin.origin === expectedHost.origin;
+};
+
+/** 判断是否为带页面导航语义的 GET HTML 请求（排除 /api/*、/media/* 与非 HTML 静态资源）。 */
+const isHtmlPageRequest = (request: IncomingMessage, pathname: string): boolean => {
+    if (request.method !== 'GET') {
+        return false;
+    }
+    if (
+        pathname === '/api' || pathname.startsWith('/api/')
+        || pathname === '/media' || pathname.startsWith('/media/')
+    ) {
+        return false;
+    }
+    if (pathname === '/' || pathname.toLowerCase().endsWith('.html')) {
+        return true;
+    }
+    const accept = typeof request.headers.accept === 'string' ? request.headers.accept : '';
+    return accept.includes('text/html') && path.extname(pathname) === '';
+};
+
+/** 构造剥离 `t` 查询参数后的同路径相对地址，并折叠开头多斜杠避免协议相对跳转。 */
+const buildTokenStrippedLocation = (url: URL): string => {
+    const cleanParams = new URLSearchParams(url.searchParams);
+    cleanParams.delete(TOKEN_QUERY_KEY);
+    const safePath = url.pathname.replace(/^\/+/, '/');
+    const query = cleanParams.toString();
+    return query === '' ? safePath : `${safePath}?${query}`;
 };
 
 /**
@@ -383,6 +478,8 @@ export default class MobileWebServer {
     /** 当前访问令牌；用户重新生成后由 setToken 热更新，无需重启服务。 */
     private token: string;
     private server: http.Server | null = null;
+    /** 是否仅绑定在回环地址上；为 true 时强制校验 Host 属于回环地址以防 DNS Rebinding。 */
+    private loopbackOnly = false;
     /** 付费接口的固定窗口计数，键为请求来源地址。 */
     private readonly paidRequestWindows = new Map<string, { windowStart: number; count: number }>();
     /** 未授权请求的日志节流表：来源 -> 上次记 warn 的时间戳。 */
@@ -427,6 +524,10 @@ export default class MobileWebServer {
             void this.handle(request, response);
         });
         server.keepAliveTimeout = 5_000;
+        // Node.js 的 headersTimeout/requestTimeout 仅约束接收客户端请求头与请求体的耗时；
+        // GET 视频流在请求头收完即视为请求完成，不会误杀长耗时 206 视频流响应。
+        server.headersTimeout = 15_000;
+        server.requestTimeout = 30_000;
         server.on('clientError', (_error, socket) => {
             socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
         });
@@ -450,6 +551,7 @@ export default class MobileWebServer {
         });
 
         this.server = server;
+        this.loopbackOnly = typeof host === 'string' && isLoopbackHostname(host);
         this.logger.info('mobile web server started', { port, host: host ?? 'all' });
     }
 
@@ -464,6 +566,7 @@ export default class MobileWebServer {
             return;
         }
         this.server = null;
+        this.loopbackOnly = false;
 
         await new Promise<void>((resolve) => {
             server.close(() => resolve());
@@ -693,9 +796,39 @@ export default class MobileWebServer {
                 return;
             }
 
+            if (this.loopbackOnly) {
+                const parsedHost = parseHostHeader(request.headers.host);
+                if (parsedHost === null) {
+                    this.sendJson(response, 400, { error: '请求缺少合法的 Host 头' });
+                    return;
+                }
+                if (!isLoopbackHostname(parsedHost.hostname)) {
+                    this.sendJson(response, 403, { error: '仅允许通过本机回环地址访问' });
+                    return;
+                }
+            }
+
+            if (request.method === 'POST' && request.headers.origin !== undefined) {
+                if (!isSameOriginAsHost(request.headers.origin, request.headers.host)) {
+                    this.sendJson(response, 403, { error: '拒绝跨源请求' });
+                    return;
+                }
+            }
+
             // 鉴权放在最前面：连静态资源也要令牌，否则未授权设备至少能拿到页面骨架。
             const accessToken = this.authorize(request, url, response);
             if (accessToken === null) {
+                return;
+            }
+
+            // 带 ?t= 打开 HTML 页面时在服务端种下 HttpOnly Cookie 后立即 302 重定向到
+            // 剥离 t 参数的同路径，避免明文令牌长期残留在手机浏览器地址栏与历史记录中。
+            if (url.searchParams.has(TOKEN_QUERY_KEY) && isHtmlPageRequest(request, pathname)) {
+                response.writeHead(302, {
+                    Location: buildTokenStrippedLocation(url),
+                    'Cache-Control': 'no-store',
+                });
+                response.end();
                 return;
             }
 
@@ -876,14 +1009,31 @@ export default class MobileWebServer {
 
         const root = path.resolve(this.staticDirectory);
         const filePath = path.resolve(root, normalized);
-        if (filePath !== root && !filePath.startsWith(root + path.sep)) {
+        if (!isPathInsideRoot(root, filePath) || path.extname(filePath).toLowerCase() === '.map') {
+            this.sendJson(response, 404, { error: '页面不存在' });
+            return;
+        }
+
+        // 与 MediaProtocol 保持一致：解析真实路径拦截指向静态目录之外的软链接逃逸。
+        let realRoot: string;
+        let realFilePath: string;
+        try {
+            [realRoot, realFilePath] = await Promise.all([
+                fs.promises.realpath(root),
+                fs.promises.realpath(filePath),
+            ]);
+        } catch {
+            this.sendJson(response, 404, { error: '页面不存在' });
+            return;
+        }
+        if (!isPathInsideRoot(realRoot, realFilePath) || path.extname(realFilePath).toLowerCase() === '.map') {
             this.sendJson(response, 404, { error: '页面不存在' });
             return;
         }
 
         let stat: Stats;
         try {
-            stat = await fs.promises.stat(filePath);
+            stat = await fs.promises.stat(realFilePath);
         } catch {
             this.sendJson(response, 404, { error: '页面不存在' });
             return;
@@ -893,7 +1043,7 @@ export default class MobileWebServer {
             return;
         }
 
-        const content = await fs.promises.readFile(filePath);
+        const content = await fs.promises.readFile(realFilePath);
         // Vite 的构建产物都落在 assets/ 下且文件名带内容哈希，可以放心 immutable；
         // normalized 在 Windows 上是反斜杠分隔，比较时沿用 path.sep。
         const hasHashedName = normalized.startsWith(`assets${path.sep}`);

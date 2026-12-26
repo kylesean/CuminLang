@@ -1,3 +1,4 @@
+import { promisify } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { parseMacScutil, parseWindowsReg } from '@/backend/infrastructure/system/proxy/readSystemProxy';
 
@@ -173,6 +174,55 @@ describe('Linux 系统环境变量代理快照', () => {
         } finally {
             Object.defineProperty(process, 'platform', { configurable: true, value: origPlatform });
             vi.unstubAllEnvs();
+        }
+    });
+});
+
+describe('macOS/Windows 系统命令调用超时与窗口隐藏保护', () => {
+    it.each([
+        [
+            'darwin',
+            'scutil',
+            ['--proxy'],
+            '<dictionary> {\n  HTTPEnable : 1\n  HTTPProxy : 127.0.0.1\n  HTTPPort : 7890\n}',
+            { proxyUrl: 'http://127.0.0.1:7890', noProxy: [] },
+        ],
+        [
+            'win32',
+            'reg',
+            ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+            '    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    127.0.0.1:7890',
+            { proxyUrl: 'http://127.0.0.1:7890', noProxy: [] },
+        ],
+    ])('%s 平台执行 %s 时强制携带 timeout: 5000 与 windowsHide: true', async (
+        platform,
+        expectedFile,
+        expectedArgs,
+        stdout,
+        expectedResult,
+    ) => {
+        const origPlatform = process.platform;
+        Object.defineProperty(process, 'platform', { configurable: true, value: platform });
+
+        const execFileAsyncMock = vi.fn(async () => ({ stdout, stderr: '' }));
+        const execFileMock = Object.assign(vi.fn(), {
+            [promisify.custom]: execFileAsyncMock,
+        });
+
+        try {
+            vi.resetModules();
+            vi.doMock('child_process', () => ({ execFile: execFileMock }));
+            const { readSystemProxy: freshReadSystemProxy } = await import('@/backend/infrastructure/system/proxy/readSystemProxy');
+
+            await expect(freshReadSystemProxy()).resolves.toEqual(expectedResult);
+            expect(execFileAsyncMock).toHaveBeenCalledWith(
+                expectedFile,
+                expectedArgs,
+                { timeout: 5_000, windowsHide: true },
+            );
+        } finally {
+            vi.doUnmock('child_process');
+            Object.defineProperty(process, 'platform', { configurable: true, value: origPlatform });
         }
     });
 });

@@ -21,7 +21,11 @@ vi.mock('@/backend/infrastructure/logger', () => ({
 
 vi.mock('@/backend/ioc/inversify.config', () => ({ default: { get: containerGet } }));
 
-import registerRoute, { configureIpcOriginGuard } from '@/backend/controllers/ipc/registerRoute';
+import registerRoute, {
+    assertTrustedIpcSender,
+    configureIpcOriginGuard,
+    isTrustedIpcSender,
+} from '@/backend/controllers/ipc/registerRoute';
 import type { RouteHandler } from '@/backend/controllers/ipc/routeRegistry';
 import {
     resetRouteRegistry,
@@ -127,6 +131,23 @@ describe('registerRoute IPC 边界语义', () => {
         })).rejects.toThrow(/未声明字段.*smuggled/);
     });
 
+    it.each([
+        ['constructor', { fileHash: 'abc', sentenceIndex: 1, constructor: 'evil' }],
+        ['toString', { fileHash: 'abc', sentenceIndex: 1, toString: 'evil' }],
+        ['__proto__', JSON.parse('{"fileHash":"abc","sentenceIndex":1,"__proto__":{"polluted":true}}') as Record<string, unknown>],
+    ])('原型链同名键 %s 不能绕过契约外顶层字段校验', async (protoKey, payload) => {
+        registerRoute(
+            'practice/list-by-sentence',
+            async () => [],
+            {
+                schema: z.object({ fileHash: z.string(), sentenceIndex: z.number() }),
+            },
+        );
+
+        await expect(captured.get('practice/list-by-sentence')!({}, payload))
+            .rejects.toThrow(new RegExp(`未声明字段.*${protoKey}`));
+    });
+
     it('命中 QUIET 策略的路径降为 debug，且按策略跳过 result', async () => {
         registerRoute('dp-task/detail', async () => ({ secret: 'payload' } as unknown as DpTask), { schema: positiveIntSchema });
 
@@ -192,5 +213,10 @@ describe('registerRoute IPC 边界语义', () => {
         await expect(invoke({ senderFrame: localFileFrame, sender: { mainFrame: localFileFrame } }, undefined)).rejects.toThrow('不可信');
         await expect(invoke({}, undefined)).rejects.toThrow('不可信');
         expect(handler).toHaveBeenCalledTimes(1);
+
+        expect(isTrustedIpcSender({ senderFrame: mainFrame, sender: { mainFrame } })).toBe(true);
+        expect(isTrustedIpcSender({ senderFrame: subframe, sender: { mainFrame } })).toBe(false);
+        expect(() => assertTrustedIpcSender('dp-log/write', { senderFrame: evilFrame, sender: { mainFrame: evilFrame } }))
+            .toThrow('不可信');
     });
 });

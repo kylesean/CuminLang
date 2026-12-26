@@ -31,23 +31,42 @@ export function configureIpcOriginGuard(options: RendererSecurityOptions | null)
     configuredOriginOptions = options;
 }
 
-function assertTrustedIpcSender(path: string, event: unknown): void {
+/**
+ * 判断 IPC 事件是否来自受信任的应用主帧。
+ *
+ * 未配置来源守卫（例如独立单测环境）时默认放行；生产环境由 `main.ts` 注入应用页面来源约束。
+ */
+export function isTrustedIpcSender(event: unknown): boolean {
     if (!configuredOriginOptions) {
+        return true;
+    }
+    const ipcEvent = event as IpcEventWithFrame | null | undefined;
+    const frame = ipcEvent?.senderFrame ?? null;
+    const mainFrame = ipcEvent?.sender?.mainFrame ?? null;
+    const frameUrl = typeof frame?.url === 'string' ? frame.url : '';
+    return Boolean(frame && frame === mainFrame && isAppPageUrl(frameUrl, configuredOriginOptions));
+}
+
+/**
+ * 校验 IPC 事件的调用源，不可信时记录告警并抛出错误。
+ *
+ * 导出供 `ipcMain.on` 单向通道（如 `renderer-log.ts`）复用同一套主帧校验边界。
+ */
+export function assertTrustedIpcSender(path: string, event: unknown): void {
+    if (isTrustedIpcSender(event)) {
         return;
     }
     const ipcEvent = event as IpcEventWithFrame | null | undefined;
     const frame = ipcEvent?.senderFrame ?? null;
     const mainFrame = ipcEvent?.sender?.mainFrame ?? null;
     const frameUrl = typeof frame?.url === 'string' ? frame.url : '';
-    if (!frame || frame !== mainFrame || !isAppPageUrl(frameUrl, configuredOriginOptions)) {
-        logger.warn('ipc request blocked from untrusted senderFrame', {
-            path,
-            hasFrame: Boolean(frame),
-            isMainFrame: Boolean(frame && frame === mainFrame),
-            url: frameUrl || '<missing>',
-        });
-        throw new Error(`拒绝来自不可信页面或子帧的 IPC 请求 (${path})`);
-    }
+    logger.warn('ipc request blocked from untrusted senderFrame', {
+        path,
+        hasFrame: Boolean(frame),
+        isMainFrame: Boolean(frame && frame === mainFrame),
+        url: frameUrl || '<missing>',
+    });
+    throw new Error(`拒绝来自不可信页面或子帧的 IPC 请求 (${path})`);
 }
 
 /**
@@ -126,9 +145,15 @@ function parseRouteParam<K extends keyof ApiMap>(
             .join('; ');
         throw new Error(`IPC 请求参数校验失败 (${String(path)}): ${detail}`);
     }
-    if (param && typeof param === 'object' && !Array.isArray(param)) {
+    if (
+        param && typeof param === 'object' && !Array.isArray(param)
+        && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+    ) {
+        const parsedRecord = parsed.data as Record<string, unknown>;
+        // 必须用 Object.hasOwn 而非 `in`：原型链属性（constructor/toString/__proto__）
+        // 在 `in` 检查下会命中 Object.prototype，从而绕过未知字段拦截。
         const unknownKeys = Object.keys(param as Record<string, unknown>)
-            .filter((key) => !(key in (parsed.data as Record<string, unknown>)));
+            .filter((key) => !Object.hasOwn(parsedRecord, key));
         if (unknownKeys.length > 0) {
             throw new Error(
                 `IPC 请求参数包含未声明字段 (${String(path)}): ${unknownKeys.join(', ')}`

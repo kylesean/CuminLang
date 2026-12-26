@@ -212,6 +212,17 @@ async function handleMediaRequest(
     requestLogger: MainLogger,
     pathRegistry?: MediaPathRegistry,
 ): Promise<Response> {
+    const method = request.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+        return new Response('Method Not Allowed', {
+            status: 405,
+            headers: {
+                Allow: 'GET, HEAD',
+                'X-Content-Type-Options': 'nosniff',
+            },
+        });
+    }
+
     const targetPath = readTargetPath(request);
     if (targetPath === null) {
         return new Response('Bad Request', { status: 400 });
@@ -285,17 +296,24 @@ async function handleMediaRequest(
                 'Content-Range': `bytes */${fileSize}`,
                 'Accept-Ranges': 'bytes',
                 'Cache-Control': 'no-cache',
+                'X-Content-Type-Options': 'nosniff',
             },
         });
     }
 
-    const isHeadRequest = request.method === 'HEAD';
+    const isHeadRequest = method === 'HEAD';
+    const contentType = resolveContentType(targetPath);
     const headers: Record<string, string> = {
-        'Content-Type': resolveContentType(targetPath),
+        'Content-Type': contentType,
         'Accept-Ranges': 'bytes',
         // 媒体文件在磁盘上随时可能被替换，交给渲染端与浏览器缓存都不合适。
         'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
     };
+    if (contentType === 'image/svg+xml' || path.extname(realTargetPath).toLowerCase() === '.svg') {
+        // SVG 可内嵌脚本：强制沙盒化，避免通过本地媒体协议执行任意脚本。
+        headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    }
 
     if (range === null) {
         headers['Content-Length'] = String(fileSize);
