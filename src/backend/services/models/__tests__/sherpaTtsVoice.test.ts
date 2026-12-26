@@ -46,15 +46,15 @@ describe('TTS 音色清单', () => {
         ]);
     });
 
-    it('Piper 与 Kokoro 音色均直接指向 k2-fsa/sherpa-onnx 官方 release', () => {
+    it('Piper 与 Kokoro 音色以 k2-fsa/sherpa-onnx 官方 release 为首位并附国内镜像候选', () => {
         const piperUrls = sherpaTtsDownloadUrls(SHERPA_TTS_VOICES[0]);
-        expect(piperUrls).toHaveLength(1);
+        expect(piperUrls.length).toBeGreaterThanOrEqual(2);
         expect(piperUrls[0]).toContain('github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/');
         expect(piperUrls[0].endsWith(SHERPA_TTS_VOICES[0].archiveName)).toBe(true);
 
         const kokoro = resolveSherpaTtsVoice('kokoro-en-US-bella');
         const kokoroUrls = sherpaTtsDownloadUrls(kokoro);
-        expect(kokoroUrls).toHaveLength(1);
+        expect(kokoroUrls.length).toBeGreaterThanOrEqual(2);
         expect(kokoroUrls[0]).toContain('github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/');
         expect(kokoroUrls[0].endsWith('kokoro-int8-en-v0_19.tar.bz2')).toBe(true);
     });

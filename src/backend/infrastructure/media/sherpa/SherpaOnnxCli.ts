@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { StringDecoder } from 'node:string_decoder';
 import { injectable } from 'inversify';
 import { getRuntimeResourcePath } from '@/backend/utils/runtimeEnv';
 import { getMainLogger } from '@/backend/infrastructure/logger';
@@ -91,10 +92,26 @@ export class SherpaOnnxCli {
                     audioPath: request.audioPath,
                 });
                 // stdout 需整体解析出识别 JSON，只能全文累积；stderr 用环形行缓冲。
+                // 使用 StringDecoder 按 UTF-8 流式解码，避免多字节中文跨 chunk 被拆成 U+FFFD 乱码；
+                // 并暂存未换行残余行，防止单个 stderr 行被 chunk 边界硬拆成多行。
+                const stdoutDecoder = new StringDecoder('utf8');
+                const stderrDecoder = new StringDecoder('utf8');
                 let stdout = '';
+                let stderrLineRemainder = '';
                 const stderr = new OutputTail();
-                child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-                child.stderr.on('data', (chunk) => { stderr.push(String(chunk)); });
+                child.stdout.on('data', (chunk: Buffer | string) => {
+                    stdout += typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
+                });
+                child.stderr.on('data', (chunk: Buffer | string) => {
+                    const text = typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk);
+                    if (!text) return;
+                    const combined = stderrLineRemainder + text;
+                    const lines = combined.split(/\r?\n/);
+                    stderrLineRemainder = lines.pop() ?? '';
+                    if (lines.length > 0) {
+                        stderr.push(lines.join('\n'));
+                    }
+                });
                 const heartbeat = setInterval(() => {
                     if (!request.isCancelled?.()) request.onHeartbeat?.();
                 }, 4000);
@@ -106,6 +123,12 @@ export class SherpaOnnxCli {
                 });
                 child.on('close', (code, signal) => {
                     clearInterval(heartbeat);
+                    stdout += stdoutDecoder.end();
+                    const stderrFinal = stderrLineRemainder + stderrDecoder.end();
+                    stderrLineRemainder = '';
+                    if (stderrFinal) {
+                        stderr.push(stderrFinal);
+                    }
                     if (request.isCancelled?.()) {
                         this.logger.warn('sherpa-onnx cancelled', { job: request.job, pid: child.pid, exitCode: code, signal });
                         reject(new CancelByUserError('Transcription cancelled by user'));

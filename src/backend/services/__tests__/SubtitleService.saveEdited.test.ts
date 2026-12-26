@@ -12,10 +12,11 @@ import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAsset
 import { SubtitleServiceImpl } from '@/backend/services/SubtitleService';
 import type { SubtitleVocabularyAnalysisService } from '@/backend/services/SubtitleVocabularyAnalysisService';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
+import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import { ObjUtil } from '@/backend/utils/ObjUtil';
 
-function createHarness(initialFiles: Record<string, string>) {
+function createHarness(initialFiles: Record<string, string>, options?: { withRendererGateway?: boolean }) {
     const files = new Map<string, string>(
         Object.entries(initialFiles).map(([k, v]) => [path.normalize(k), v]),
     );
@@ -67,8 +68,16 @@ function createHarness(initialFiles: Record<string, string>) {
         savedSentencesMoved: 1,
         studyNotesMoved: 1,
         practiceRecordsMoved: 0,
+        savedSentencesSkipped: 0,
+        studyNotesSkipped: 0,
+        practiceRecordsSkipped: 0,
+        unmatchedCount: 0,
     }));
     const assetMigrationService = { migrateTrackAssets } as unknown as SubtitleAssetMigrationService;
+    const fireAndForget = vi.fn();
+    const rendererGateway = options?.withRendererGateway === false
+        ? undefined
+        : ({ fireAndForget, call: vi.fn() } as unknown as RendererGateway);
 
     const service = new SubtitleServiceImpl(
         srtTimeAdjustService,
@@ -78,9 +87,10 @@ function createHarness(initialFiles: Record<string, string>) {
         fileSystemGateway,
         mediaPathRegistry,
         assetMigrationService,
+        rendererGateway,
     );
 
-    return { service, files, migrateTrackAssets };
+    return { service, files, migrateTrackAssets, fireAndForget };
 }
 
 describe('SubtitleService.saveEditedTrack', () => {
@@ -151,6 +161,57 @@ describe('SubtitleService.saveEditedTrack', () => {
             oldSentences: [expect.objectContaining({ contentEn: 'First edited sentence.' })],
             newSentences: [expect.objectContaining({ contentEn: 'Second edited sentence.' })],
         }));
+    });
+
+    it('emits warning toast when asset migration fails or skips unmatched records, and degrades safely without rendererGateway', async () => {
+        const sourcePath = '/media/talk.en.srt';
+        const harness = createHarness({ [sourcePath]: originalL1 });
+        harness.migrateTrackAssets.mockRejectedValueOnce(new Error('db write failed'));
+
+        await harness.service.saveEditedTrack({
+            videoPath: '/media/talk.mp4',
+            sourceSubtitlePath: sourcePath,
+            oldFileHash: ObjUtil.hash(originalL1),
+            lines: [{ start: 1, end: 3, contentEn: 'Rewritten line.' }],
+        });
+
+        expect(harness.fireAndForget).toHaveBeenCalledWith('ui/show-toast', expect.objectContaining({
+            variant: 'warning',
+            title: expect.stringContaining('迁移失败'),
+        }));
+
+        harness.fireAndForget.mockClear();
+        harness.migrateTrackAssets.mockResolvedValueOnce({
+            savedSentencesMoved: 0,
+            studyNotesMoved: 0,
+            practiceRecordsMoved: 0,
+            savedSentencesSkipped: 1,
+            studyNotesSkipped: 0,
+            practiceRecordsSkipped: 1,
+            unmatchedCount: 2,
+        });
+
+        await harness.service.saveEditedTrack({
+            videoPath: '/media/talk.mp4',
+            sourceSubtitlePath: sourcePath,
+            oldFileHash: ObjUtil.hash(originalL1),
+            lines: [{ start: 1, end: 3, contentEn: 'Completely different line.' }],
+        });
+
+        expect(harness.fireAndForget).toHaveBeenCalledWith('ui/show-toast', expect.objectContaining({
+            variant: 'warning',
+            message: expect.stringContaining('2'),
+        }));
+
+        // 无 rendererGateway 时安全降级，不抛异常
+        const noGatewayHarness = createHarness({ [sourcePath]: originalL1 }, { withRendererGateway: false });
+        noGatewayHarness.migrateTrackAssets.mockRejectedValueOnce(new Error('db write failed'));
+        await expect(noGatewayHarness.service.saveEditedTrack({
+            videoPath: '/media/talk.mp4',
+            sourceSubtitlePath: sourcePath,
+            oldFileHash: ObjUtil.hash(originalL1),
+            lines: [{ start: 1, end: 3, contentEn: 'Another line.' }],
+        })).resolves.toBeDefined();
     });
 });
 

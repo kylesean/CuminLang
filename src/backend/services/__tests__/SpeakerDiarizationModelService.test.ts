@@ -45,8 +45,10 @@ describe('SpeakerDiarizationModelServiceImpl', () => {
         expect(status.ready).toBe(false);
         expect(status.segmentationReady).toBe(false);
         expect(status.embeddingReady).toBe(false);
-        expect(status.segmentationUrls).toHaveLength(1);
-        expect(status.embeddingUrls).toHaveLength(1);
+        expect(status.segmentationUrls.length).toBeGreaterThanOrEqual(2);
+        expect(status.segmentationUrls[0]).toContain('github.com/k2-fsa/sherpa-onnx/releases/download/');
+        expect(status.embeddingUrls.length).toBeGreaterThanOrEqual(2);
+        expect(status.embeddingUrls[0]).toContain('github.com/k2-fsa/sherpa-onnx/releases/download/');
     });
 
     it('删除模型对两个目录都执行，返回聚合结果', async () => {

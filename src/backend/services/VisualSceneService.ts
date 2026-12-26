@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { inject, injectable } from 'inversify';
@@ -9,6 +8,8 @@ import TYPES from '@/backend/ioc/types';
 import type { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
 import type FfmpegService from '@/backend/services/FfmpegService';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
+import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
+import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type { SceneSentence } from '@/common/learning/sceneSegmentation';
 
 /**
@@ -90,6 +91,8 @@ export class VisualSceneServiceImpl implements VisualSceneService {
         @inject(TYPES.LocalEmbeddingRuntime) private readonly embedding: LocalEmbeddingRuntime,
         @inject(TYPES.FfmpegService) private readonly ffmpegService: FfmpegService,
         @inject(TYPES.MediaSignalRepository) private readonly repository: MediaSignalRepository,
+        @inject(TYPES.StorageDirectoryProvider)
+        private readonly directories: StorageDirectoryProvider,
     ) {}
 
     public async getBoundaries(
@@ -137,7 +140,7 @@ export class VisualSceneServiceImpl implements VisualSceneService {
         this.epochs.set(videoPath, (this.epochs.get(videoPath) ?? 0) + 1);
         this.inFlight.delete(videoPath);
         try {
-            return await this.repository.deleteByVideo(videoPath);
+            return await this.repository.deleteByVideoAndKind(videoPath, VISUAL_SCENE_KIND);
         } catch (error) {
             this.logger.warn('visual scene invalidate skipped', {
                 error: error instanceof Error ? error.message : String(error),
@@ -162,7 +165,9 @@ export class VisualSceneServiceImpl implements VisualSceneService {
         if (!await this.embedding.isMultimodalReady()) {
             return null;
         }
-        const tempDirectory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'dashplayer-visual-'));
+        const tempRoot = await this.directories.provideDirectory(StorageDirectoryTarget.TEMP);
+        await fs.promises.mkdir(tempRoot, { recursive: true });
+        const tempDirectory = await fs.promises.mkdtemp(path.join(tempRoot, 'visual-scene-'));
         try {
             const times = pickSampleTimes(sentences);
             if (times.length < 2) {
@@ -181,20 +186,65 @@ export class VisualSceneServiceImpl implements VisualSceneService {
             const vectors: Array<{ time: number; vector: number[] }> = [];
             for (let offset = 0; offset < frames.length; offset += EMBED_BATCH_SIZE) {
                 const batch = frames.slice(offset, offset + EMBED_BATCH_SIZE);
-                const images = await Promise.all(batch.map(async (frame) => ({
-                    data: await fs.promises.readFile(frame.path),
-                    mimeType: 'image/jpeg',
-                })));
-                const embedded = await this.embedding.embedImages(images);
-                if (!embedded) {
-                    return null;
-                }
-                batch.forEach((frame, index) => {
-                    const vector = embedded[index];
-                    if (vector) {
-                        vectors.push({ time: frame.time, vector });
+                const readable: Array<{
+                    frame: { time: number; path: string };
+                    image: { data: Buffer; mimeType: string };
+                }> = [];
+                for (const frame of batch) {
+                    try {
+                        const data = await fs.promises.readFile(frame.path);
+                        readable.push({ frame, image: { data, mimeType: 'image/jpeg' } });
+                    } catch (error) {
+                        this.logger.warn('visual scene frame read skipped', {
+                            videoPath,
+                            time: frame.time,
+                            error: error instanceof Error ? error.message : String(error),
+                        });
                     }
-                });
+                }
+                if (readable.length === 0) {
+                    continue;
+                }
+                let embedded: number[][] | null = null;
+                try {
+                    embedded = await this.embedding.embedImages(readable.map((item) => item.image));
+                } catch (error) {
+                    this.logger.warn('visual scene batch embedding failed, retrying per frame', {
+                        videoPath,
+                        batchSize: readable.length,
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                }
+                if (embedded) {
+                    readable.forEach((item, index) => {
+                        const vector = embedded[index];
+                        if (vector && vector.length > 0) {
+                            vectors.push({ time: item.frame.time, vector });
+                        }
+                    });
+                    continue;
+                }
+                // 批量推理返回 null 时回退到逐帧推理，避免单个坏帧/超时作废整批已算向量。
+                if (readable.length > 1) {
+                    for (const item of readable) {
+                        try {
+                            const single = await this.embedding.embedImages([item.image]);
+                            const vector = single?.[0];
+                            if (vector && vector.length > 0) {
+                                vectors.push({ time: item.frame.time, vector });
+                            }
+                        } catch (error) {
+                            this.logger.warn('visual scene frame embedding skipped', {
+                                videoPath,
+                                time: item.frame.time,
+                                error: error instanceof Error ? error.message : String(error),
+                            });
+                        }
+                    }
+                }
+            }
+            if (vectors.length < 2) {
+                return null;
             }
             const boundaries = detectSceneChanges(vectors);
             if ((this.epochs.get(videoPath) ?? 0) === epoch) {

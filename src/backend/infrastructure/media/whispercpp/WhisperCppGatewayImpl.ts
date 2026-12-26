@@ -58,6 +58,11 @@ const CRASH_SIGNALS = new Set(['SIGSEGV', 'SIGILL', 'SIGABRT', 'SIGBUS', 'SIGFPE
 @injectable()
 export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
     private readonly logger = getMainLogger('WhisperCppGateway');
+    /**
+     * 一旦在本进程观测到 GPU 层崩溃并触发 CPU 回退，后续分片直接以 CPU 运行，
+     * 避免长视频在异常核显设备上逐片反复触发崩溃再重试。
+     */
+    private gpuDisabled = false;
 
     constructor(@inject(TYPES.WhisperCppCli) private readonly cli: WhisperCppCli) {}
 
@@ -76,6 +81,10 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
         }
         const modelPath = path.join(modelDir, WHISPER_CPP_REQUIRED_FILES[0]);
 
+        if (this.gpuDisabled) {
+            return await this.run(request, modelPath, true);
+        }
+
         try {
             return await this.run(request, modelPath, false);
         } catch (error) {
@@ -85,6 +94,7 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
             // 只有带 GPU 崩溃特征的失败才值得整轮重跑：输出契约解析失败、音频损坏等
             // 确定性错误重跑也必然失败，直接抛出，别让每个分片白跑一轮 CPU。
             if (!this.isGpuCrash(error)) throw error;
+            this.gpuDisabled = true;
             return await this.retryOnCpu(request, modelPath, error);
         }
     }
@@ -128,7 +138,7 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
         gpuError: unknown,
     ): Promise<SpeechRecognitionResult> {
         const message = String((gpuError as Error)?.message ?? gpuError ?? '');
-        this.logger.warn('whisper.cpp GPU 尝试失败，回退 CPU 重试', {
+        this.logger.warn('whisper.cpp GPU 尝试失败，本进程后续识别将直接禁用 Vulkan 并回退 CPU', {
             job: request.job,
             error: message.slice(0, 500),
         });

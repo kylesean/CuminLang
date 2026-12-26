@@ -2,7 +2,12 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { describeAbnormalExit, detectGpuFallback, parseWhisperCppOutput } from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
+import {
+    appendBoundedTail,
+    describeAbnormalExit,
+    detectGpuFallback,
+    parseWhisperCppOutput,
+} from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
 
 // 日志与运行时路径是系统边界：模块加载期会触达 Electron app，测试中静音并替换。
 vi.mock('@/backend/infrastructure/logger', () => ({
@@ -181,5 +186,20 @@ describe('异常退出诊断', () => {
     it('普通退出码与信号终止不编造诊断', () => {
         expect(describeAbnormalExit(134, engineDir)).toBeNull();
         expect(describeAbnormalExit(null, engineDir)).toBeNull();
+    });
+});
+
+describe('有界尾部输出缓冲', () => {
+    it('未超上限时完整拼接，超上限时仅保留最新尾部', () => {
+        let buf = '';
+        buf = appendBoundedTail(buf, 'abc', 8);
+        buf = appendBoundedTail(buf, 'def', 8);
+        expect(buf).toBe('abcdef');
+
+        buf = appendBoundedTail(buf, 'ghij', 8);
+        expect(buf).toBe('cdefghij');
+
+        buf = appendBoundedTail(buf, '0123456789', 8);
+        expect(buf).toBe('23456789');
     });
 });

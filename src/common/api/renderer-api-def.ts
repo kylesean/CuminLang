@@ -77,12 +77,21 @@ interface ChatRendererDef {
     'chat/stream': { params: ChatStreamEvent, return: void };
 }
 
-// 字幕精修完成推送给前端热切换轨道
+// 字幕精修与渐进预览推送给前端
 interface SubtitleRendererDef {
     'subtitle/track-refined': {
         params: {
             videoId: string;
             subtitlePath: string;
+        };
+        return: void;
+    };
+    'subtitle/track-progress': {
+        params: {
+            videoId: string;
+            partialSubtitlePath: string;
+            completedChunks: number;
+            totalChunks: number;
         };
         return: void;
     };

@@ -21,6 +21,7 @@ import { isUserEditedSubtitleFile, USER_EDITED_TRACK_SUFFIX } from '@/common/uti
 import MediaUtil from '@/common/utils/MediaUtil';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
+import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type { SubtitleVocabularyAnalysisService } from '@/backend/services/SubtitleVocabularyAnalysisService';
 import type { WordStatus } from '@/common/types/vocabulary';
 import {
@@ -194,6 +195,8 @@ export class SubtitleServiceImpl implements SubtitleService {
         @inject(TYPES.MediaPathRegistry) private readonly mediaPathRegistry: MediaPathRegistry,
         @optional() @inject(TYPES.SubtitleAssetMigrationService)
         private readonly assetMigrationService?: SubtitleAssetMigrationService,
+        @optional() @inject(TYPES.RendererGateway)
+        private readonly rendererGateway?: RendererGateway,
     ) {}
 
     /**
@@ -348,20 +351,66 @@ export class SubtitleServiceImpl implements SubtitleService {
             return;
         }
         try {
-            await this.assetMigrationService.migrateTrackAssets({
+            const summary = await this.assetMigrationService.migrateTrackAssets({
                 oldFileHash: oldSnapshot.fileHash,
                 oldSentences: oldSnapshot.sentences,
                 newFileHash,
                 newSentences,
             });
+            const unmatched = summary?.unmatchedCount ?? 0;
+            if (unmatched > 0) {
+                logger.warn('some learning assets could not be matched during subtitle track transition', {
+                    targetPath: logTargetPath,
+                    ...summary,
+                });
+                this.notifyMigrationWarning(
+                    '部分学习记录未自动迁移',
+                    `有 ${unmatched} 条收藏、笔记或练习记录与新字幕匹配度不足，已保留在原字幕轨中，未做强制关联。`,
+                    `subtitle-asset-migration-unmatched:${newFileHash}`,
+                    logTargetPath,
+                );
+            }
         } catch (error) {
             logger.warn('failed to migrate learning assets across subtitle track transition', {
                 targetPath: logTargetPath,
                 error: error instanceof Error ? error.message : String(error),
             });
+            this.notifyMigrationWarning(
+                '学习记录迁移失败',
+                options?.throwOnError
+                    ? '迁移原有收藏、笔记或练习记录失败，已保留原人工编辑字幕文件以免数据孤立。'
+                    : '字幕已保存，但原有收藏、笔记或练习记录未能迁移到新轨道，原记录仍保留在旧轨道上。',
+                `subtitle-asset-migration-failed:${newFileHash}`,
+                logTargetPath,
+            );
             if (options?.throwOnError) {
                 throw error;
             }
+        }
+    }
+
+    private notifyMigrationWarning(
+        title: string,
+        message: string,
+        dedupeKey: string,
+        targetPath: string,
+    ): void {
+        if (!this.rendererGateway) {
+            return;
+        }
+        try {
+            this.rendererGateway.fireAndForget('ui/show-toast', {
+                title,
+                message,
+                variant: 'warning',
+                duration: 6500,
+                dedupeKey,
+            });
+        } catch (notifyError) {
+            logger.warn('failed to notify renderer of subtitle asset migration warning', {
+                targetPath,
+                error: notifyError instanceof Error ? notifyError.message : String(notifyError),
+            });
         }
     }
 

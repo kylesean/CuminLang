@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { inject, injectable, optional } from 'inversify';
@@ -10,6 +11,7 @@ import { z } from 'zod';
 
 import TYPES from '@/backend/ioc/types';
 import { getMainLogger } from '@/backend/infrastructure/logger';
+import { trackActiveChildProcess } from '@/backend/infrastructure/system/ActiveChildProcessRegistry';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -32,6 +34,7 @@ import {
     installLlamaRuntimeFromArchive,
     isLlamaRuntimeReady,
 } from '@/backend/infrastructure/ai/llamaRuntimeInstaller';
+import { buildGithubReleaseCandidateUrls } from '@/backend/utils/githubMirrorUrls';
 import { probeReachableDownloadUrl } from '@/backend/utils/probeDownloadUrl';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -48,6 +51,67 @@ const MAX_TEXT_LENGTH = 512;
 
 /** 空闲多久后卸载模型进程，避免长期占用内存。 */
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
+
+/** llama-server stderr 尾部诊断缓冲上限（4KB），避免异常刷屏占满内存。 */
+const STDERR_TAIL_MAX_CHARS = 4096;
+
+/** 运行时归档下载等待响应头/连接建立的超时（毫秒）。 */
+export const RUNTIME_DOWNLOAD_HEADERS_TIMEOUT_MS = 15_000;
+
+/** 运行时归档流式读取的相邻分片最大静默间隔（毫秒），防止半开连接永久挂死。 */
+export const RUNTIME_DOWNLOAD_CHUNK_TIMEOUT_MS = 30_000;
+
+/** 解析 llama.cpp 运行时归档的有序候选下载地址（官方直链优先，国内镜像兜底，去重保序）。 */
+export function resolveLlamaRuntimeCandidateUrls(archive: Pick<LlamaRuntimeArchive, 'url' | 'urls'>): string[] {
+    const raw = archive.urls && archive.urls.length > 0
+        ? archive.urls.flatMap((candidate) => buildGithubReleaseCandidateUrls(candidate))
+        : buildGithubReleaseCandidateUrls(archive.url);
+    return Array.from(new Set(raw));
+}
+
+/**
+ * 纯回环本地服务不应继承的系统代理变量：
+ * 既避免代理把 127.0.0.1 路由绕偏，也避免把敏感代理凭据暴露给本地二进制子进程。
+ */
+const STRIPPED_PROXY_ENV_KEYS = [
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'all_proxy',
+] as const;
+
+/** 判断当前平台/架构随包提供的 llama-server 是否包含 GPU 推理后端（Metal / Vulkan）。 */
+export function supportsLlamaGpuLayers(
+    platform: NodeJS.Platform = process.platform,
+    arch: string = process.arch,
+): boolean {
+    if (platform === 'darwin') return arch === 'arm64';
+    if (platform === 'win32') return arch === 'x64';
+    return platform === 'linux';
+}
+
+/** 构造传递给本地回环 llama-server 的净化环境变量。 */
+export function buildLlamaChildEnv(baseEnv: NodeJS.ProcessEnv, apiKey: string): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...baseEnv };
+    for (const key of STRIPPED_PROXY_ENV_KEYS) {
+        delete env[key];
+    }
+    env.LLAMA_API_KEY = apiKey;
+    return env;
+}
+
+function appendStderrTail(current: string, chunk: string): string {
+    if (!chunk) return current;
+    if (chunk.length >= STDERR_TAIL_MAX_CHARS) {
+        return chunk.slice(chunk.length - STDERR_TAIL_MAX_CHARS);
+    }
+    const combined = current + chunk;
+    return combined.length <= STDERR_TAIL_MAX_CHARS
+        ? combined
+        : combined.slice(combined.length - STDERR_TAIL_MAX_CHARS);
+}
 
 const embeddingResponseSchema = z.object({
     data: z.array(z.object({
@@ -73,6 +137,8 @@ export class LocalEmbeddingRuntime {
     private idleTimer: ReturnType<typeof setTimeout> | null = null;
     /** 生命周期代数：shutdown 会递增，start 的健康轮询据此放弃被叫停的启动。 */
     private generation = 0;
+    /** GPU 启动失败或健康检查超时后记住回退状态，后续启动直接走 CPU（--n-gpu-layers 0）。 */
+    private gpuFallbackToCpu = false;
     /** 与推理侧一致的随机鉴权密钥：本机其它进程不能无凭据调用向量接口。 */
     private readonly apiKey = randomBytes(32).toString('hex');
     /** 进行中的下载任务；同一时间只允许一个，防止双写 .part 互相覆写。 */
@@ -318,31 +384,119 @@ export class LocalEmbeddingRuntime {
         await fs.promises.mkdir(runtimeBaseDir, { recursive: true });
         const ext = archive.url.endsWith('.zip') ? '.zip' : '.tar.gz';
         const archivePath = path.join(runtimeBaseDir, `.tmp-llama-${LLAMA_RUNTIME_VERSION}${ext}`);
-        const response = await fetch(archive.url, { signal });
-        if (!response.ok || !response.body) {
-            throw new Error(`本地语义运行时下载失败：HTTP ${response.status}`);
+        const candidateUrls = resolveLlamaRuntimeCandidateUrls(archive);
+        const probedUrl = candidateUrls.length > 1
+            ? await probeReachableDownloadUrl(candidateUrls, signal)
+            : candidateUrls[0] ?? null;
+        if (signal.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new Error('本地语义运行时下载已取消');
         }
-        const headerBytes = Number.parseInt(response.headers.get('content-length') ?? '0', 10);
-        const expectedArchiveBytes = headerBytes > 0 ? headerBytes : archive.estimatedBytes;
-        this.totalBytes = expectedArchiveBytes + LOCAL_EMBEDDING_MODEL.bytes;
-        this.emitDownloadProgress(true);
+        const orderedUrls = probedUrl
+            ? [probedUrl, ...candidateUrls.filter((candidate) => candidate !== probedUrl)]
+            : candidateUrls;
 
         let downloaded = 0;
-        const sink = fs.createWriteStream(archivePath);
-        const source = Readable.fromWeb(response.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>);
-        source.on('data', (chunk: Buffer) => {
-            downloaded += chunk.length;
-            this.downloadedBytes = downloaded;
-            this.emitDownloadProgress();
-            onProgress?.(downloaded);
-        });
+        let lastError: Error | null = null;
+        let verified = false;
         try {
-            await pipeline(source, sink, { signal });
-            this.downloadPhase = 'verifying';
-            this.emitDownloadProgress(true);
-            if (await this.sha256File(archivePath, signal) !== archive.sha256) {
-                throw new Error('本地语义运行时 SHA256 校验失败，请重试');
+            for (const url of orderedUrls) {
+                if (signal.aborted) {
+                    throw signal.reason instanceof Error ? signal.reason : new Error('本地语义运行时下载已取消');
+                }
+                const attemptController = new AbortController();
+                // 将用户取消信号与单源超时信号组合，使单次尝试超时只中止当前候选源而不误伤后续镜像回退。
+                const requestSignal = AbortSignal.any([signal, attemptController.signal]);
+                let headersTimer: ReturnType<typeof setTimeout> | null = null;
+                let chunkTimer: ReturnType<typeof setTimeout> | null = null;
+                let attemptDownloaded = 0;
+                this.downloadPhase = 'downloading';
+                this.downloadedBytes = 0;
+
+                const clearAttemptTimers = () => {
+                    if (headersTimer) {
+                        clearTimeout(headersTimer);
+                        headersTimer = null;
+                    }
+                    if (chunkTimer) {
+                        clearTimeout(chunkTimer);
+                        chunkTimer = null;
+                    }
+                };
+
+                try {
+                    headersTimer = setTimeout(() => {
+                        attemptController.abort(
+                            new Error(`本地语义运行时连接超时（${RUNTIME_DOWNLOAD_HEADERS_TIMEOUT_MS}ms）`),
+                        );
+                    }, RUNTIME_DOWNLOAD_HEADERS_TIMEOUT_MS);
+                    const response = await fetch(url, { signal: requestSignal });
+                    if (headersTimer) {
+                        clearTimeout(headersTimer);
+                        headersTimer = null;
+                    }
+                    if (!response.ok || !response.body) {
+                        await response.body?.cancel().catch(() => undefined);
+                        throw new Error(`本地语义运行时下载失败：HTTP ${response.status}`);
+                    }
+                    const headerBytes = Number.parseInt(response.headers.get('content-length') ?? '0', 10);
+                    const expectedArchiveBytes = headerBytes > 0 ? headerBytes : archive.estimatedBytes;
+                    this.totalBytes = expectedArchiveBytes + LOCAL_EMBEDDING_MODEL.bytes;
+                    this.emitDownloadProgress(true);
+
+                    const resetChunkTimer = () => {
+                        if (chunkTimer) {
+                            clearTimeout(chunkTimer);
+                        }
+                        chunkTimer = setTimeout(() => {
+                            attemptController.abort(
+                                new Error(`本地语义运行时下载读取超时（${RUNTIME_DOWNLOAD_CHUNK_TIMEOUT_MS}ms）`),
+                            );
+                        }, RUNTIME_DOWNLOAD_CHUNK_TIMEOUT_MS);
+                    };
+
+                    const sink = fs.createWriteStream(archivePath);
+                    const source = Readable.fromWeb(
+                        response.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>,
+                    );
+                    source.on('data', (chunk: Buffer) => {
+                        resetChunkTimer();
+                        attemptDownloaded += chunk.length;
+                        this.downloadedBytes = attemptDownloaded;
+                        this.emitDownloadProgress();
+                        onProgress?.(attemptDownloaded);
+                    });
+                    resetChunkTimer();
+                    await pipeline(source, sink, { signal: requestSignal });
+                    clearAttemptTimers();
+
+                    this.downloadPhase = 'verifying';
+                    this.emitDownloadProgress(true);
+                    if (await this.sha256File(archivePath, signal) !== archive.sha256) {
+                        throw new Error('本地语义运行时 SHA256 校验失败，请重试');
+                    }
+                    downloaded = attemptDownloaded;
+                    verified = true;
+                    break;
+                } catch (error) {
+                    clearAttemptTimers();
+                    await fs.promises.rm(archivePath, { force: true }).catch(() => undefined);
+                    if (signal.aborted) {
+                        throw error;
+                    }
+                    lastError = attemptController.signal.aborted && attemptController.signal.reason instanceof Error
+                        ? attemptController.signal.reason
+                        : (error instanceof Error ? error : new Error(String(error)));
+                    this.logger.warn('embedding runtime download attempt failed', {
+                        url,
+                        error: lastError.message,
+                    });
+                }
             }
+
+            if (!verified) {
+                throw lastError ?? new Error('本地语义运行时下载失败：所有候选地址均无法访问');
+            }
+
             await installLlamaRuntimeFromArchive({
                 archivePath,
                 modelsDir,
@@ -681,26 +835,14 @@ export class LocalEmbeddingRuntime {
             return null;
         }
         ensureLlamaSonameAliases(path.dirname(runtimePath), process.platform);
-        const port = await this.reservePort();
-        if (!port || generation !== this.generation) {
-            return null;
-        }
-        const args = [
-            '--model', modelPath,
-            '--host', '127.0.0.1',
-            '--port', String(port),
-            '--embeddings',
-            '--pooling', 'mean',
-            '--ctx-size', '512',
-            '--n-gpu-layers', '0',
-            '--no-webui',
-        ];
         // 多模态投影只在已安装时挂载：未安装时纯文本向量照常工作，
         // 不会因为缺文件而让整个语义能力不可用。
+        let mmprojFilePath: string | null = null;
         if (await this.isMultimodalReady()) {
             try {
-                await this.verifyModelIntegrity(LOCAL_EMBEDDING_MMPROJ, await this.mmprojPath());
-                args.push('--mmproj', await this.mmprojPath());
+                const candidate = await this.mmprojPath();
+                await this.verifyModelIntegrity(LOCAL_EMBEDDING_MMPROJ, candidate);
+                mmprojFilePath = candidate;
             } catch (error) {
                 this.logger.warn('embedding mmproj integrity check failed, skip multimodal', { error });
                 await fs.promises.rm(await this.mmprojPath(), { force: true }).catch(() => undefined);
@@ -709,13 +851,81 @@ export class LocalEmbeddingRuntime {
         if (generation !== this.generation) {
             return null;
         }
-        const child = spawn(runtimePath, args, {
-            windowsHide: true,
-            stdio: ['ignore', 'ignore', 'ignore'],
-            env: { ...process.env, LLAMA_API_KEY: this.apiKey },
+
+        // 与 gpuAcceleration.ts 保持一致：支持 GPU 后端的平台优先传 `--n-gpu-layers 99`
+        // 将全部层卸载到 GPU，兼容各版本 llama.cpp CLI；失败时自动回退到 `--n-gpu-layers 0`。
+        const tryGpu = !this.gpuFallbackToCpu && supportsLlamaGpuLayers();
+        const firstAttempt = await this.launchServer({
+            runtimePath,
+            modelPath,
+            mmprojFilePath,
+            gpuLayers: tryGpu ? 99 : 0,
+            generation,
         });
+        if (firstAttempt.endpoint || firstAttempt.aborted) {
+            return firstAttempt.endpoint;
+        }
+        if (!tryGpu) {
+            return null;
+        }
+
+        this.gpuFallbackToCpu = true;
+        this.logger.warn('embedding runtime GPU launch failed, retrying with CPU fallback (--n-gpu-layers 0)');
+        const cpuAttempt = await this.launchServer({
+            runtimePath,
+            modelPath,
+            mmprojFilePath,
+            gpuLayers: 0,
+            generation,
+        });
+        return cpuAttempt.endpoint;
+    }
+
+    private async launchServer(params: {
+        runtimePath: string;
+        modelPath: string;
+        mmprojFilePath: string | null;
+        gpuLayers: number;
+        generation: number;
+    }): Promise<{ endpoint: string | null; aborted: boolean }> {
+        const port = await this.reservePort();
+        if (!port || params.generation !== this.generation) {
+            return { endpoint: null, aborted: params.generation !== this.generation };
+        }
+        const args = [
+            '--model', params.modelPath,
+            '--host', '127.0.0.1',
+            '--port', String(port),
+            '--embeddings',
+            '--pooling', 'mean',
+            '--ctx-size', '512',
+            '--n-gpu-layers', String(params.gpuLayers),
+            '--no-webui',
+        ];
+        if (params.mmprojFilePath) {
+            args.push('--mmproj', params.mmprojFilePath);
+        }
+        if (params.generation !== this.generation) {
+            return { endpoint: null, aborted: true };
+        }
+
+        const child = spawn(params.runtimePath, args, {
+            windowsHide: true,
+            stdio: ['ignore', 'ignore', 'pipe'],
+            env: buildLlamaChildEnv(process.env, this.apiKey),
+        });
+        trackActiveChildProcess(child);
         this.child = child;
-        const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
+        const stderrDecoder = new StringDecoder('utf8');
+        let stderrTail = '';
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+            const text = typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk);
+            stderrTail = appendStderrTail(stderrTail, text);
+        });
+        const exited = new Promise<void>((resolve) => child.once('close', () => {
+            stderrTail = appendStderrTail(stderrTail, stderrDecoder.end());
+            resolve();
+        }));
         this.childExit = exited;
         const failureRef: { current: Error | null } = { current: null };
         child.once('error', (error) => {
@@ -732,15 +942,19 @@ export class LocalEmbeddingRuntime {
         const endpoint = `http://127.0.0.1:${port}`;
         const deadline = Date.now() + 30_000;
         while (Date.now() < deadline) {
-            if (generation !== this.generation) {
+            if (params.generation !== this.generation) {
                 // 启动期间被 shutdown 叫停：显式杀掉刚 spawn 的子进程，防止孤儿进程驻留。
                 await this.terminateChildProcess(child, exited);
-                return null;
+                return { endpoint: null, aborted: true };
             }
             if (failureRef.current) {
-                this.logger.warn('embedding runtime failed to start', { error: failureRef.current.message });
                 await this.terminateChildProcess(child, exited);
-                return null;
+                this.logger.warn('embedding runtime failed to start', {
+                    gpuLayers: params.gpuLayers,
+                    error: failureRef.current.message,
+                    stderrTail: stderrTail.trim(),
+                });
+                return { endpoint: null, aborted: false };
             }
             try {
                 const response = await undiciFetch(`${endpoint}/health`, {
@@ -749,12 +963,12 @@ export class LocalEmbeddingRuntime {
                     headers: { Authorization: `Bearer ${this.apiKey}` },
                 });
                 if (response.ok) {
-                    if (generation !== this.generation) {
+                    if (params.generation !== this.generation) {
                         await this.terminateChildProcess(child, exited);
-                        return null;
+                        return { endpoint: null, aborted: true };
                     }
                     this.endpoint = endpoint;
-                    return endpoint;
+                    return { endpoint, aborted: false };
                 }
                 await response.body?.cancel();
             } catch {
@@ -762,9 +976,12 @@ export class LocalEmbeddingRuntime {
             }
             await delay(250);
         }
-        this.logger.warn('embedding runtime start timed out');
         await this.terminateChildProcess(child, exited);
-        return null;
+        this.logger.warn('embedding runtime start timed out', {
+            gpuLayers: params.gpuLayers,
+            stderrTail: stderrTail.trim(),
+        });
+        return { endpoint: null, aborted: false };
     }
 
     private async requestBatch(endpoint: string, batch: string[]): Promise<number[][] | null> {

@@ -1,6 +1,13 @@
 import { Container } from 'inversify';
 import { LocalAiController } from '@/backend/controllers/LocalAiController';
 import { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
+import {
+    type ComputeWorkerClient,
+    ComputeWorkerClientImpl,
+} from '@/backend/infrastructure/worker/ComputeWorkerClient';
+import type AsrCacheRepository from '@/backend/services/repositories/AsrCacheRepository';
+import AsrCacheRepositoryImpl from '@/backend/infrastructure/db/repositories/AsrCacheRepositoryImpl';
+import SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import TYPES from './types';
 import type Controller from '@/backend/controllers/Controller';
 import type SrtTimeAdjustService from '@/backend/services/SrtTimeAdjustService';
@@ -297,6 +304,9 @@ container.bind<LocalModelService>(TYPES.WhisperCppModelService).to(WhisperCppMod
 container.bind<SherpaOnnxTtsCli>(TYPES.SherpaOnnxTtsCli).to(SherpaOnnxTtsCli).inSingletonScope();
 container.bind<LocalModelService>(TYPES.SherpaTtsModelService).to(SherpaTtsModelServiceImpl).inSingletonScope();
 container.bind<LocalModelService>(TYPES.PhonemeGopModelService).to(PhonemeGopModelServiceImpl).inSingletonScope();
+container.bind<ComputeWorkerClient>(TYPES.ComputeWorkerClient).to(ComputeWorkerClientImpl).inSingletonScope();
+container.bind<AsrCacheRepository>(TYPES.AsrCacheRepository).to(AsrCacheRepositoryImpl).inSingletonScope();
+container.bind<SharedMediaWavProvider>(TYPES.SharedMediaWavProvider).to(SharedMediaWavProvider).inSingletonScope();
 container.bind<PhonemeGopService>(TYPES.PhonemeGopService).to(PhonemeGopServiceImpl).inSingletonScope();
 container.bind<LocalModelService>(TYPES.SenseVoiceModelService).to(SenseVoiceModelServiceImpl).inSingletonScope();
 container.bind<SenseVoiceGatewayImpl>(TYPES.SenseVoiceGateway).to(SenseVoiceGatewayImpl).inSingletonScope();

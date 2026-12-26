@@ -301,10 +301,11 @@ export class FfmpegServiceImpl implements FfmpegService {
 
     /**
      * 将媒体直接裁剪并转换为语音识别需要的 WAV 分片，避免有损中间格式和嵌套信号量。
+     *
+     * 按单个分片获取并释放 `ffmpeg` 信号量，避免长视频多片循环长期霸占槽位饿死缩略图/切片/韵律任务。
      * @param args 输入媒体、分片时间范围和输出目录。
      * @returns 与时间范围顺序一致的 WAV 文件路径。
      */
-    @WithSemaphore('ffmpeg')
     public async createRecognitionWavChunks(args: {
         inputFile: string;
         ranges: Array<{ start: number; end: number }>;
@@ -322,26 +323,51 @@ export class FfmpegServiceImpl implements FfmpegService {
             }
             const range = args.ranges[index];
             const outputPath = path.join(args.outputFolder, `parakeet_${String(index + 1).padStart(3, '0')}.wav`);
-            await this.runCancelableTask(
-                args.job ?? `wav-chunk:${index}`,
-                args.registerCancel,
-                async (onCancelable) => {
-                    await this.ffmpegGateway.convertToWav({
-                        inputFile: args.inputFile,
-                        outputFile: outputPath,
-                        sampleRate: 16000,
-                        channels: 1,
-                        startSecond: range.start,
-                        endSecond: range.end,
-                    }, {
-                        job: args.job,
-                        onCancelable,
-                    });
-                },
-            );
+            await this.convertChunkToWav({
+                inputFile: args.inputFile,
+                outputPath,
+                range,
+                job: args.job ?? `wav-chunk:${index}`,
+                gatewayJob: args.job,
+                isCancelled: args.isCancelled,
+                registerCancel: args.registerCancel,
+            });
             outputs.push(outputPath);
         }
         return outputs;
+    }
+
+    @WithSemaphore('ffmpeg')
+    private async convertChunkToWav(args: {
+        inputFile: string;
+        outputPath: string;
+        range: { start: number; end: number };
+        job: string;
+        gatewayJob?: string;
+        isCancelled?: () => boolean;
+        registerCancel?: (cancel: () => void) => void;
+    }): Promise<void> {
+        // 等待信号量期间任务可能已被取消，拿到槽位后再检一次，避免启动无效的 ffmpeg 进程。
+        if (args.isCancelled?.()) {
+            throw new CancelByUserError();
+        }
+        await this.runCancelableTask(
+            args.job,
+            args.registerCancel,
+            async (onCancelable) => {
+                await this.ffmpegGateway.convertToWav({
+                    inputFile: args.inputFile,
+                    outputFile: args.outputPath,
+                    sampleRate: 16000,
+                    channels: 1,
+                    startSecond: args.range.start,
+                    endSecond: args.range.end,
+                }, {
+                    job: args.gatewayJob,
+                    onCancelable,
+                });
+            },
+        );
     }
 
     /**

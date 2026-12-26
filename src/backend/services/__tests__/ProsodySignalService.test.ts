@@ -19,6 +19,7 @@ import {
     ProsodySignalServiceImpl,
 } from '@/backend/services/ProsodySignalService';
 import type FfmpegService from '@/backend/services/FfmpegService';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type { SceneSentence } from '@/common/learning/sceneSegmentation';
@@ -55,6 +56,16 @@ const memoryRepository = () => {
                 inputHash: value.inputHash,
                 payload: value.payloadJson,
             });
+        }),
+        deleteByVideoAndKind: vi.fn(async (videoId: string, kind: string) => {
+            let removed = 0;
+            for (const key of [...rows.keys()]) {
+                if (key.startsWith(`${videoId}::${kind}::`)) {
+                    rows.delete(key);
+                    removed += 1;
+                }
+            }
+            return removed;
         }),
         deleteByVideo: vi.fn(async (videoId: string) => {
             let removed = 0;
@@ -318,17 +329,27 @@ describe('ProsodySignalService', () => {
         expect(payload.envelope[10]).toBeGreaterThan(payload.envelope[62] + 20);
     });
 
-    it('invalidate 删除该视频的信号', async () => {
+    it('invalidate 仅删除该视频的韵律信号，不误删同视频的其它派生信号', async () => {
         const file = await setupVideo();
-        const { repository, rows } = memoryRepository();
+        const { repository, rows, spies } = memoryRepository();
         const service = build(repository);
         await service.getShifts(file, [
             sentence(0, 0, 1, 'We should leave before the storm arrives.'),
             sentence(1, 1.4, 2.4, 'The wind is getting stronger now.'),
         ]);
+        await spies.upsert({
+            videoId: file,
+            kind: 'speaker-segments',
+            algorithmVersion: 1,
+            inputHash: 'other',
+            payloadJson: '[]',
+        });
 
         await expect(service.invalidate(file)).resolves.toBe(1);
-        expect(rows.size).toBe(0);
+        expect(spies.deleteByVideoAndKind).toHaveBeenCalledWith(file, PROSODY_SIGNAL_KIND);
+        expect(spies.deleteByVideo).not.toHaveBeenCalled();
+        expect(rows.has(`${file}::speaker-segments::1`)).toBe(true);
+        expect(rows.size).toBe(1);
     });
 
     it('并发调用 getShifts 共享同一次解码，不重复启动 ffmpeg 且不互相删掉临时 WAV', async () => {
@@ -391,5 +412,43 @@ describe('ProsodySignalService', () => {
         await pending;
 
         expect(rows.size).toBe(0);
+    });
+
+    it('注入 SharedMediaWavProvider 时优先复用共享 WAV，并在成功与失败时都调用 release', async () => {
+        const file = await setupVideo();
+        const sharedWavPath = path.join(tempDirectory!, 'shared-prosody.wav');
+        await fs.writeFile(sharedWavPath, wav([1, -0.4, 1]));
+
+        const release = vi.fn(async () => undefined);
+        const acquireWav = vi.fn(async () => ({ wavPath: sharedWavPath, release }));
+        const convertToWav = vi.fn();
+        const { repository } = memoryRepository();
+        const service = new ProsodySignalServiceImpl(
+            { convertToWav } as unknown as FfmpegService,
+            repository,
+            { provideDirectory: async () => tempDirectory! } as unknown as StorageDirectoryProvider,
+            { acquireWav } as unknown as SharedMediaWavProvider,
+        );
+        const sentences = [
+            sentence(0, 0, 1, 'We should leave before the storm arrives.'),
+            sentence(1, 1.4, 2.4, 'The wind is getting stronger now.'),
+        ];
+
+        const shifts = await service.getShifts(file, sentences);
+        expect(shifts).not.toBeNull();
+        expect(acquireWav).toHaveBeenCalledWith(file);
+        expect(convertToWav).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+
+        // 读取无效 WAV 导致返回 null 时也必须释放共享引用。
+        await fs.writeFile(sharedWavPath, Buffer.from('corrupt-wav'));
+        const failingService = new ProsodySignalServiceImpl(
+            { convertToWav } as unknown as FfmpegService,
+            memoryRepository().repository,
+            { provideDirectory: async () => tempDirectory! } as unknown as StorageDirectoryProvider,
+            { acquireWav } as unknown as SharedMediaWavProvider,
+        );
+        await expect(failingService.getShifts(file, sentences)).resolves.toBeNull();
+        expect(release).toHaveBeenCalledTimes(2);
     });
 });

@@ -1,22 +1,28 @@
-import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/backend/infrastructure/logger', () => ({
     getMainLogger: () => ({ info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-import path from 'node:path';
 import type DpTaskService from '@/backend/services/DpTaskService';
 import type FfmpegService from '@/backend/services/FfmpegService';
 import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAssetMigrationService';
 import { buildRecognitionChunkPlan, SubtitleGenerationServiceImpl } from '@/backend/services/SubtitleGenerationService';
 import type TranscriptionEngineSelector from '@/backend/services/TranscriptionEngineSelector';
 import type WatchHistoryService from '@/backend/services/WatchHistoryService';
+import type AsrCacheRepository from '@/backend/services/repositories/AsrCacheRepository';
 import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import type SpeechRecognitionGateway from '@/backend/services/gateways/media/SpeechRecognitionGateway';
+import type { SpeechRecognitionResult } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type LocalModelService from '@/backend/services/models/LocalModelService';
+import { CancelByUserError } from '@/backend/utils/errors/errors';
+import { DpTaskState } from '@/common/contracts/dp-task';
 import type { SubtitleResolution } from '@/common/contracts/subtitle-resolution';
 
 const VIDEO_PATH = '/media/talk.mp4';
@@ -36,30 +42,48 @@ function createHarness(options?: {
     autoRefineSetting?: string;
     modelReady?: boolean;
     activeSubtitlePath?: string;
+    videoPath?: string;
+    duration?: number;
+    asrCacheRepo?: AsrCacheRepository;
+    transcribe?: (request: { audioPath: string }) => Promise<SpeechRecognitionResult>;
 }) {
-    const files = new Map<string, string>(Object.entries(options?.files ?? {}));
+    const videoPath = options?.videoPath ?? VIDEO_PATH;
+    const files = new Map<string, string>(
+        Object.entries(options?.files ?? {}).map(([key, value]) => [path.normalize(key), value]),
+    );
     const finishedResolvers: Array<() => void> = [];
     const onAllFinished = new Promise<void>((resolve) => {
         finishedResolvers.push(resolve);
     });
+    const notifyDone = () => {
+        finishedResolvers.splice(0).forEach((resolve) => resolve());
+    };
+    const nextFinished = (): Promise<void> => new Promise<void>((resolve) => {
+        finishedResolvers.push(resolve);
+    });
 
+    let nextTaskId = 42;
     const dpTaskService = {
-        create: vi.fn(async () => 42),
+        create: vi.fn(async () => nextTaskId++),
         registerTask: vi.fn(),
         checkCancel: vi.fn(),
         process: vi.fn(),
-        update: vi.fn(),
+        update: vi.fn((payload: { status?: DpTaskState }) => {
+            if (payload.status === DpTaskState.CANCELLED) {
+                notifyDone();
+            }
+        }),
         cancel: vi.fn(),
         finish: vi.fn(() => {
-            finishedResolvers.forEach((resolve) => resolve());
+            notifyDone();
         }),
         fail: vi.fn(() => {
-            finishedResolvers.forEach((resolve) => resolve());
+            notifyDone();
         }),
     } as unknown as DpTaskService;
 
     const watchHistoryService = {
-        videoPath: vi.fn(async () => VIDEO_PATH),
+        videoPath: vi.fn(async () => videoPath),
         playerSubtitle: vi.fn(async (): Promise<SubtitleResolution> => ({
             subtitlePath: options?.activeSubtitlePath ?? AUTHOR_SRT_PATH,
             mismatchSuspected: false,
@@ -67,13 +91,17 @@ function createHarness(options?: {
         attachSrt: vi.fn(async () => undefined),
     } as unknown as WatchHistoryService;
 
+    const createRecognitionWavChunks = vi.fn(async (args: {
+        ranges: Array<{ start: number; end: number }>;
+        outputFolder: string;
+    }) => args.ranges.map((range, idx) => path.join(args.outputFolder, `chunk_${idx}_${range.start}.wav`)));
     const ffmpegService = {
-        duration: vi.fn(async () => 10),
-        createRecognitionWavChunks: vi.fn(async () => ['/tmp/chunk0.wav']),
+        duration: vi.fn(async () => options?.duration ?? 10),
+        createRecognitionWavChunks,
     } as unknown as FfmpegService;
 
     const speechGateway: SpeechRecognitionGateway = {
-        transcribe: vi.fn(async () => ({
+        transcribe: vi.fn(options?.transcribe ?? (async () => ({
             text: 'Thank you President Johanyan.',
             tokens: [
                 { text: ' Thank', start: 0.4 },
@@ -81,7 +109,7 @@ function createHarness(options?: {
                 { text: ' President', start: 1.0 },
                 { text: ' Johanyan.', start: 1.6 },
             ],
-        })),
+        }))),
         cancelActive: vi.fn(),
     };
 
@@ -95,6 +123,7 @@ function createHarness(options?: {
     } as unknown as StorageDirectoryProvider;
 
     const fileSystemGateway = {
+        ensureDirectory: vi.fn(async () => undefined),
         fileExists: vi.fn(async (target: string) => files.has(path.normalize(target))),
         readTextFile: vi.fn(async (target: string) => {
             const content = files.get(path.normalize(target));
@@ -106,19 +135,49 @@ function createHarness(options?: {
         writeTextFile: vi.fn(async (target: string, content: string) => {
             files.set(path.normalize(target), content);
         }),
+        copyFile: vi.fn(async (source: string, target: string) => {
+            const content = files.get(path.normalize(source));
+            if (content === undefined) {
+                throw new Error(`Missing source file: ${source}`);
+            }
+            files.set(path.normalize(target), content);
+        }),
+        moveFile: vi.fn(async (source: string, target: string) => {
+            const normalizedSource = path.normalize(source);
+            const content = files.get(normalizedSource);
+            if (content === undefined) {
+                throw new Error(`Missing source file: ${source}`);
+            }
+            files.delete(normalizedSource);
+            files.set(path.normalize(target), content);
+        }),
+        removeFileIfExists: vi.fn(async (target: string) => {
+            files.delete(path.normalize(target));
+        }),
         listFileNames: vi.fn(async (dir: string) => {
             const prefix = `${path.normalize(dir)}/`;
             return Array.from(files.keys())
-                .filter((filePath) => filePath.startsWith(prefix))
+                .filter((filePath) => filePath.startsWith(prefix) && !filePath.slice(prefix.length).includes('/'))
                 .map((filePath) => filePath.slice(prefix.length));
         }),
-        removeDirectoryIfExists: vi.fn(async () => undefined),
+        removeDirectoryIfExists: vi.fn(async (dir: string) => {
+            const prefix = `${path.normalize(dir)}/`;
+            for (const key of [...files.keys()]) {
+                if (key === path.normalize(dir) || key.startsWith(prefix)) {
+                    files.delete(key);
+                }
+            }
+        }),
     } as unknown as FileSystemGateway;
 
     const migrateTrackAssets = vi.fn(async () => ({
         savedSentencesMoved: 1,
         studyNotesMoved: 0,
         practiceRecordsMoved: 0,
+        savedSentencesSkipped: 0,
+        studyNotesSkipped: 0,
+        practiceRecordsSkipped: 0,
+        unmatchedCount: 0,
     }));
     const assetMigrationService = { migrateTrackAssets } as unknown as SubtitleAssetMigrationService;
 
@@ -153,14 +212,19 @@ function createHarness(options?: {
         settingsStore,
         parakeetModelService,
         whisperCppModelService,
+        options?.asrCacheRepo,
     );
 
     return {
         service,
         files,
         onAllFinished,
+        nextFinished,
         dpTaskService,
         watchHistoryService,
+        ffmpegService,
+        createRecognitionWavChunks,
+        fileSystemGateway,
         migrateTrackAssets,
         fireAndForget,
         speechGateway,
@@ -334,5 +398,310 @@ describe('SubtitleGenerationService reconciliation & auto-refine', () => {
             return left.end >= cut + 1.5 - 1e-9 && right.start <= cut - 1.5 + 1e-9;
         });
         expect(overlapsValid).toBe(true);
+    });
+
+    it('资产迁移抛出异常时不再静默，向前端发送 ui/show-toast 警告提示', async () => {
+        const harness = createHarness({
+            files: { [AUTHOR_SRT_PATH]: AUTHOR_SRT_CONTENT },
+            activeSubtitlePath: AUTHOR_SRT_PATH,
+        });
+        harness.migrateTrackAssets.mockRejectedValueOnce(new Error('sqlite locked'));
+
+        await harness.service.start('video-1', { regenerate: true });
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(harness.fireAndForget).toHaveBeenCalledWith('ui/show-toast', expect.objectContaining({
+            variant: 'warning',
+            title: expect.stringContaining('迁移失败'),
+        }));
+    });
+
+    it('资产迁移存在低置信度未命中条目时，向前端发送 ui/show-toast 警告提示', async () => {
+        const harness = createHarness({
+            files: { [AUTHOR_SRT_PATH]: AUTHOR_SRT_CONTENT },
+            activeSubtitlePath: AUTHOR_SRT_PATH,
+        });
+        harness.migrateTrackAssets.mockResolvedValueOnce({
+            savedSentencesMoved: 0,
+            studyNotesMoved: 0,
+            practiceRecordsMoved: 0,
+            savedSentencesSkipped: 1,
+            studyNotesSkipped: 1,
+            practiceRecordsSkipped: 0,
+            unmatchedCount: 2,
+        });
+
+        await harness.service.start('video-1', { regenerate: true });
+        await harness.onAllFinished;
+
+        expect(harness.fireAndForget).toHaveBeenCalledWith('ui/show-toast', expect.objectContaining({
+            variant: 'warning',
+            message: expect.stringContaining('2'),
+        }));
+    });
+});
+
+describe('SubtitleGenerationService cache, progressive preview, checkpoint & safe backup', () => {
+    let tempDir: string | null = null;
+
+    afterEach(async () => {
+        if (tempDir) {
+            await fs.rm(tempDir, { recursive: true, force: true });
+            tempDir = null;
+        }
+    });
+
+    const createRealVideo = async (fileName: string, content = 'video-media-payload-content'): Promise<string> => {
+        if (!tempDir) {
+            tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cuminlang-subgen-'));
+        }
+        const videoPath = path.join(tempDir, fileName);
+        await fs.writeFile(videoPath, content);
+        return videoPath;
+    };
+
+    const createMemoryAsrCache = () => {
+        const store = new Map<string, { srtContent: string; engine: string }>();
+        const repo: AsrCacheRepository = {
+            findByFingerprint: vi.fn(async (fp: string) => store.get(fp) ?? null),
+            upsert: vi.fn(async (entry) => {
+                store.set(entry.audioFingerprint, {
+                    srtContent: entry.srtContent,
+                    engine: entry.engine,
+                });
+            }),
+            pruneOldest: vi.fn(async () => 0),
+        };
+        return { repo, store };
+    };
+
+    it('内容寻址缓存：首次识别写入 dp_asr_cache，同名/改名重复导入时 0 秒命中跳过识别', async () => {
+        const originalVideo = await createRealVideo('talk-v1.mp4', 'identical-video-bytes-for-cache');
+        const renamedVideo = await createRealVideo('talk-renamed.mp4', 'identical-video-bytes-for-cache');
+        const { repo, store } = createMemoryAsrCache();
+
+        const firstHarness = createHarness({
+            videoPath: originalVideo,
+            activeSubtitlePath: '',
+            asrCacheRepo: repo,
+        });
+        await firstHarness.service.start('video-1');
+        await firstHarness.onAllFinished;
+
+        expect(firstHarness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(firstHarness.speechGateway.transcribe).toHaveBeenCalledTimes(1);
+        expect(repo.upsert).toHaveBeenCalledTimes(1);
+        expect(repo.pruneOldest).toHaveBeenCalledTimes(1);
+        expect(store.size).toBe(1);
+
+        // 重命名后的同内容视频触发普通生成：直接命中缓存，不抽片不调用识别引擎。
+        const secondHarness = createHarness({
+            videoPath: renamedVideo,
+            activeSubtitlePath: '',
+            asrCacheRepo: repo,
+        });
+        await secondHarness.service.start('video-2');
+        await secondHarness.onAllFinished;
+
+        const renamedLocalSrt = path.join(path.dirname(renamedVideo), 'talk-renamed.local.srt');
+        expect(secondHarness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(secondHarness.createRecognitionWavChunks).not.toHaveBeenCalled();
+        expect(secondHarness.speechGateway.transcribe).not.toHaveBeenCalled();
+        expect(secondHarness.files.get(renamedLocalSrt)).toBe(
+            firstHarness.files.get(path.join(path.dirname(originalVideo), 'talk-v1.local.srt')),
+        );
+        expect(secondHarness.watchHistoryService.attachSrt).toHaveBeenCalledWith(renamedVideo, renamedLocalSrt);
+    });
+
+    it('显式 regenerate 绕过缓存读取、重跑识别，并在覆盖旧 .local.srt 前保留单版本 .local.srt.bak 备份', async () => {
+        const videoPath = await createRealVideo('talk-regen.mp4', 'regen-video-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'talk-regen.local.srt');
+        const backupPath = `${localSrtPath}.bak`;
+        const { repo } = createMemoryAsrCache();
+
+        const firstHarness = createHarness({
+            videoPath,
+            activeSubtitlePath: '',
+            asrCacheRepo: repo,
+        });
+        await firstHarness.service.start('video-1');
+        await firstHarness.onAllFinished;
+        const firstContent = firstHarness.files.get(localSrtPath)!;
+        expect(firstContent).toBeDefined();
+
+        // 显式重生成，返回新词稿，应绕过缓存并将旧 .local.srt 备份到 .local.srt.bak。
+        const regenHarness = createHarness({
+            videoPath,
+            files: { [localSrtPath]: firstContent },
+            activeSubtitlePath: localSrtPath,
+            asrCacheRepo: repo,
+            transcribe: async () => ({
+                text: 'Brand new transcript line.',
+                tokens: [
+                    { text: ' Brand', start: 0.2 },
+                    { text: ' new', start: 0.6 },
+                    { text: ' transcript', start: 1.0 },
+                    { text: ' line.', start: 1.5 },
+                ],
+            }),
+        });
+        await regenHarness.service.start('video-1', { regenerate: true });
+        await regenHarness.onAllFinished;
+
+        expect(regenHarness.speechGateway.transcribe).toHaveBeenCalledTimes(1);
+        expect(regenHarness.files.get(backupPath)).toBe(firstContent);
+        expect(regenHarness.files.get(localSrtPath)).toContain('Brand new transcript line.');
+    });
+
+    it('多分片生成推送渐进预览 .local.srt.partial 与 subtitle/track-progress，完成后清理 .partial', async () => {
+        const videoPath = await createRealVideo('multi.mp4', 'multi-chunk-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'multi.local.srt');
+        const partialSrtPath = `${localSrtPath}.partial`;
+        const observedPartialDuringRun: Array<string | undefined> = [];
+
+        let chunkCall = 0;
+        const harness = createHarness({
+            videoPath,
+            duration: 60, // 3 分片（0..25.5, 22.5..49.5, 46.5..60）
+            activeSubtitlePath: '',
+            transcribe: async () => {
+                const idx = chunkCall++;
+                if (idx > 0) {
+                    observedPartialDuringRun.push(harness.files.get(partialSrtPath));
+                }
+                return {
+                    text: `Chunk ${idx} speech.`,
+                    tokens: [
+                        // 避开片首 1.5s 重叠窗，确保词级时间戳落在该分片有效区间内。
+                        { text: ` Chunk`, start: 3.0 },
+                        { text: ` ${idx}`, start: 3.4 },
+                        { text: ' speech.', start: 3.8 },
+                    ],
+                };
+            },
+        });
+
+        await harness.service.start('video-multi');
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(observedPartialDuringRun[0]).toContain('Chunk 0 speech.');
+        expect(observedPartialDuringRun[1]).toContain('Chunk 1 speech.');
+        expect(harness.fireAndForget).toHaveBeenCalledWith('subtitle/track-progress', {
+            videoId: 'video-multi',
+            partialSubtitlePath: partialSrtPath,
+            completedChunks: 1,
+            totalChunks: 3,
+        });
+        expect(harness.fireAndForget).toHaveBeenCalledWith('subtitle/track-progress', {
+            videoId: 'video-multi',
+            partialSubtitlePath: partialSrtPath,
+            completedChunks: 2,
+            totalChunks: 3,
+        });
+        // 最终写盘后 .partial 与 checkpoint 目录均已清理。
+        expect(harness.files.has(partialSrtPath)).toBe(false);
+        expect(harness.files.get(localSrtPath)).toContain('Chunk 2 speech.');
+    });
+
+    it('用户取消保留 checkpoint 与 .local.srt.partial，下次启动自动跳过已完成分片续跑', async () => {
+        const videoPath = await createRealVideo('resume.mp4', 'resumable-video-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'resume.local.srt');
+        const partialSrtPath = `${localSrtPath}.partial`;
+
+        let callCount = 0;
+        const harness = createHarness({
+            videoPath,
+            duration: 60, // 3 分片
+            activeSubtitlePath: '',
+            transcribe: async () => {
+                callCount += 1;
+                if (callCount === 1) {
+                    return {
+                        text: 'First chunk done.',
+                        tokens: [
+                            { text: ' First', start: 0.5 },
+                            { text: ' chunk', start: 1.0 },
+                            { text: ' done.', start: 1.5 },
+                        ],
+                    };
+                }
+                if (callCount === 2) {
+                    throw new CancelByUserError();
+                }
+                return {
+                    text: `Resumed call ${callCount}.`,
+                    tokens: [
+                        { text: ' Resumed', start: 3.0 },
+                        { text: ` call`, start: 3.4 },
+                        { text: ` ${callCount}.`, start: 3.8 },
+                    ],
+                };
+            },
+        });
+
+        await harness.service.start('video-resume');
+        await harness.onAllFinished;
+
+        // 取消后必须保留 checkpoint.json 与 .local.srt.partial。
+        const checkpointKey = Array.from(harness.files.keys()).find((key) => key.endsWith('/checkpoint.json'));
+        expect(checkpointKey).toBeDefined();
+        expect(harness.files.get(partialSrtPath)).toContain('First chunk done.');
+        expect(harness.dpTaskService.update).toHaveBeenCalledWith(expect.objectContaining({
+            status: DpTaskState.CANCELLED,
+        }));
+
+        // 第二次启动：跳过已完成的分片 0，仅抽片与识别分片 1 和 2（共 2 片）。
+        const secondDone = harness.nextFinished();
+        await harness.service.start('video-resume');
+        await secondDone;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(harness.createRecognitionWavChunks).toHaveBeenCalledTimes(2);
+        const secondChunkArgs = harness.createRecognitionWavChunks.mock.calls[1][0];
+        expect(secondChunkArgs.ranges).toHaveLength(2);
+        // 首次 1 完成 + 1 取消，续跑仅识别剩余 2 片 -> 共 4 次调用。
+        expect(harness.speechGateway.transcribe).toHaveBeenCalledTimes(4);
+        const finalSrt = harness.files.get(localSrtPath)!;
+        expect(finalSrt).toContain('First chunk done.');
+        expect(finalSrt).toContain('Resumed call 3.');
+        expect(finalSrt).toContain('Resumed call 4.');
+        // 全部完成后清理 checkpoint 目录与 .partial。
+        expect(harness.files.has(partialSrtPath)).toBe(false);
+        expect(harness.files.has(checkpointKey!)).toBe(false);
+    });
+
+    it('普通非取消异常时清理 checkpoint 临时目录与 .local.srt.partial', async () => {
+        const videoPath = await createRealVideo('fail.mp4', 'failing-video-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'fail.local.srt');
+        const partialSrtPath = `${localSrtPath}.partial`;
+
+        let callCount = 0;
+        const harness = createHarness({
+            videoPath,
+            duration: 60,
+            activeSubtitlePath: '',
+            transcribe: async () => {
+                callCount += 1;
+                if (callCount === 1) {
+                    return {
+                        text: 'Chunk zero.',
+                        tokens: [
+                            { text: ' Chunk', start: 0.5 },
+                            { text: ' zero.', start: 1.0 },
+                        ],
+                    };
+                }
+                throw new Error('decoder fatal crash');
+            },
+        });
+
+        await harness.service.start('video-fail');
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).toHaveBeenCalledTimes(1);
+        expect(harness.files.has(partialSrtPath)).toBe(false);
+        expect(Array.from(harness.files.keys()).some((key) => key.endsWith('/checkpoint.json'))).toBe(false);
     });
 });

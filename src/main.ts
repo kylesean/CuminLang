@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import 'reflect-metadata';
 import { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
+import type { ComputeWorkerClient } from '@/backend/infrastructure/worker/ComputeWorkerClient';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import { app, BrowserWindow, protocol, type Session } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import fs from 'fs';
@@ -559,11 +561,24 @@ app.on('before-quit', (event) => {
             .catch((error) => {
                 logger.error('embedding runtime shutdown failed', { error });
             });
+        const computeWorkerShutdown = container.get<ComputeWorkerClient>(TYPES.ComputeWorkerClient).dispose()
+            .catch((error) => {
+                logger.error('compute worker shutdown failed', { error });
+            });
+        const sharedWavShutdown = container.get<SharedMediaWavProvider>(TYPES.SharedMediaWavProvider).disposeIdle()
+            .catch((error) => {
+                logger.error('shared wav cleanup failed', { error });
+            });
         const mobileAccessShutdown = container.get<MobileAccessService>(TYPES.MobileAccessService).shutdown()
             .catch((error) => {
                 logger.error('mobile access shutdown failed', { error });
             });
-        void Promise.allSettled([embeddingShutdown, mobileAccessShutdown]).finally(() => {
+        void Promise.allSettled([
+            embeddingShutdown,
+            computeWorkerShutdown,
+            sharedWavShutdown,
+            mobileAccessShutdown,
+        ]).finally(() => {
             try {
                 closeMainDatabase();
             } catch (dbError) {

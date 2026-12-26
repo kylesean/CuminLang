@@ -1,3 +1,5 @@
+import { buildGithubReleaseCandidateUrls } from '@/backend/utils/githubMirrorUrls';
+
 /**
  * 可选的英语离线 TTS 音色。
  *
@@ -157,14 +159,15 @@ export const resolveSherpaTtsVoice = (id?: string | null): SherpaTtsVoice => {
 };
 
 /**
- * 生成某音色的有序下载地址：统一指向 `k2-fsa/sherpa-onnx` 官方 release，不依赖第三方私人镜像。
+ * 生成某音色的有序候选下载地址：官方 `k2-fsa/sherpa-onnx` Release 直链优先，
+ * 其次国内 GitHub Release 加速镜像（所有候选下载后强制经 `archiveSha256` 校验）。
  *
  * @param voice 音色配置。
  * @returns 候选下载地址。
  */
 export const sherpaTtsDownloadUrls = (voice: SherpaTtsVoice): string[] => {
     const githubUrl = `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${voice.archiveName}`;
-    return [githubUrl];
+    return buildGithubReleaseCandidateUrls(githubUrl);
 };
 
 /** 任一音色安装后都必须存在的公共文件。 */

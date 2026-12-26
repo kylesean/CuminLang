@@ -6,6 +6,7 @@ import { inChunks, SQLITE_MAX_BIND_PARAMS_CHUNK } from '@/backend/infrastructure
 import { mediaSignal, type MediaSignalRow } from '@/backend/infrastructure/db/tables/mediaSignal';
 import TYPES from '@/backend/ioc/types';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
+import type { MediaSignalKind } from '@/backend/services/repositories/MediaSignalRepository';
 
 /**
  * 视频级派生信号 SQLite 仓储。
@@ -54,6 +55,17 @@ export default class MediaSignalRepositoryImpl implements MediaSignalRepository 
                 },
             })
             .run();
+    }
+
+    public async deleteByVideoAndKind(videoId: string, kind: MediaSignalKind): Promise<number> {
+        const result = this.db
+            .delete(mediaSignal)
+            .where(and(
+                eq(mediaSignal.video_id, videoId),
+                eq(mediaSignal.kind, kind),
+            ))
+            .run();
+        return Number(result.changes);
     }
 
     public async deleteByVideo(videoId: string): Promise<number> {

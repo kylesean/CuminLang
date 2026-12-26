@@ -6,14 +6,14 @@ import { ModelArchiveInstaller } from '@/backend/services/models/ModelArchiveIns
 import {
     DIARIZATION_EMBEDDING_BYTES,
     DIARIZATION_EMBEDDING_DIRECTORY,
-    DIARIZATION_EMBEDDING_DOWNLOAD_URL,
+    DIARIZATION_EMBEDDING_DOWNLOAD_URLS,
     DIARIZATION_EMBEDDING_FILE,
     DIARIZATION_EMBEDDING_SHA256,
     DIARIZATION_EMBEDDING_WORK_DIRECTORY,
     DIARIZATION_SEGMENTATION_ARCHIVE_NAME,
     DIARIZATION_SEGMENTATION_ARCHIVE_SHA256,
     DIARIZATION_SEGMENTATION_DIRECTORY,
-    DIARIZATION_SEGMENTATION_DOWNLOAD_URL,
+    DIARIZATION_SEGMENTATION_DOWNLOAD_URLS,
     DIARIZATION_SEGMENTATION_FILE,
 } from '@/backend/services/models/speakerDiarizationModel';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
@@ -94,7 +94,7 @@ export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationMod
     ) {
         this.segmentation = new ModelArchiveInstaller(
             {
-                downloadUrls: [DIARIZATION_SEGMENTATION_DOWNLOAD_URL],
+                downloadUrls: [...DIARIZATION_SEGMENTATION_DOWNLOAD_URLS],
                 archiveSha256: DIARIZATION_SEGMENTATION_ARCHIVE_SHA256,
                 workDirectoryName: '.diarization-segmentation-download',
                 archiveFileName: DIARIZATION_SEGMENTATION_ARCHIVE_NAME,
@@ -110,7 +110,7 @@ export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationMod
         );
         this.embedding = new ModelArchiveInstaller(
             {
-                downloadUrls: [DIARIZATION_EMBEDDING_DOWNLOAD_URL],
+                downloadUrls: [...DIARIZATION_EMBEDDING_DOWNLOAD_URLS],
                 archiveSha256: DIARIZATION_EMBEDDING_SHA256,
                 workDirectoryName: DIARIZATION_EMBEDDING_WORK_DIRECTORY,
                 // raw 形态：下载到的 onnx 就是模型文件本身，无需解压。

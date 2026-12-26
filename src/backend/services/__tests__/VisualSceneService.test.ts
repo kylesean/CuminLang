@@ -23,6 +23,8 @@ import {
 import type { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
 import type FfmpegService from '@/backend/services/FfmpegService';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
+import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
+import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type { SceneSentence } from '@/common/learning/sceneSegmentation';
 
 const sentence = (index: number, start: number, end: number): SceneSentence => ({
@@ -64,6 +66,16 @@ const memoryRepository = () => {
                 inputHash: value.inputHash,
                 payload: value.payloadJson,
             });
+        }),
+        deleteByVideoAndKind: vi.fn(async (videoId: string, kind: string) => {
+            let removed = 0;
+            for (const key of [...rows.keys()]) {
+                if (key.startsWith(`${videoId}::${kind}::`)) {
+                    rows.delete(key);
+                    removed += 1;
+                }
+            }
+            return removed;
         }),
         deleteByVideo: vi.fn(async () => 0),
         pruneExcept: vi.fn(async () => 0),
@@ -160,19 +172,30 @@ describe('VisualSceneServiceImpl', () => {
         repository: MediaSignalRepository,
         embedding: LocalEmbeddingRuntime,
         ffmpeg: FfmpegService,
-    ) => new VisualSceneServiceImpl(embedding, ffmpeg, repository);
+        provideDirectory = vi.fn(async () => path.join(tempDirectory!, 'app-temp')),
+    ) => new VisualSceneServiceImpl(
+        embedding,
+        ffmpeg,
+        repository,
+        { provideDirectory } as unknown as StorageDirectoryProvider,
+    );
 
-    it('抽帧后按向量突变产出切换点并写回索引', async () => {
+    it('抽帧后按向量突变产出切换点、在 StorageDirectoryTarget.TEMP 下创建临时目录并写回索引', async () => {
         const file = await setupVideo();
         const { repository, rows, spies } = memoryRepository();
+        const appTempRoot = path.join(tempDirectory!, 'app-temp');
+        const provideDirectory = vi.fn(async () => appTempRoot);
         const ffmpeg = stubFfmpeg([1, 21, 41]);
         const embedding = stubEmbedding([[1, 0], [1, 0], [0, 1]]);
-        const service = build(repository, embedding, ffmpeg);
+        const service = build(repository, embedding, ffmpeg, provideDirectory);
         const sentences = [sentence(0, 0, 2), sentence(1, 20, 22), sentence(2, 40, 42)];
 
         const boundaries = await service.getBoundaries(file, sentences);
 
         expect(boundaries).toEqual([{ atSec: 41, similarity: 0 }]);
+        expect(provideDirectory).toHaveBeenCalledWith(StorageDirectoryTarget.TEMP);
+        const extractCall = vi.mocked(ffmpeg.extractFrames).mock.calls[0][0];
+        expect(extractCall.outputFolder.startsWith(appTempRoot)).toBe(true);
         expect(spies.upsert.mock.calls[0][0].kind).toBe(VISUAL_SCENE_KIND);
         expect(spies.upsert.mock.calls[0][0].algorithmVersion).toBe(VISUAL_SCENE_VERSION);
         expect(rows.size).toBe(1);
@@ -227,5 +250,74 @@ describe('VisualSceneServiceImpl', () => {
 
         await expect(service.getBoundaries(file, [sentence(0, 0, 2)]))
             .resolves.toEqual([]);
+    });
+
+    it('单帧向量失败时跳过该帧并保留同批有效帧继续计算切换点', async () => {
+        const file = await setupVideo();
+        const { repository, rows } = memoryRepository();
+        const ffmpeg = stubFfmpeg([1, 21, 41]);
+        const embedImages = vi.fn(async (images: ReadonlyArray<{ data: Buffer }>) => {
+            if (images.length > 1) {
+                // 模拟批内第 2 帧异常导致整批返回 null
+                return null;
+            }
+            const tag = images[0].data.toString('utf8');
+            if (tag === 'frame-1') return null;
+            return tag === 'frame-0' ? [[1, 0]] : [[0, 1]];
+        });
+        const embedding = {
+            isMultimodalReady: vi.fn(async () => true),
+            embedImages,
+        } as unknown as LocalEmbeddingRuntime;
+        const service = build(repository, embedding, ffmpeg);
+
+        const boundaries = await service.getBoundaries(file, [
+            sentence(0, 0, 2),
+            sentence(1, 20, 22),
+            sentence(2, 40, 42),
+        ]);
+
+        expect(boundaries).toEqual([{ atSec: 41, similarity: 0 }]);
+        expect(rows.size).toBe(1);
+    });
+
+    it('有效帧向量不足 2 个时返回 null 且不写缓存', async () => {
+        const file = await setupVideo();
+        const { repository, rows } = memoryRepository();
+        const ffmpeg = stubFfmpeg([1, 21]);
+        const embedding = {
+            isMultimodalReady: vi.fn(async () => true),
+            embedImages: vi.fn(async (images: ReadonlyArray<{ data: Buffer }>) => {
+                if (images.length > 1) return null;
+                return images[0].data.toString('utf8') === 'frame-0' ? [[1, 0]] : null;
+            }),
+        } as unknown as LocalEmbeddingRuntime;
+        const service = build(repository, embedding, ffmpeg);
+
+        await expect(service.getBoundaries(file, [
+            sentence(0, 0, 2),
+            sentence(1, 20, 22),
+        ])).resolves.toBeNull();
+        expect(rows.size).toBe(0);
+    });
+
+    it('invalidate 仅删除画面切分信号，不误删同视频其它信号', async () => {
+        const file = await setupVideo();
+        const { repository, rows, spies } = memoryRepository();
+        const service = build(repository, stubEmbedding([[1, 0], [0, 1]]), stubFfmpeg([1, 21]));
+        await service.getBoundaries(file, [sentence(0, 0, 2), sentence(1, 20, 22)]);
+        await spies.upsert({
+            videoId: file,
+            kind: 'prosody-envelope',
+            algorithmVersion: 1,
+            inputHash: 'other',
+            payloadJson: '{}',
+        });
+
+        await expect(service.invalidate(file)).resolves.toBe(1);
+        expect(spies.deleteByVideoAndKind).toHaveBeenCalledWith(file, VISUAL_SCENE_KIND);
+        expect(spies.deleteByVideo).not.toHaveBeenCalled();
+        expect(rows.has(`${file}::prosody-envelope::1`)).toBe(true);
+        expect(rows.size).toBe(1);
     });
 });

@@ -1,5 +1,8 @@
 import type { MediaSignalRow } from '@/backend/infrastructure/db/tables/mediaSignal';
 
+/** 视频级派生信号类型标识；与 `dp_media_signal.kind` 一致。 */
+export type MediaSignalKind = 'speaker-segments' | 'visual-scenes' | 'prosody-envelope';
+
 /**
  * 视频级派生信号仓储。
  *
@@ -27,6 +30,17 @@ export default interface MediaSignalRepository {
         inputHash: string;
         payloadJson: string;
     }): Promise<void>;
+
+    /**
+     * 删除某个视频在指定类型下的信号。
+     *
+     * 各信号服务各自失效缓存时调用，避免误删同视频下的其它派生信号。
+     *
+     * @param videoId 视频路径。
+     * @param kind 信号类型。
+     * @returns 删除的行数。
+     */
+    deleteByVideoAndKind(videoId: string, kind: MediaSignalKind): Promise<number>;
 
     /**
      * 删除某个视频的全部信号。

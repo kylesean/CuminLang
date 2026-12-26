@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { StringDecoder } from 'node:string_decoder';
 import { injectable } from 'inversify';
 import { getRuntimeResourcePath } from '@/backend/utils/runtimeEnv';
 import { getMainLogger } from '@/backend/infrastructure/logger';
@@ -12,6 +13,24 @@ import { ASR_ERROR_NO_RECOGNIZED_TEXT, ASR_ERROR_NO_TOKEN_TIMELINE } from '@/com
 
 /** token 调试行的时间单位为 10ms，除以该常数得到秒。 */
 const TOKEN_TIME_UNIT_MS = 100;
+
+/**
+ * stdout / stderr 内存缓冲字符上限（保留尾部）。
+ *
+ * 30s 识别分片的正常输出仅数十 KB；加上上限防止异常驱动/日志刷屏导致主进程内存无界增长。
+ */
+export const WHISPER_MAX_STDOUT_CHARS = 1024 * 1024;
+export const WHISPER_MAX_STDERR_CHARS = 4 * 1024 * 1024;
+
+/** 将新输出块追加到有界尾部缓冲中，超限时丢弃最旧的前缀。 */
+export function appendBoundedTail(current: string, chunk: string, maxChars: number): string {
+    if (!chunk) return current;
+    if (chunk.length >= maxChars) {
+        return chunk.slice(chunk.length - maxChars);
+    }
+    const combined = current + chunk;
+    return combined.length <= maxChars ? combined : combined.slice(combined.length - maxChars);
+}
 
 /** stderr 中标记"无核显、静默回退 CPU"的行前缀（输出契约随二进制版本固定）。 */
 const GPU_FALLBACK_MARKERS = [
@@ -241,12 +260,24 @@ export class WhisperCppCli {
                     modelPath: request.modelPath,
                     disableGpu: request.disableGpu ?? false,
                 });
-                // stdout 需整体拼接识别文本；stderr 含 token 时间轴调试行，识别成功时按全量解析，
-                // 失败时日志只取尾部行，避免错误日志被刷屏。
+                // stdout 需整体拼接识别文本；stderr 含 token 时间轴调试行，正常分片数十 KB，
+                // 加有界尾部上限防止异常刷屏导致内存无界增长；GPU 回退标记流式检测避免头部被裁后丢失。
+                const stdoutDecoder = new StringDecoder('utf8');
+                const stderrDecoder = new StringDecoder('utf8');
                 let stdout = '';
                 let stderr = '';
-                child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-                child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+                let gpuFallbackDetected = false;
+                child.stdout.on('data', (chunk: Buffer | string) => {
+                    const text = typeof chunk === 'string' ? chunk : stdoutDecoder.write(chunk);
+                    stdout = appendBoundedTail(stdout, text, WHISPER_MAX_STDOUT_CHARS);
+                });
+                child.stderr.on('data', (chunk: Buffer | string) => {
+                    const text = typeof chunk === 'string' ? chunk : stderrDecoder.write(chunk);
+                    stderr = appendBoundedTail(stderr, text, WHISPER_MAX_STDERR_CHARS);
+                    if (!gpuFallbackDetected && detectGpuFallback(stderr)) {
+                        gpuFallbackDetected = true;
+                    }
+                });
                 const heartbeat = setInterval(() => {
                     if (!request.isCancelled?.()) request.onHeartbeat?.();
                 }, 4000);
@@ -259,6 +290,11 @@ export class WhisperCppCli {
                 });
                 child.on('close', (code, signal) => {
                     clearInterval(heartbeat);
+                    stdout = appendBoundedTail(stdout, stdoutDecoder.end(), WHISPER_MAX_STDOUT_CHARS);
+                    stderr = appendBoundedTail(stderr, stderrDecoder.end(), WHISPER_MAX_STDERR_CHARS);
+                    if (!gpuFallbackDetected && detectGpuFallback(stderr)) {
+                        gpuFallbackDetected = true;
+                    }
                     if (request.isCancelled?.()) {
                         this.logger.warn('whisper.cpp cancelled', { job: request.job, pid: child.pid, exitCode: code, signal });
                         reject(new CancelByUserError('Transcription cancelled by user'));
@@ -289,7 +325,7 @@ export class WhisperCppCli {
                         return;
                     }
                     try {
-                        if (detectGpuFallback(stderr)) {
+                        if (gpuFallbackDetected) {
                             this.logger.warn('whisper.cpp ran on CPU fallback', {
                                 job: request.job,
                                 pid: child.pid,

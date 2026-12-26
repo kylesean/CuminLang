@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
 import type FfmpegService from '@/backend/services/FfmpegService';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -84,6 +85,8 @@ export class ProsodySignalServiceImpl implements ProsodySignalService {
         @inject(TYPES.MediaSignalRepository) private readonly repository: MediaSignalRepository,
         @inject(TYPES.StorageDirectoryProvider)
         private readonly directories: StorageDirectoryProvider,
+        @optional() @inject(TYPES.SharedMediaWavProvider)
+        private readonly sharedWavProvider?: SharedMediaWavProvider,
     ) {}
 
     public async getShifts(
@@ -101,7 +104,7 @@ export class ProsodySignalServiceImpl implements ProsodySignalService {
         this.invalidatedEpoch.set(videoPath, (this.invalidatedEpoch.get(videoPath) ?? 0) + 1);
         this.inFlight.delete(videoPath);
         try {
-            return await this.repository.deleteByVideo(videoPath);
+            return await this.repository.deleteByVideoAndKind(videoPath, PROSODY_SIGNAL_KIND);
         } catch (error) {
             this.logger.warn('prosody signal invalidate skipped', {
                 error: error instanceof Error ? error.message : String(error),
@@ -160,13 +163,21 @@ export class ProsodySignalServiceImpl implements ProsodySignalService {
         inputHash: string,
         epoch: number,
     ): Promise<ProsodyPayload | null> {
-        const tempDirectory = await this.directories.provideDirectory(StorageDirectoryTarget.TEMP);
-        const wavPath = path.join(
-            tempDirectory,
-            `prosody-${createHash('sha1').update(videoPath).digest('hex')}-${randomUUID()}.wav`,
-        );
+        let wavPath: string | null = null;
+        let releaseSharedWav: (() => Promise<void>) | null = null;
         try {
-            await this.ffmpegService.convertToWav(videoPath, wavPath);
+            if (this.sharedWavProvider) {
+                const acquired = await this.sharedWavProvider.acquireWav(videoPath);
+                wavPath = acquired.wavPath;
+                releaseSharedWav = acquired.release;
+            } else {
+                const tempDirectory = await this.directories.provideDirectory(StorageDirectoryTarget.TEMP);
+                wavPath = path.join(
+                    tempDirectory,
+                    `prosody-${createHash('sha1').update(videoPath).digest('hex')}-${randomUUID()}.wav`,
+                );
+                await this.ffmpegService.convertToWav(videoPath, wavPath);
+            }
             const envelope = await readEnvelope(wavPath);
             if (!envelope) {
                 return null;
@@ -197,11 +208,19 @@ export class ProsodySignalServiceImpl implements ProsodySignalService {
             });
             return null;
         } finally {
-            // WAV 中间产物体积可观（每分钟约 1.8 MB），无论成败都要删。
-            try {
-                await fs.promises.rm(wavPath, { force: true });
-            } catch {
-                // 清理失败不影响结果。
+            if (releaseSharedWav) {
+                try {
+                    await releaseSharedWav();
+                } catch {
+                    // 清理失败不影响结果。
+                }
+            } else if (wavPath) {
+                // WAV 中间产物体积可观（每分钟约 1.8 MB），无论成败都要删。
+                try {
+                    await fs.promises.rm(wavPath, { force: true });
+                } catch {
+                    // 清理失败不影响结果。
+                }
             }
         }
     }

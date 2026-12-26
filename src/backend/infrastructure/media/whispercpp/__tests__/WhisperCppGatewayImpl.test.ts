@@ -107,12 +107,32 @@ describe('WhisperCppGatewayImpl GPU 崩溃回退 CPU', () => {
         expect(calls[1].disableGpu).toBe(true);
     });
 
-    it('确定性失败（输出契约解析失败）不做 CPU 重试', async () => {
+    it('确定性失败（输出契约解析失败）不做 CPU 重试，也不锁死后续分片到 CPU', async () => {
         const { gateway, calls } = buildGateway([
             () => Promise.reject(new Error('whisper.cpp 未返回识别文本：audio format error')),
+            () => Promise.resolve(OUTPUT),
         ]);
 
         await expect(gateway.transcribe(REQUEST)).rejects.toThrow('未返回识别文本');
-        expect(calls).toHaveLength(1);
+        await expect(gateway.transcribe(REQUEST)).resolves.toMatchObject({ text: OUTPUT.text });
+        expect(calls).toHaveLength(2);
+        expect(calls[0].disableGpu).toBe(false);
+        expect(calls[1].disableGpu).toBe(false);
+    });
+
+    it('发生 GPU 崩溃并回退 CPU 后，同一网关实例的后续分片直接以 disableGpu=true 运行，不再反复撞崩 GPU', async () => {
+        const { gateway, calls } = buildGateway([
+            () => Promise.reject(new Error('whisper.cpp 被信号 SIGSEGV 终止：ErrorOutOfDeviceMemory')),
+            () => Promise.resolve(OUTPUT),
+            () => Promise.resolve(OUTPUT),
+            () => Promise.resolve(OUTPUT),
+        ]);
+
+        await expect(gateway.transcribe(REQUEST)).resolves.toMatchObject({ text: OUTPUT.text });
+        await expect(gateway.transcribe({ ...REQUEST, audioPath: '/tmp/b.wav' })).resolves.toMatchObject({ text: OUTPUT.text });
+        await expect(gateway.transcribe({ ...REQUEST, audioPath: '/tmp/c.wav' })).resolves.toMatchObject({ text: OUTPUT.text });
+
+        // 分片 1：GPU 崩溃 + CPU 重试（2 次）；分片 2、3：直接 CPU（各 1 次）
+        expect(calls.map((c) => c.disableGpu)).toEqual([false, true, true, true]);
     });
 });

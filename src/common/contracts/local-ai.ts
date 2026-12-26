@@ -7,7 +7,10 @@ export const LLAMA_RUNTIME_VERSION = 'b12292';
 
 /** llama.cpp 运行时下载归档坐标（按 `process.platform` / `process.arch` 索引）。 */
 export interface LlamaRuntimeArchive {
+    /** 官方 GitHub Release 直链（保留以向后兼容，运行时下载会自动扩展国内镜像候选）。 */
     readonly url: string;
+    /** 可选显式有序候选下载地址；缺省时由运行时基于 `url` 自动展开官方 + 国内镜像候选。 */
+    readonly urls?: readonly string[];
     readonly sha256: string;
     /** 归档近似大小（字节），用于下载响应缺少 Content-Length 时的进度回退。 */
     readonly estimatedBytes: number;

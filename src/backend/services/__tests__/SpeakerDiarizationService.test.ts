@@ -19,6 +19,7 @@ import {
     SpeakerDiarizationServiceImpl,
 } from '@/backend/services/SpeakerDiarizationService';
 import type FfmpegService from '@/backend/services/FfmpegService';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import type MediaSignalRepository from '@/backend/services/repositories/MediaSignalRepository';
 import type SpeakerDiarizationGateway from '@/backend/services/gateways/media/SpeakerDiarizationGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -55,6 +56,16 @@ const memoryRepository = () => {
                 inputHash: value.inputHash,
                 payload: value.payloadJson,
             });
+        }),
+        deleteByVideoAndKind: vi.fn(async (videoId: string, kind: string) => {
+            let removed = 0;
+            for (const key of [...rows.keys()]) {
+                if (key.startsWith(`${videoId}::${kind}::`)) {
+                    rows.delete(key);
+                    removed += 1;
+                }
+            }
+            return removed;
         }),
         deleteByVideo: vi.fn(async (videoId: string) => {
             let removed = 0;
@@ -214,14 +225,112 @@ describe('SpeakerDiarizationService', () => {
         expect(gateway.diarize).toHaveBeenCalledTimes(1);
     });
 
-    it('invalidate 删除该视频的声纹缓存', async () => {
+    it('invalidate 仅删除该视频的声纹缓存，不误删同视频的其它派生信号', async () => {
         const file = await setupVideo();
-        const { repository, rows } = memoryRepository();
+        const { repository, rows, spies } = memoryRepository();
         const gateway = stubGateway([{ start: 0, end: 2, speaker: 'speaker_00' }]);
         const service = build(repository, gateway);
         await service.getIntervals(file);
+        await spies.upsert({
+            videoId: file,
+            kind: 'visual-scenes',
+            algorithmVersion: 1,
+            inputHash: 'other',
+            payloadJson: '[]',
+        });
 
         expect(await service.invalidate(file)).toBe(1);
-        expect(rows.size).toBe(0);
+        expect(spies.deleteByVideoAndKind).toHaveBeenCalledWith(file, SPEAKER_SEGMENTATION_KIND);
+        expect(spies.deleteByVideo).not.toHaveBeenCalled();
+        expect(rows.has(`${file}::visual-scenes::1`)).toBe(true);
+        expect(rows.size).toBe(1);
+    });
+
+    it('invalidate 重入并发分离时使用彼此独立的临时 WAV 路径，互不覆写或误删', async () => {
+        const file = await setupVideo();
+        const { repository } = memoryRepository();
+        const wavPaths: string[] = [];
+        let releaseFirst!: () => void;
+        const firstGate = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        let callCount = 0;
+        const gateway = {
+            diarize: vi.fn(async (request: { audioPath: string }) => {
+                callCount += 1;
+                if (callCount === 1) {
+                    await firstGate;
+                }
+                const stat = await fs.stat(request.audioPath);
+                expect(stat.isFile()).toBe(true);
+                return { segments: [{ start: 0, end: 2, speaker: 'speaker_00' }], speakerCount: 1 };
+            }),
+            cancelActive: vi.fn(),
+        } as unknown as SpeakerDiarizationGateway;
+        const service = new SpeakerDiarizationServiceImpl(
+            gateway,
+            {
+                convertToWav: vi.fn(async (_input: string, output: string) => {
+                    wavPaths.push(output);
+                    await fs.writeFile(output, 'wav');
+                }),
+            } as unknown as FfmpegService,
+            repository,
+            {
+                provideDirectory: async () => tempDirectory!,
+            } as unknown as StorageDirectoryProvider,
+        );
+
+        const firstTask = service.getIntervals(file);
+        await vi.waitFor(() => expect(wavPaths).toHaveLength(1));
+        await service.invalidate(file);
+        const secondResult = await service.getIntervals(file);
+        releaseFirst();
+        await firstTask;
+
+        expect(secondResult).toEqual([{ start: 0, end: 2, speaker: 'speaker_00' }]);
+        expect(wavPaths).toHaveLength(2);
+        expect(wavPaths[0]).not.toBe(wavPaths[1]);
+    });
+
+    it('注入 SharedMediaWavProvider 时优先复用共享 WAV，并在成功与失败时都调用 release', async () => {
+        const file = await setupVideo();
+        const sharedWavPath = path.join(tempDirectory!, 'shared.wav');
+        await fs.writeFile(sharedWavPath, 'wav');
+
+        const release = vi.fn(async () => undefined);
+        const acquireWav = vi.fn(async () => ({ wavPath: sharedWavPath, release }));
+        const convertToWav = vi.fn();
+        const { repository } = memoryRepository();
+        const gateway = stubGateway([{ start: 0, end: 3, speaker: 'speaker_00' }]);
+        const service = new SpeakerDiarizationServiceImpl(
+            gateway,
+            { convertToWav } as unknown as FfmpegService,
+            repository,
+            { provideDirectory: async () => tempDirectory! } as unknown as StorageDirectoryProvider,
+            { acquireWav } as unknown as SharedMediaWavProvider,
+        );
+
+        const intervals = await service.getIntervals(file);
+        expect(intervals).toEqual([{ start: 0, end: 3, speaker: 'speaker_00' }]);
+        expect(acquireWav).toHaveBeenCalledWith(file);
+        expect(convertToWav).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+
+        // 失败分支同样必须释放共享 WAV 引用，防止泄漏。
+        const failingService = new SpeakerDiarizationServiceImpl(
+            {
+                diarize: vi.fn(async () => {
+                    throw new Error('diarize error');
+                }),
+                cancelActive: vi.fn(),
+            } as unknown as SpeakerDiarizationGateway,
+            { convertToWav } as unknown as FfmpegService,
+            memoryRepository().repository,
+            { provideDirectory: async () => tempDirectory! } as unknown as StorageDirectoryProvider,
+            { acquireWav } as unknown as SharedMediaWavProvider,
+        );
+        await expect(failingService.getIntervals(file)).resolves.toBeNull();
+        expect(release).toHaveBeenCalledTimes(2);
     });
 });

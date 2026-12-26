@@ -13,11 +13,17 @@ export interface SubtitleAssetMigrationSummary {
     savedSentencesMoved: number;
     studyNotesMoved: number;
     practiceRecordsMoved: number;
+    savedSentencesSkipped: number;
+    studyNotesSkipped: number;
+    practiceRecordsSkipped: number;
+    /** 因匹配置信度不足未迁移、继续保留在旧轨道上的资产总数。 */
+    unmatchedCount: number;
 }
 
 /** 候选句匹配的时间搜索缓冲（秒），兼容滚屏偏移。 */
 const TIME_MATCH_TOLERANCE_SECONDS = 15;
-const MIN_COMBINED_MATCH_SCORE = 0.30;
+/** 高置信度跨轨匹配阈值：纯时间重合（最高 0.30）或低词面重合不得触发迁移，避免错挂到无关句子。 */
+export const MIN_COMBINED_MATCH_SCORE = 0.55;
 
 const toWordSet = (text: string): Set<string> => new Set(
     text
@@ -42,11 +48,45 @@ const timeOverlapRatio = (aStart: number, aEnd: number, bStart: number, bEnd: nu
     return Math.min(1, overlap / minDur);
 };
 
+/** 二分查找第一个满足 `prefixMaxEnd[i] >= target` 的位置。 */
+const lowerBoundPrefixMaxEnd = (prefixMaxEnd: readonly number[], target: number): number => {
+    let lo = 0;
+    let hi = prefixMaxEnd.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (prefixMaxEnd[mid] < target) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+};
+
+/** 二分查找第一个满足 `entries[i].line.start > target` 的位置。 */
+const upperBoundStart = (
+    entries: ReadonlyArray<{ line: SrtLine }>,
+    target: number,
+): number => {
+    let lo = 0;
+    let hi = entries.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (entries[mid].line.start <= target) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+};
+
 /**
  * 为旧字幕的每条句下标（0-based）查找新字幕中最贴近的对应句下标（0-based）。
  *
  * 综合词集合 Jaccard 相似度（权重 0.7）与时间区间重叠率（权重 0.3）；
- * 若文本差异极小（如仅增删空格/标点）或时间高度重合均能准确锚定。
+ * 对新字幕按起始时间排序并维护前缀最大结束时间，通过二分直接定位时间窗内候选，
+ * 避免长视频 $O(N \times M)$ 全表扫描。低于 {@link MIN_COMBINED_MATCH_SCORE} 的句子不映射。
  */
 export const mapSentenceIndicesAcrossTracks = (
     oldSentences: readonly SrtLine[],
@@ -58,28 +98,43 @@ export const mapSentenceIndicesAcrossTracks = (
     }
 
     const oldWordSets = oldSentences.map((line) => toWordSet(line.contentEn));
-    const newWordSets = newSentences.map((line) => toWordSet(line.contentEn));
+    const indexedNew = newSentences
+        .map((line, index) => ({ line, index, words: toWordSet(line.contentEn) }))
+        .sort((left, right) => (left.line.start - right.line.start) || (left.index - right.index));
+
+    const prefixMaxEnd = new Array<number>(indexedNew.length);
+    let runningMaxEnd = -Infinity;
+    for (let i = 0; i < indexedNew.length; i++) {
+        runningMaxEnd = Math.max(runningMaxEnd, indexedNew[i].line.end);
+        prefixMaxEnd[i] = runningMaxEnd;
+    }
 
     for (let oldIdx = 0; oldIdx < oldSentences.length; oldIdx++) {
         const oldLine = oldSentences[oldIdx];
         const oldWords = oldWordSets[oldIdx];
-        let bestNewIdx = -1;
-        let bestScore = MIN_COMBINED_MATCH_SCORE;
+        const windowMin = oldLine.start - TIME_MATCH_TOLERANCE_SECONDS;
+        const windowMax = oldLine.end + TIME_MATCH_TOLERANCE_SECONDS;
 
-        for (let newIdx = 0; newIdx < newSentences.length; newIdx++) {
-            const newLine = newSentences[newIdx];
-            if (
-                newLine.end < oldLine.start - TIME_MATCH_TOLERANCE_SECONDS
-                || newLine.start > oldLine.end + TIME_MATCH_TOLERANCE_SECONDS
-            ) {
+        const lo = lowerBoundPrefixMaxEnd(prefixMaxEnd, windowMin);
+        const hi = upperBoundStart(indexedNew, windowMax);
+
+        let bestNewIdx = -1;
+        let bestScore = -1;
+
+        for (let k = lo; k < hi; k++) {
+            const candidate = indexedNew[k];
+            if (candidate.line.end < windowMin) {
                 continue;
             }
-            const textScore = jaccardSimilarity(oldWords, newWordSets[newIdx]);
-            const overlapScore = timeOverlapRatio(oldLine.start, oldLine.end, newLine.start, newLine.end);
+            const textScore = jaccardSimilarity(oldWords, candidate.words);
+            const overlapScore = timeOverlapRatio(oldLine.start, oldLine.end, candidate.line.start, candidate.line.end);
             const combined = textScore * 0.7 + overlapScore * 0.3;
-            if (combined > bestScore) {
+            if (
+                combined >= MIN_COMBINED_MATCH_SCORE
+                && (combined > bestScore || (combined === bestScore && candidate.index < bestNewIdx))
+            ) {
                 bestScore = combined;
-                bestNewIdx = newIdx;
+                bestNewIdx = candidate.index;
             }
         }
 
@@ -107,6 +162,16 @@ export default interface SubtitleAssetMigrationService {
     }): Promise<SubtitleAssetMigrationSummary>;
 }
 
+const EMPTY_MIGRATION_SUMMARY: SubtitleAssetMigrationSummary = {
+    savedSentencesMoved: 0,
+    studyNotesMoved: 0,
+    practiceRecordsMoved: 0,
+    savedSentencesSkipped: 0,
+    studyNotesSkipped: 0,
+    practiceRecordsSkipped: 0,
+    unmatchedCount: 0,
+};
+
 @injectable()
 export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigrationService {
     private readonly logger = getMainLogger('SubtitleAssetMigrationService');
@@ -125,18 +190,18 @@ export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigration
         newSentences: readonly SrtLine[];
     }): Promise<SubtitleAssetMigrationSummary> {
         if (!oldFileHash || !newFileHash || oldFileHash === newFileHash || newSentences.length === 0) {
-            return { savedSentencesMoved: 0, studyNotesMoved: 0, practiceRecordsMoved: 0 };
+            return { ...EMPTY_MIGRATION_SUMMARY };
         }
 
         const indexMap = mapSentenceIndicesAcrossTracks(oldSentences, newSentences);
-        const fallbackNewIndex = (oldIdx: number): number => (
-            indexMap.get(oldIdx) ?? Math.min(Math.max(0, oldIdx), newSentences.length - 1)
-        );
 
         const summary = this.db.transaction((tx): SubtitleAssetMigrationSummary => {
             let savedSentencesMoved = 0;
             let studyNotesMoved = 0;
             let practiceRecordsMoved = 0;
+            let savedSentencesSkipped = 0;
+            let studyNotesSkipped = 0;
+            let practiceRecordsSkipped = 0;
 
             const existingSavedKeys = new Set(
                 tx.select({ key: savedSentence.sentence_key })
@@ -150,7 +215,11 @@ export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigration
                 .where(eq(savedSentence.file_hash, oldFileHash))
                 .all();
             for (const row of oldSavedRows) {
-                const targetIdx = fallbackNewIndex(row.sentence_index);
+                const targetIdx = indexMap.get(row.sentence_index);
+                if (targetIdx === undefined) {
+                    savedSentencesSkipped += 1;
+                    continue;
+                }
                 const targetKey = `${newFileHash}:${targetIdx}`;
                 if (existingSavedKeys.has(targetKey)) continue;
                 const targetLine = newSentences[targetIdx];
@@ -181,7 +250,11 @@ export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigration
                 .where(eq(sentenceStudyNote.file_hash, oldFileHash))
                 .all();
             for (const row of oldNotes) {
-                const targetIdx = fallbackNewIndex(row.sentence_index);
+                const targetIdx = indexMap.get(row.sentence_index);
+                if (targetIdx === undefined) {
+                    studyNotesSkipped += 1;
+                    continue;
+                }
                 const targetKey = `${newFileHash}:${targetIdx}`;
                 if (existingNoteKeys.has(targetKey)) continue;
                 const targetLine = newSentences[targetIdx];
@@ -206,7 +279,11 @@ export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigration
                 .where(eq(sentencePracticeRecord.file_hash, oldFileHash))
                 .all();
             for (const row of oldPracticeRows) {
-                const targetIdx = fallbackNewIndex(row.sentence_index);
+                const targetIdx = indexMap.get(row.sentence_index);
+                if (targetIdx === undefined) {
+                    practiceRecordsSkipped += 1;
+                    continue;
+                }
                 tx.update(sentencePracticeRecord)
                     .set({
                         file_hash: newFileHash,
@@ -220,11 +297,27 @@ export class SubtitleAssetMigrationServiceImpl implements SubtitleAssetMigration
                 practiceRecordsMoved += 1;
             }
 
-            return { savedSentencesMoved, studyNotesMoved, practiceRecordsMoved };
+            const unmatchedCount = savedSentencesSkipped + studyNotesSkipped + practiceRecordsSkipped;
+            return {
+                savedSentencesMoved,
+                studyNotesMoved,
+                practiceRecordsMoved,
+                savedSentencesSkipped,
+                studyNotesSkipped,
+                practiceRecordsSkipped,
+                unmatchedCount,
+            };
         });
 
         if (summary.savedSentencesMoved + summary.studyNotesMoved + summary.practiceRecordsMoved > 0) {
             this.logger.info('migrated learning assets across subtitle tracks', {
+                oldFileHash,
+                newFileHash,
+                ...summary,
+            });
+        }
+        if (summary.unmatchedCount > 0) {
+            this.logger.warn('skipped low-confidence learning assets during subtitle migration', {
                 oldFileHash,
                 newFileHash,
                 ...summary,
