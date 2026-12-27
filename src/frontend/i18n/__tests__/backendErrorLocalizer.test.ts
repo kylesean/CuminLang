@@ -222,7 +222,7 @@ describe('backendErrorLocalizer', () => {
         expect(formatDpTaskProgress({
             progress: '下载中 42%',
             progressMeta: { code: 'wordnetDownloading', percent: 42 },
-        })).toBe('Downloading WordNet 3.1 (42%)…');
+        })).toBe('Downloading Open English WordNet 2025+ (42%)…');
         expect(formatDpTaskProgress({
             progress: '解压 WordNet 数据…',
             progressMeta: { code: 'wordnetExtracting' },
@@ -236,7 +236,7 @@ describe('backendErrorLocalizer', () => {
         expect(formatDpTaskProgress({
             progress: '下载中 42%',
             progressMeta: { code: 'wordnetDownloading', percent: 42 },
-        })).toBe('下载 WordNet 3.1（42%）…');
+        })).toBe('下载 Open English WordNet 2025+（42%）…');
     });
 
     it('formatDpTaskProgress 在缺少 progressMeta 时回退翻译任务进度文案（不残余中文）', async () => {

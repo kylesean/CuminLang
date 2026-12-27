@@ -82,7 +82,7 @@ const EXACT_MESSAGES: ReadonlyMap<string, string> = new Map([
     ['音文对账与断句整理…', 'dpTask.reconciling'],
     ['字幕生成完成', 'dpTask.subtitleDone'],
     ['字幕生成失败', 'dpTask.subtitleFailed'],
-    ['下载 WordNet 3.1…', 'dpTask.wordnetPreparing'],
+    ['下载 Open English WordNet 2025+…', 'dpTask.wordnetPreparing'],
     ['解压 WordNet 数据…', 'dpTask.wordnetExtracting'],
     ['构建本地词典…', 'dpTask.wordnetBuilding'],
     ['语义模型正在下载，请等待完成后再试', 'localEmbedding.downloading'],
@@ -271,7 +271,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
         build: (m) => ({ key: 'importedDict.notFound', params: { id: m[1] } }),
     },
     {
-        pattern: /^不支持的词典格式：(.+?)。支持 StarDict\(.ifo\)、CSV\(.csv\)、SQLite\(.sqlite\/.db\)$/,
+        pattern: /^不支持的词典格式：(.+?)。支持 MDict\(\.mdx\)、StarDict\(\.ifo\)、CSV\(\.csv\)、SQLite\(\.sqlite\/\.db\)$/,
         build: (m) => ({ key: 'importedDict.unsupportedFormat', params: { ext: m[1] } }),
     },
     {

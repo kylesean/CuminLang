@@ -1,14 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Worker } from 'node:worker_threads';
-import { extract as tarExtract } from 'tar-fs';
 import Database from 'better-sqlite3';
 import { inject, injectable } from 'inversify';
+import { extractZipFile } from '@/backend/infrastructure/ai/llamaRuntimeInstaller';
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import { AppStateDirectoryType, getAppStatePath } from '@/backend/infrastructure/system/AppStatePath';
 import TYPES from '@/backend/ioc/types';
@@ -18,12 +17,19 @@ import { lemmatizeWord } from '@/backend/utils/language/VocabularyMatcher';
 import { DpTaskState } from '@/common/contracts/dp-task';
 import type { EnglishDictionarySense, EnglishDictionaryStatusVO } from '@/common/contracts/english-dictionary';
 
-/** WordNet 3.1 归档地址（Princeton 官方，稳定版本）。 */
-const SOURCE_URL = 'https://wordnetcode.princeton.edu/wn3.1.dict.tar.gz';
+/** Open English WordNet 2025+ 官方 WNDB 归档地址（CC BY 4.0）。 */
+const SOURCE_URL = 'https://en-word.net/static/english-wordnet-2025-plus.zip';
 /** 归档 sha256，下载后强校验。 */
-const SOURCE_SHA256 = '3f7d8be8ef6ecc7167d39b10d66954ec734280b5bdcd57f7d9eafe429d11c22a';
+const SOURCE_SHA256 = '8360c45a8e066d9f73ff7682172d70ffae48a2604ac23e5ca7f43abcabc004a6';
 /** 归档字节数。 */
-const SOURCE_BYTES = 16358468;
+const SOURCE_BYTES = 10979359;
+
+/** 英英词典增强包官方源坐标（供测试与外部状态核对）。 */
+export const ENGLISH_DICTIONARY_SOURCE = {
+    url: SOURCE_URL,
+    sha256: SOURCE_SHA256,
+    bytes: SOURCE_BYTES,
+} as const;
 /** 增强包安装目录名（位于 userData/dictionaries 下）。 */
 const INSTALL_DIRECTORY = 'oewn-english';
 /** 构建出的 SQLite 文件名。 */
@@ -48,9 +54,63 @@ interface SenseRow {
 }
 
 /**
+ * 在解压目录中自动定位包含 WNDB `data.noun` 的数据目录。
+ *
+ * 兼容 Open English WordNet 2025+（`oewn2025-plus/`）、经典 WordNet（`dict/`）、
+ * 根目录平铺及最多 4 层嵌套子目录。
+ */
+export const findWordNetDictDir = (extractDir: string, maxDepth = 4): string | null => {
+    if (!fs.existsSync(extractDir)) return null;
+    const preferredCandidates = [
+        extractDir,
+        path.join(extractDir, 'oewn2025-plus'),
+        path.join(extractDir, 'dict'),
+    ];
+    for (const candidate of preferredCandidates) {
+        if (fs.existsSync(path.join(candidate, 'data.noun'))) {
+            return candidate;
+        }
+    }
+
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: extractDir, depth: 0 }];
+    while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (current.depth >= maxDepth) continue;
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(current.dir, { withFileTypes: true });
+        } catch {
+            continue;
+        }
+        for (const entry of entries) {
+            if (!entry.isDirectory()) continue;
+            const childDir = path.join(current.dir, entry.name);
+            if (fs.existsSync(path.join(childDir, 'data.noun'))) {
+                return childDir;
+            }
+            queue.push({ dir: childDir, depth: current.depth + 1 });
+        }
+    }
+    return null;
+};
+
+/**
+ * 解析 `better-sqlite3` 绝对路径，优先基于当前模块上下文以避免打包后 `process.cwd()` 偏离应用目录。
+ */
+const resolveBetterSqlitePath = (): string => {
+    if (typeof require === 'function' && typeof require.resolve === 'function') {
+        return require.resolve('better-sqlite3');
+    }
+    const base = typeof __filename === 'string' && __filename
+        ? __filename
+        : path.join(process.cwd(), 'package.json');
+    return createRequire(base).resolve('better-sqlite3');
+};
+
+/**
  * 英英释义增强包服务。
  *
- * 数据源为 Princeton WordNet 3.1（WordNet License），仅在用户主动下载后
+ * 数据源为 Open English WordNet 2025+（CC BY 4.0），仅在用户主动下载后
  * 解压并构建为本地 SQLite；不随主安装包分发。查询结果附加到单词卡。
  */
 type DictionaryInstallPhase = 'idle' | 'starting' | 'downloading' | 'extracting' | 'building' | 'cancelling';
@@ -220,10 +280,10 @@ export default class EnglishDictionaryService {
         const tempDir = path.join(this.installRoot(), `tmp-${taskId}`);
         try {
             fs.mkdirSync(tempDir, { recursive: true });
-            const archivePath = path.join(tempDir, 'wordnet.tar.gz');
+            const archivePath = path.join(tempDir, 'oewn2025-plus.zip');
             this.installPhase = 'downloading';
             this.dpTaskService.process(taskId, {
-                progress: '下载 WordNet 3.1…',
+                progress: '下载 Open English WordNet 2025+…',
                 progressMeta: { code: 'wordnetPreparing' },
             });
             await this.download(taskId, archivePath);
@@ -241,16 +301,15 @@ export default class EnglishDictionaryService {
             });
             const extractDir = path.join(tempDir, 'extract');
             fs.mkdirSync(extractDir, { recursive: true });
-            await pipeline(
-                fs.createReadStream(archivePath),
-                zlib.createGunzip(),
-                tarExtract(extractDir),
-            );
+            const extractAbort = new AbortController();
+            this.activeAbort = extractAbort;
+            await extractZipFile(archivePath, extractDir, extractAbort.signal);
+            this.activeAbort = null;
             this.dpTaskService.checkCancel(taskId);
 
-            const dictDir = path.join(extractDir, 'dict');
-            if (!fs.existsSync(dictDir)) {
-                throw new Error('WordNet 归档缺少 dict 目录');
+            const dictDir = findWordNetDictDir(extractDir);
+            if (!dictDir) {
+                throw new Error('WordNet 归档缺少 WNDB 数据目录（未找到 data.noun）');
             }
 
             const targetDir = path.join(this.installRoot(), INSTALL_DIRECTORY);
@@ -356,10 +415,7 @@ export default class EnglishDictionaryService {
      */
     private async buildDatabaseInWorker(taskId: number, dictDir: string, dbPath: string): Promise<void> {
         fs.rmSync(dbPath, { force: true });
-        const requireFromCurrent = typeof require === 'function'
-            ? require
-            : createRequire(path.join(process.cwd(), 'package.json'));
-        const betterSqlitePath = requireFromCurrent.resolve('better-sqlite3');
+        const betterSqlitePath = resolveBetterSqlitePath();
 
         await new Promise<void>((resolve, reject) => {
             let settled = false;
@@ -502,7 +558,9 @@ const parseSynsetLine = (raw, defaultPos, synsetWords, pendingAntonyms) => {
         const word = tokens[cursor++];
         cursor += 1;
         if (!word) return null;
-        lemmas.push(word.replaceAll('_', ' '));
+        // 剥离 WNDB data.adj 词尾附带的句法位置标记 (p)/(a)/(ip)，确保词头可正常检索
+        const cleanWord = word.replace(/\\((?:p|a|ip)\\)$/u, '').replaceAll('_', ' ');
+        lemmas.push(cleanWord);
     }
 
     const pos = mapPos(ssType) || defaultPos;
@@ -510,21 +568,23 @@ const parseSynsetLine = (raw, defaultPos, synsetWords, pendingAntonyms) => {
     synsetWords.set(key, lemmas);
 
     const pointerCount = Number(tokens[cursor++]);
-    for (let index = 0; index < pointerCount; index++) {
-        const symbol = tokens[cursor++];
-        const targetOffset = tokens[cursor++];
-        const targetPosToken = tokens[cursor++];
-        const sourceTarget = tokens[cursor++];
-        if (symbol !== '!' || !targetOffset || !sourceTarget || !/^[0-9a-fA-F]{4}$/u.test(sourceTarget)) continue;
-        const sourceIndex = Number.parseInt(sourceTarget.slice(0, 2), 16) - 1;
-        const targetIndex = Number.parseInt(sourceTarget.slice(2, 4), 16) - 1;
-        if (sourceIndex < 0 || targetIndex < 0) continue;
-        pendingAntonyms.push({
-            sourceKey: key,
-            sourceIndex,
-            targetKey: mapPos(targetPosToken) + ':' + targetOffset,
-            targetIndex,
-        });
+    if (Number.isInteger(pointerCount) && pointerCount > 0) {
+        for (let index = 0; index < pointerCount; index++) {
+            const symbol = tokens[cursor++];
+            const targetOffset = tokens[cursor++];
+            const targetPosToken = tokens[cursor++];
+            const sourceTarget = tokens[cursor++];
+            if (symbol !== '!' || !targetOffset || !sourceTarget || !/^[0-9a-fA-F]{4}$/u.test(sourceTarget)) continue;
+            const sourceIndex = Number.parseInt(sourceTarget.slice(0, 2), 16) - 1;
+            const targetIndex = Number.parseInt(sourceTarget.slice(2, 4), 16) - 1;
+            if (sourceIndex < 0 || targetIndex < 0) continue;
+            pendingAntonyms.push({
+                sourceKey: key,
+                sourceIndex,
+                targetKey: mapPos(targetPosToken) + ':' + targetOffset,
+                targetIndex,
+            });
+        }
     }
 
     const firstExample = glossPart.indexOf('; "');

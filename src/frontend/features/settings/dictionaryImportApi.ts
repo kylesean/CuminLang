@@ -3,7 +3,7 @@ import type { BuiltinDictionaryMetaVO } from '@/common/contracts/builtin-diction
 import { backendClient } from '@/frontend/infrastructure/electron/backendClient';
 
 /** 文件选择器允许的扩展名（不带点）。 */
-const DICTIONARY_FILE_FORMATS = ['ifo', 'csv', 'sqlite', 'db', 'sqlite3'];
+const DICTIONARY_FILE_FORMATS = ['mdx', 'ifo', 'csv', 'sqlite', 'db', 'sqlite3'];
 
 /**
  * 用户导入词典的前端 API 封装。

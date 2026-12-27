@@ -655,7 +655,7 @@
             "title": "Local dictionaries",
             "description": "Import dictionary files you legally own",
             "import": "Import dictionary",
-            "formats": "Supports StarDict, CSV, SQLite",
+            "formats": "Supports MDict (.mdx), StarDict (.ifo), CSV, SQLite",
             "empty": "No dictionaries imported yet",
             "builtinName": "Built-in dictionary",
             "builtinMeta": "{{source}} {{version}} · {{count}} entries · bundled with the app",
@@ -670,7 +670,7 @@
         },
         "dictionaryEnhancement": {
             "title": "English definitions pack",
-            "description": "Princeton WordNet 3.1: English definitions, synonyms and antonyms",
+            "description": "Open English WordNet 2025+: English definitions, synonyms and antonyms",
             "install": "Download and install",
             "installed": "Installed",
             "downloading": "Installing…",

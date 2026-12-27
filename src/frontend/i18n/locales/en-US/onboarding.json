@@ -28,7 +28,7 @@
         "models": {
             "ttsTitle": "Word & Sentence Pronunciation",
             "transcriptionTitle": "Speech-to-Subtitle",
-            "dictionaryEnhancementTitle": "WordNet 3.1 English Dictionary",
+            "dictionaryEnhancementTitle": "Open English WordNet 2025+ Dictionary",
             "embeddingTitle": "Local Semantic Search Model",
             "manualGuideTitle": "Download not working? Manual install guide",
             "copyLink": "Copy link",
@@ -82,9 +82,9 @@
                     "sizeSherpa": "~465 MB"
                 },
                 "dictionaryEnhancement": {
-                    "title": "WordNet 3.1 English Dictionary",
+                    "title": "Open English WordNet 2025+ Dictionary",
                     "desc": "Offline English definitions, parts of speech & synonyms",
-                    "size": "~16 MB"
+                    "size": "~11 MB"
                 },
                 "embedding": {
                     "title": "Local Semantic Search (EmbeddingGemma 2)",

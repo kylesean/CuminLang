@@ -438,7 +438,7 @@ export function useOnboardingBundle() {
     const usesWhisperCpp = advice.recommendedTranscriptionEngine === 'whisper-cpp';
     const activeTranscriptionStatus = usesWhisperCpp ? whisperStatus : parakeetStatus;
 
-    /** 安装 WordNet 3.1 英英词典并等待后台任务落盘完成。 */
+    /** 安装 Open English WordNet 2025+ 英英词典并等待后台任务落盘完成。 */
     const runDictionaryEnhancementInstall = React.useCallback((): Promise<void> => {
         return new Promise<void>((resolve, reject) => {
             let settled = false;

@@ -655,7 +655,7 @@
             "title": "本地词典包",
             "description": "导入你合法持有的词典文件",
             "import": "导入词典",
-            "formats": "支持 StarDict、CSV、SQLite",
+            "formats": "支持 MDict (.mdx)、StarDict (.ifo)、CSV、SQLite",
             "empty": "还没有导入词典",
             "builtinName": "内置词典",
             "builtinMeta": "{{source}} {{version}} · {{count}} 个词条 · 随应用内置，无需下载",
@@ -670,7 +670,7 @@
         },
         "dictionaryEnhancement": {
             "title": "英英释义增强包",
-            "description": "Princeton WordNet 3.1，补充英文释义、同义词与反义词",
+            "description": "Open English WordNet 2025+，补充英文释义、同义词与反义词",
             "install": "下载并安装",
             "installed": "已安装",
             "downloading": "正在安装…",

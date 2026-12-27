@@ -125,7 +125,7 @@
         "fileTooLarge": "Dictionary file exceeds the {{limitMb}} MB limit and cannot be imported",
         "noUsableEntries": "No usable entries found in dictionary: {{path}}",
         "notFound": "Dictionary not found: {{id}}",
-        "unsupportedFormat": "Unsupported dictionary format: {{ext}}. Supported: StarDict (.ifo), CSV (.csv), SQLite (.sqlite/.db)"
+        "unsupportedFormat": "Unsupported dictionary format: {{ext}}. Supported: MDict (.mdx), StarDict (.ifo), CSV (.csv), SQLite (.sqlite/.db)"
     },
     "englishDict": {
         "alreadyInstalled": "English-English dictionary pack is already installed",
@@ -210,7 +210,7 @@
         "subtitleDone": "Subtitles generated",
         "subtitleFailed": "Subtitle generation failed",
         "englishDictFailed": "English-English dictionary pack installation failed",
-        "wordnetPreparing": "Downloading WordNet 3.1…",
+        "wordnetPreparing": "Downloading Open English WordNet 2025+…",
         "wordnetExtracting": "Extracting WordNet data…",
         "wordnetBuilding": "Building local dictionary…",
         "transcribingChunk": "Recognizing speech {{current}}/{{total}} ({{percent}}%)",

@@ -8,7 +8,7 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import type { ImportedDictionaryVO } from '@/common/contracts/imported-dictionary';
+import type { ImportedDictionaryFormat, ImportedDictionaryVO } from '@/common/contracts/imported-dictionary';
 import type { BuiltinDictionaryMetaVO } from '@/common/contracts/builtin-dictionary';
 import { dictionaryImportApi } from '@/frontend/features/settings/dictionaryImportApi';
 
@@ -16,6 +16,13 @@ import { dictionaryImportApi } from '@/frontend/features/settings/dictionaryImpo
 const IMPORTED_DICTIONARIES_KEY = 'dictionary/imported-list';
 /** 内置词典元信息的 SWR 缓存键。 */
 const BUILTIN_DICTIONARY_META_KEY = 'dictionary/builtin-meta';
+/** 导入词典格式的可读徽章文案。 */
+const DICTIONARY_FORMAT_LABELS: Record<ImportedDictionaryFormat, string> = {
+    mdx: 'MDict (.mdx)',
+    stardict: 'StarDict (.ifo)',
+    csv: 'CSV (.csv)',
+    sqlite: 'SQLite',
+};
 
 /**
  * 用户自备词典的导入、启停与删除卡片。
@@ -156,7 +163,7 @@ export default function ImportedDictionaryCard() {
                         <Text type="supporting" color="secondary">
                             {t('resources.dictionaryPack.meta', {
                                 count: dictionary.entryCount,
-                                format: dictionary.format,
+                                format: DICTIONARY_FORMAT_LABELS[dictionary.format] ?? dictionary.format,
                             })}
                         </Text>
                     </VStack>

@@ -1,7 +1,7 @@
 /**
  * 英英释义增强包的跨进程契约。
  *
- * 数据来自 Princeton WordNet 3.1（WordNet License），由应用在用户主动
+ * 数据来自 Open English WordNet 2025+（CC BY 4.0），由应用在用户主动
  * 下载后解析为本地 SQLite；不随主安装包分发。
  */
 

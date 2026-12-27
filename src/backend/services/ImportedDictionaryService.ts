@@ -10,6 +10,7 @@ import { getMainLogger } from '@/backend/infrastructure/logger';
 import { MAX_DICTIONARY_FILE_BYTES } from '@/backend/utils/file-path-guard';
 import { AppStateDirectoryType, getAppStatePath } from '@/backend/infrastructure/system/AppStatePath';
 import { parseDictionaryTranslation } from '@/backend/utils/dictionary/parseDictionaryTranslation';
+import { parseMdictMdx } from '@/backend/utils/dictionary/parseMdictMdx';
 import { lemmatizeWord } from '@/backend/utils/language/VocabularyMatcher';
 import type { ImportedDictionaryFormat, ImportedDictionaryVO } from '@/common/contracts/imported-dictionary';
 import type { OpenAIDictionaryResult } from '@/common/types/DictionaryResult';
@@ -482,14 +483,20 @@ export default class ImportedDictionaryService {
 
     /** 按扩展名判定格式。 */
     private detectFormat(extension: string): ImportedDictionaryFormat {
+        if (extension === '.mdx') return 'mdx';
         if (extension === '.ifo') return 'stardict';
         if (extension === '.csv') return 'csv';
         if (extension === '.sqlite' || extension === '.db' || extension === '.sqlite3') return 'sqlite';
-        throw new Error(`不支持的词典格式：${extension || '(无扩展名)'}。支持 StarDict(.ifo)、CSV(.csv)、SQLite(.sqlite/.db)`);
+        throw new Error(`不支持的词典格式：${extension || '(无扩展名)'}。支持 MDict(.mdx)、StarDict(.ifo)、CSV(.csv)、SQLite(.sqlite/.db)`);
     }
 
     /** 按格式解析文件。 */
     private async parseByFormat(filePath: string, format: ImportedDictionaryFormat): Promise<{ name: string; entries: ParsedEntry[] }> {
+        if (format === 'mdx') {
+            const parsed = await parseMdictMdx(filePath);
+            const fallbackName = path.basename(filePath, path.extname(filePath));
+            return { name: parsed.title?.trim() || fallbackName, entries: parsed.entries };
+        }
         if (format === 'stardict') {
             return await parseStardict(filePath);
         }
