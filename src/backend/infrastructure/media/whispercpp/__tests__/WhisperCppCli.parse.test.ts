@@ -6,6 +6,7 @@ import {
     appendBoundedTail,
     describeAbnormalExit,
     detectGpuFallback,
+    parseWhisperCppBatchOutput,
     parseWhisperCppOutput,
 } from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
 
@@ -201,5 +202,98 @@ describe('有界尾部输出缓冲', () => {
 
         buf = appendBoundedTail(buf, '0123456789', 8);
         expect(buf).toBe('23456789');
+    });
+});
+
+describe('whisper.cpp 批量输出解析', () => {
+    const BATCH_HEADER = [
+        'Loading Parakeet model from: /models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin',
+        'parakeet_init_with_params_no_state: use gpu    = 1',
+        'parakeet_model_load: arch                   = Parakeet TDT',
+    ].join('\n');
+
+    it('按 Processing file 段解析多文件文本与时间轴', () => {
+        const stderr = [
+            BATCH_HEADER,
+            'Processing file: /tmp/chunk_0.wav',
+            'Segments (1):',
+            'Segment 0: [0 -> 100] "Hello world."',
+            'Tokens [2]:',
+            '  [ 0] id= 100 frame=  2 dur_idx= 2 dur_val= 2 p=0.9990 plog=-0.0010 t0=  10 t1=  40 word_start=true "▁Hello"',
+            '  [ 1] id= 200 frame=  5 dur_idx= 3 dur_val= 3 p=0.9980 plog=-0.0020 t0=  40 t1=  95 word_start=true "▁world."',
+            'Processing file: /tmp/chunk_1.wav',
+            'Segments (2):',
+            'Segment 0: [0 -> 80] "Next clip."',
+            'Segment 1: [80 -> 160] "Done."',
+            'Tokens [3]:',
+            '  [ 0] id= 300 frame=  1 dur_idx= 2 dur_val= 2 p=0.9950 plog=-0.0050 t0=  15 t1=  45 word_start=true "▁Next"',
+            '  [ 1] id= 301 frame=  4 dur_idx= 2 dur_val= 2 p=0.9940 plog=-0.0060 t0=  45 t1=  80 word_start=true "▁clip."',
+            '  [ 2] id= 302 frame=  8 dur_idx= 2 dur_val= 2 p=0.9960 plog=-0.0040 t0=  90 t1= 150 word_start=true "▁Done."',
+        ].join('\n');
+
+        const results = parseWhisperCppBatchOutput(stderr, 2);
+
+        expect(results).toEqual([
+            {
+                text: 'Hello world.',
+                tokens: [
+                    { text: ' Hello', start: 0.1, end: 0.4 },
+                    { text: ' world.', start: 0.4, end: 0.95 },
+                ],
+            },
+            {
+                text: 'Next clip. Done.',
+                tokens: [
+                    { text: ' Next', start: 0.15, end: 0.45 },
+                    { text: ' clip.', start: 0.45, end: 0.8 },
+                    { text: ' Done.', start: 0.9, end: 1.5 },
+                ],
+            },
+        ]);
+    });
+
+    it('批次中夹杂静音空段文件时返回空文本与空时间轴而不中断整批', () => {
+        const stderr = [
+            BATCH_HEADER,
+            'Processing file: /tmp/chunk_0.wav',
+            'Segments (1):',
+            'Segment 0: [0 -> 60] "Intro."',
+            'Tokens [1]:',
+            '  [ 0] id= 100 frame=  2 dur_idx= 2 dur_val= 2 p=0.9990 plog=-0.0010 t0=  10 t1=  50 word_start=true "▁Intro."',
+            'Processing file: /tmp/chunk_1_silent.wav',
+            'Segments (0):',
+            'Tokens [0]:',
+            'Processing file: /tmp/chunk_2.wav',
+            'Segments (1):',
+            'Segment 0: [0 -> 60] "Outro."',
+            'Tokens [1]:',
+            '  [ 0] id= 101 frame=  2 dur_idx= 2 dur_val= 2 p=0.9990 plog=-0.0010 t0=  20 t1=  60 word_start=true "▁Outro."',
+        ].join('\n');
+
+        const results = parseWhisperCppBatchOutput(stderr, 3);
+
+        expect(results).toEqual([
+            { text: 'Intro.', tokens: [{ text: ' Intro.', start: 0.1, end: 0.5 }] },
+            { text: '', tokens: [] },
+            { text: 'Outro.', tokens: [{ text: ' Outro.', start: 0.2, end: 0.6 }] },
+        ]);
+    });
+
+    it.each([
+        ['段数少于预期（中途异常中止）', 3, 'Processing file: /tmp/a.wav\nSegments (0):\nProcessing file: /tmp/b.wav\nSegments (0):'],
+        ['完全没有 Processing file 段', 2, BATCH_HEADER],
+        ['段数多于预期', 1, 'Processing file: /tmp/a.wav\nSegments (0):\nProcessing file: /tmp/b.wav\nSegments (0):'],
+    ])('段数与预期不匹配时抛出明确异常：%s', (_label, expectedCount, stderr) => {
+        expect(() => parseWhisperCppBatchOutput(stderr, expectedCount)).toThrow('段数不匹配');
+    });
+
+    it('某段有 Segment 文本但缺失 token 时间轴时抛错', () => {
+        const stderr = [
+            'Processing file: /tmp/chunk_0.wav',
+            'Segments (1):',
+            'Segment 0: [0 -> 60] "Missing tokens."',
+        ].join('\n');
+
+        expect(() => parseWhisperCppBatchOutput(stderr, 1)).toThrow('whisper.cpp 未返回 token 时间轴');
     });
 });

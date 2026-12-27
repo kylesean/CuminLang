@@ -10,13 +10,20 @@ vi.mock('@/backend/infrastructure/logger', () => ({
 import type DpTaskService from '@/backend/services/DpTaskService';
 import type FfmpegService from '@/backend/services/FfmpegService';
 import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAssetMigrationService';
-import { buildRecognitionChunkPlan, SubtitleGenerationServiceImpl } from '@/backend/services/SubtitleGenerationService';
+import {
+    ASR_BATCH_SIZE,
+    buildRecognitionChunkPlan,
+    SubtitleGenerationServiceImpl,
+} from '@/backend/services/SubtitleGenerationService';
 import type TranscriptionEngineSelector from '@/backend/services/TranscriptionEngineSelector';
 import type WatchHistoryService from '@/backend/services/WatchHistoryService';
 import type AsrCacheRepository from '@/backend/services/repositories/AsrCacheRepository';
 import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import type SpeechRecognitionGateway from '@/backend/services/gateways/media/SpeechRecognitionGateway';
-import type { SpeechRecognitionResult } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
+import type {
+    SpeechRecognitionBatchRequest,
+    SpeechRecognitionResult,
+} from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -46,6 +53,7 @@ function createHarness(options?: {
     duration?: number;
     asrCacheRepo?: AsrCacheRepository;
     transcribe?: (request: { audioPath: string }) => Promise<SpeechRecognitionResult>;
+    transcribeBatch?: (request: SpeechRecognitionBatchRequest) => Promise<SpeechRecognitionResult[]>;
 }) {
     const videoPath = options?.videoPath ?? VIDEO_PATH;
     const files = new Map<string, string>(
@@ -110,6 +118,7 @@ function createHarness(options?: {
                 { text: ' Johanyan.', start: 1.6 },
             ],
         }))),
+        ...(options?.transcribeBatch ? { transcribeBatch: vi.fn(options.transcribeBatch) } : {}),
         cancelActive: vi.fn(),
     };
 
@@ -703,5 +712,144 @@ describe('SubtitleGenerationService cache, progressive preview, checkpoint & saf
         expect(harness.dpTaskService.fail).toHaveBeenCalledTimes(1);
         expect(harness.files.has(partialSrtPath)).toBe(false);
         expect(Array.from(harness.files.keys()).some((key) => key.endsWith('/checkpoint.json'))).toBe(false);
+    });
+
+    it('网关支持 transcribeBatch 时按 ASR_BATCH_SIZE 分批调用、实时推送批内进度并每批落盘 .partial 与 checkpoint', async () => {
+        const videoPath = await createRealVideo('batch-long.mp4', 'batch-long-video-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'batch-long.local.srt');
+        const partialSrtPath = `${localSrtPath}.partial`;
+        const batchSizes: number[] = [];
+        let observedPartialBeforeBatch2: string | undefined;
+        let observedCheckpointBeforeBatch2: string | undefined;
+
+        let globalChunkIdx = 0;
+        const harness = createHarness({
+            videoPath,
+            duration: 240, // 10 分片：批 1（8 片）+ 批 2（2 片）
+            activeSubtitlePath: '',
+            transcribeBatch: async (request) => {
+                batchSizes.push(request.audioPaths.length);
+                if (batchSizes.length === 2) {
+                    observedPartialBeforeBatch2 = harness.files.get(partialSrtPath);
+                    const cpKey = Array.from(harness.files.keys()).find((k) => k.endsWith('/checkpoint.json'));
+                    observedCheckpointBeforeBatch2 = cpKey ? harness.files.get(cpKey) : undefined;
+                }
+                const results: SpeechRecognitionResult[] = [];
+                for (let i = 0; i < request.audioPaths.length; i++) {
+                    request.onFileProgress?.(i, request.audioPaths.length);
+                    const chunkNum = globalChunkIdx++;
+                    results.push({
+                        text: `BatchChunk ${chunkNum} done.`,
+                        tokens: [
+                            { text: ' BatchChunk', start: 3.0 },
+                            { text: ` ${chunkNum}`, start: 3.4 },
+                            { text: ' done.', start: 3.8 },
+                        ],
+                    });
+                }
+                request.onFileProgress?.(request.audioPaths.length, request.audioPaths.length);
+                return results;
+            },
+        });
+
+        await harness.service.start('video-batch');
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(batchSizes).toEqual([ASR_BATCH_SIZE, 2]);
+        expect(harness.speechGateway.transcribeBatch).toHaveBeenCalledTimes(2);
+        expect(harness.speechGateway.transcribe).not.toHaveBeenCalled();
+
+        // 批 1 结束后、批 2 开始前已落盘 .partial 与 checkpoint.json
+        expect(observedPartialBeforeBatch2).toContain('BatchChunk 0 done.');
+        expect(observedPartialBeforeBatch2).toContain('BatchChunk 7 done.');
+        expect(observedCheckpointBeforeBatch2).toBeDefined();
+        const savedCheckpoint = JSON.parse(observedCheckpointBeforeBatch2!) as { completed: Record<string, unknown> };
+        expect(Object.keys(savedCheckpoint.completed)).toHaveLength(ASR_BATCH_SIZE);
+
+        expect(harness.fireAndForget).toHaveBeenCalledWith('subtitle/track-progress', {
+            videoId: 'video-batch',
+            partialSubtitlePath: partialSrtPath,
+            completedChunks: ASR_BATCH_SIZE,
+            totalChunks: 10,
+        });
+        // 批内 onFileProgress 实时推进 dpTaskService.process 的 current/total
+        expect(harness.dpTaskService.process).toHaveBeenCalledWith(
+            expect.any(Number),
+            expect.objectContaining({
+                progressMeta: expect.objectContaining({
+                    code: 'transcribingChunk',
+                    params: { current: 5, total: 10 },
+                }),
+            }),
+        );
+
+        const finalSrt = harness.files.get(localSrtPath)!;
+        expect(finalSrt).toContain('BatchChunk 0 done.');
+        expect(finalSrt).toContain('BatchChunk 9 done.');
+        expect(harness.files.has(partialSrtPath)).toBe(false);
+    });
+
+    it('批量模式下中途取消保留前批 checkpoint 与 .partial，续跑跳过已完成批次且尾批单片回退 transcribe', async () => {
+        const videoPath = await createRealVideo('batch-resume.mp4', 'batch-resume-payload');
+        const localSrtPath = path.join(path.dirname(videoPath), 'batch-resume.local.srt');
+        const partialSrtPath = `${localSrtPath}.partial`;
+
+        let batchAttempt = 0;
+        const harness = createHarness({
+            videoPath,
+            duration: 216, // 9 分片：批 1（8 片）+ 批 2（1 片，回退单文件 transcribe）
+            activeSubtitlePath: '',
+            transcribeBatch: async (request) => {
+                batchAttempt += 1;
+                return request.audioPaths.map((_wav, idx) => ({
+                    text: `BatchOne ${idx}.`,
+                    tokens: [
+                        { text: ' BatchOne', start: 3.0 },
+                        { text: ` ${idx}.`, start: 3.5 },
+                    ],
+                }));
+            },
+            transcribe: async () => {
+                if (batchAttempt === 1) {
+                    batchAttempt += 1;
+                    throw new CancelByUserError();
+                }
+                return {
+                    text: 'TailChunk resumed.',
+                    tokens: [
+                        { text: ' TailChunk', start: 3.0 },
+                        { text: ' resumed.', start: 3.5 },
+                    ],
+                };
+            },
+        });
+
+        await harness.service.start('video-batch-resume');
+        await harness.onAllFinished;
+
+        // 批 1 完成后在第 9 片取消：保留 8 片的 checkpoint 与 .partial
+        const checkpointKey = Array.from(harness.files.keys()).find((k) => k.endsWith('/checkpoint.json'));
+        expect(checkpointKey).toBeDefined();
+        expect(harness.files.get(partialSrtPath)).toContain('BatchOne 7.');
+        expect(harness.dpTaskService.update).toHaveBeenCalledWith(expect.objectContaining({
+            status: DpTaskState.CANCELLED,
+        }));
+
+        // 续跑：跳过前 8 片，仅抽取并识别第 9 片（单片直接走 transcribe，不再重复调用 transcribeBatch）
+        const secondDone = harness.nextFinished();
+        await harness.service.start('video-batch-resume');
+        await secondDone;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(harness.speechGateway.transcribeBatch).toHaveBeenCalledTimes(1);
+        expect(harness.speechGateway.transcribe).toHaveBeenCalledTimes(2);
+        const secondExtractArgs = harness.createRecognitionWavChunks.mock.calls[1][0];
+        expect(secondExtractArgs.ranges).toHaveLength(1);
+        const finalSrt = harness.files.get(localSrtPath)!;
+        expect(finalSrt).toContain('BatchOne 0.');
+        expect(finalSrt).toContain('TailChunk resumed.');
+        expect(harness.files.has(partialSrtPath)).toBe(false);
+        expect(harness.files.has(checkpointKey!)).toBe(false);
     });
 });

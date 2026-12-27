@@ -12,7 +12,10 @@ import type TranscriptionEngineSelector from '@/backend/services/TranscriptionEn
 import type AsrCacheRepository from '@/backend/services/repositories/AsrCacheRepository';
 import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import type SpeechRecognitionGateway from '@/backend/services/gateways/media/SpeechRecognitionGateway';
-import type { SpeechRecognitionToken } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
+import type {
+    SpeechRecognitionResult,
+    SpeechRecognitionToken,
+} from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -53,6 +56,8 @@ const CHECKPOINT_VERSION = 1;
 const CHECKPOINT_FILE_NAME = 'checkpoint.json';
 /** 内容寻址 ASR 缓存保留上限，避免 SQLite 无限膨胀。 */
 const ASR_CACHE_MAX_ENTRIES = 200;
+/** 单进程批量推理分片上限：兼顾 ~8x 摊薄模型加载开销、每批落盘 `.partial` 渐进预览与快速取消响应。 */
+export const ASR_BATCH_SIZE = 8;
 
 interface VideoFileMeta {
     size: number;
@@ -938,35 +943,89 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
                 });
             }
 
-            for (const index of pendingIndices) {
-                this.dpTaskService.checkCancel(taskId);
-                const completedCount = completedMap.size;
-                const percent = Math.floor((completedCount / Math.max(ranges.length, 1)) * 100);
+            const supportsBatch = typeof gateway.transcribeBatch === 'function';
+            const maxBatchSize = supportsBatch ? ASR_BATCH_SIZE : 1;
+            const reportChunkProgress = (completedCount: number): void => {
+                const clampedCompleted = Math.min(completedCount, ranges.length);
+                const currentChunk = Math.min(clampedCompleted + 1, ranges.length);
+                const percent = Math.floor((clampedCompleted / Math.max(ranges.length, 1)) * 100);
                 this.dpTaskService.process(taskId, {
-                    progress: `识别中 ${completedCount + 1}/${ranges.length}（${percent}%）`,
+                    progress: `识别中 ${currentChunk}/${ranges.length}（${percent}%）`,
                     progressMeta: {
                         code: 'transcribingChunk',
                         percent,
-                        params: { current: completedCount + 1, total: ranges.length },
+                        params: { current: currentChunk, total: ranges.length },
                     },
                 });
-                const wavPath = wavByIndex.get(index);
-                if (!wavPath) {
-                    throw new Error(`缺少分片音频文件：chunk ${index}`);
+            };
+
+            let pendingCursor = 0;
+            while (pendingCursor < pendingIndices.length) {
+                this.dpTaskService.checkCancel(taskId);
+
+                // 收集当前连续未完成分片（跳过 checkpoint 中已完成分片），最多取 maxBatchSize 片。
+                const batchIndices: number[] = [pendingIndices[pendingCursor]];
+                pendingCursor += 1;
+                while (
+                    batchIndices.length < maxBatchSize
+                    && pendingCursor < pendingIndices.length
+                    && pendingIndices[pendingCursor] === batchIndices[batchIndices.length - 1] + 1
+                ) {
+                    batchIndices.push(pendingIndices[pendingCursor]);
+                    pendingCursor += 1;
                 }
-                const result = await gateway.transcribe({
-                    audioPath: wavPath,
-                    modelsRoot,
-                    job,
-                    isCancelled: () => this.cancelledTasks.has(taskId),
-                });
-                const offset = ranges[index].start;
-                const shiftedTokens = result.tokens.map((token) => ({
-                    ...token,
-                    start: token.start + offset,
-                    end: token.end === undefined ? undefined : token.end + offset,
-                }));
-                completedMap.set(index, shiftedTokens);
+
+                const baseCompleted = completedMap.size;
+                reportChunkProgress(baseCompleted);
+
+                let batchResults: SpeechRecognitionResult[];
+                if (batchIndices.length > 1 && typeof gateway.transcribeBatch === 'function') {
+                    const batchWavPaths = batchIndices.map((index) => {
+                        const wavPath = wavByIndex.get(index);
+                        if (!wavPath) {
+                            throw new Error(`缺少分片音频文件：chunk ${index}`);
+                        }
+                        return wavPath;
+                    });
+                    batchResults = await gateway.transcribeBatch({
+                        audioPaths: batchWavPaths,
+                        modelsRoot,
+                        job,
+                        isCancelled: () => this.cancelledTasks.has(taskId),
+                        onFileProgress: (completedInBatch) => {
+                            reportChunkProgress(baseCompleted + completedInBatch);
+                        },
+                    });
+                    if (batchResults.length !== batchIndices.length) {
+                        throw new Error(
+                            `批量语音识别返回结果数量不匹配：预期 ${batchIndices.length}，实际 ${batchResults.length}`,
+                        );
+                    }
+                } else {
+                    const index = batchIndices[0];
+                    const wavPath = wavByIndex.get(index);
+                    if (!wavPath) {
+                        throw new Error(`缺少分片音频文件：chunk ${index}`);
+                    }
+                    const result = await gateway.transcribe({
+                        audioPath: wavPath,
+                        modelsRoot,
+                        job,
+                        isCancelled: () => this.cancelledTasks.has(taskId),
+                    });
+                    batchResults = [result];
+                }
+
+                for (let i = 0; i < batchIndices.length; i++) {
+                    const index = batchIndices[i];
+                    const offset = ranges[index].start;
+                    const shiftedTokens = batchResults[i].tokens.map((token) => ({
+                        ...token,
+                        start: token.start + offset,
+                        end: token.end === undefined ? undefined : token.end + offset,
+                    }));
+                    completedMap.set(index, shiftedTokens);
+                }
 
                 if (videoMeta) {
                     await this.saveCheckpoint(

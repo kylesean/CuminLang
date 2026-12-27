@@ -2,7 +2,11 @@ import { inject, injectable } from 'inversify';
 import * as fs from 'fs';
 import * as path from 'path';
 import type SpeechRecognitionGateway from '@/backend/services/gateways/media/SpeechRecognitionGateway';
-import { type SpeechRecognitionRequest, type SpeechRecognitionResult } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
+import {
+    type SpeechRecognitionBatchRequest,
+    type SpeechRecognitionRequest,
+    type SpeechRecognitionResult,
+} from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
@@ -72,21 +76,58 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
      * @returns 完整文本及带起止时间的子词时间轴。
      */
     public async transcribe(request: SpeechRecognitionRequest): Promise<SpeechRecognitionResult> {
-        const modelDir = path.join(request.modelsRoot, WHISPER_CPP_MODEL_DIRECTORY);
+        const modelPath = this.resolveModelPath(request.modelsRoot);
+        return this.executeWithGpuFallback(request.job, (disableGpu) => this.run(request, modelPath, disableGpu));
+    }
+
+    /**
+     * 在单进程内批量识别多个音频分片，复用实例级 GPU 熔断状态。
+     * @param request 批量音频路径、模型目录与生命周期/进度回调。
+     * @returns 与输入音频一一对应的识别结果数组。
+     */
+    public async transcribeBatch(request: SpeechRecognitionBatchRequest): Promise<SpeechRecognitionResult[]> {
+        const modelPath = this.resolveModelPath(request.modelsRoot);
+        if (request.audioPaths.length === 0) {
+            return [];
+        }
+        return this.executeWithGpuFallback(request.job, (disableGpu) => this.cli.runBatch({
+            modelPath,
+            audioPaths: request.audioPaths,
+            numThreads: WHISPER_CPP_NUM_THREADS,
+            job: request.job,
+            disableGpu,
+            isCancelled: request.isCancelled,
+            onHeartbeat: request.onHeartbeat,
+            onFileProgress: request.onFileProgress,
+        }));
+    }
+
+    /** 终止当前 whisper.cpp 识别进程。 */
+    public cancelActive(job?: string): void {
+        this.cli.killActive(job);
+    }
+
+    private resolveModelPath(modelsRoot: string): string {
+        const modelDir = path.join(modelsRoot, WHISPER_CPP_MODEL_DIRECTORY);
         for (const fileName of WHISPER_CPP_REQUIRED_FILES) {
             const filePath = path.join(modelDir, fileName);
             if (!fs.existsSync(filePath)) {
                 throw new Error(`whisper.cpp 模型文件缺失：${filePath}，请先在设置中心下载模型`);
             }
         }
-        const modelPath = path.join(modelDir, WHISPER_CPP_REQUIRED_FILES[0]);
+        return path.join(modelDir, WHISPER_CPP_REQUIRED_FILES[0]);
+    }
 
+    private async executeWithGpuFallback<T>(
+        job: string | undefined,
+        task: (disableGpu: boolean) => Promise<T>,
+    ): Promise<T> {
         if (this.gpuDisabled) {
-            return await this.run(request, modelPath, true);
+            return await task(true);
         }
 
         try {
-            return await this.run(request, modelPath, false);
+            return await task(false);
         } catch (error) {
             // 用户主动取消与模型缺失不属于 GPU 层问题，不做 CPU 重试
             if (error instanceof CancelByUserError) throw error;
@@ -95,13 +136,13 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
             // 确定性错误重跑也必然失败，直接抛出，别让每个分片白跑一轮 CPU。
             if (!this.isGpuCrash(error)) throw error;
             this.gpuDisabled = true;
-            return await this.retryOnCpu(request, modelPath, error);
+            const message = String((error as Error)?.message ?? error ?? '');
+            this.logger.warn('whisper.cpp GPU 尝试失败，本进程后续识别将直接禁用 Vulkan 并回退 CPU', {
+                job,
+                error: message.slice(0, 500),
+            });
+            return await task(true);
         }
-    }
-
-    /** 终止当前 whisper.cpp 识别进程。 */
-    public cancelActive(job?: string): void {
-        this.cli.killActive(job);
     }
 
     /**
@@ -126,23 +167,6 @@ export default class WhisperCppGatewayImpl implements SpeechRecognitionGateway {
             return error.exitCode !== null && WINDOWS_CRASH_EXIT_CODES.has(error.exitCode >>> 0);
         }
         return false;
-    }
-
-    /**
-     * GPU 尝试失败后的 CPU 重试：记录归因日志后禁用 Vulkan 重跑一次；
-     * CPU 也失败时抛出后一次的原始错误。
-     */
-    private async retryOnCpu(
-        request: SpeechRecognitionRequest,
-        modelPath: string,
-        gpuError: unknown,
-    ): Promise<SpeechRecognitionResult> {
-        const message = String((gpuError as Error)?.message ?? gpuError ?? '');
-        this.logger.warn('whisper.cpp GPU 尝试失败，本进程后续识别将直接禁用 Vulkan 并回退 CPU', {
-            job: request.job,
-            error: message.slice(0, 500),
-        });
-        return this.run(request, modelPath, true);
     }
 
     private run(

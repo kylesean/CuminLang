@@ -16,15 +16,27 @@ vi.mock('fs', async (importOriginal) => ({
     existsSync: vi.fn(() => true),
 }));
 
+import * as fs from 'fs';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
 import WhisperCppGatewayImpl from '@/backend/infrastructure/media/whispercpp/WhisperCppGatewayImpl';
 import { WhisperCppAbnormalExitError } from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
-import type { WhisperCppCli, WhisperCppOutput, WhisperCppRunRequest } from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
+import type {
+    WhisperCppBatchRunRequest,
+    WhisperCppCli,
+    WhisperCppOutput,
+    WhisperCppRunRequest,
+} from '@/backend/infrastructure/media/whispercpp/WhisperCppCli';
+import type { SpeechRecognitionResult } from '@/backend/services/gateways/media/SpeechRecognitionGateway';
 
-/** 构造网关实例与受控的 CLI 桩:按脚本依次返回结果或抛错,记录每次 run 的请求。 */
-const buildGateway = (script: Array<() => Promise<WhisperCppOutput>>) => {
+/** 构造网关实例与受控的 CLI 桩:按脚本依次返回结果或抛错,记录每次 run / runBatch 的请求。 */
+const buildGateway = (
+    script: Array<() => Promise<WhisperCppOutput>>,
+    batchScript: Array<() => Promise<SpeechRecognitionResult[]>> = [],
+) => {
     const calls: WhisperCppRunRequest[] = [];
+    const batchCalls: WhisperCppBatchRunRequest[] = [];
     let index = 0;
+    let batchIndex = 0;
     const cli = {
         run: vi.fn(async (request: WhisperCppRunRequest) => {
             calls.push(request);
@@ -32,10 +44,16 @@ const buildGateway = (script: Array<() => Promise<WhisperCppOutput>>) => {
             index += 1;
             return step();
         }),
+        runBatch: vi.fn(async (request: WhisperCppBatchRunRequest) => {
+            batchCalls.push(request);
+            const step = batchScript[Math.min(batchIndex, batchScript.length - 1)];
+            batchIndex += 1;
+            return step();
+        }),
         killActive: vi.fn(),
         resolveExecutablePath: vi.fn(),
     } as unknown as WhisperCppCli;
-    return { gateway: new WhisperCppGatewayImpl(cli), calls };
+    return { gateway: new WhisperCppGatewayImpl(cli), calls, batchCalls };
 };
 
 const OUTPUT: WhisperCppOutput = {
@@ -134,5 +152,77 @@ describe('WhisperCppGatewayImpl GPU 崩溃回退 CPU', () => {
 
         // 分片 1：GPU 崩溃 + CPU 重试（2 次）；分片 2、3：直接 CPU（各 1 次）
         expect(calls.map((c) => c.disableGpu)).toEqual([false, true, true, true]);
+    });
+});
+
+describe('WhisperCppGatewayImpl 批量识别与 GPU 熔断', () => {
+    const BATCH_REQUEST = {
+        audioPaths: ['/tmp/chunk_0.wav', '/tmp/chunk_1.wav'],
+        modelsRoot: '/models',
+        job: 'subtitle-generation:7',
+    };
+
+    const BATCH_OUTPUT: SpeechRecognitionResult[] = [
+        { text: 'First clip.', tokens: [{ text: ' First', start: 0.1, end: 0.4 }] },
+        { text: 'Second clip.', tokens: [{ text: ' Second', start: 0.2, end: 0.5 }] },
+    ];
+
+    it('批量识别正常返回多文件结果并透传进度回调', async () => {
+        const onFileProgress = vi.fn();
+        const { gateway, batchCalls } = buildGateway([], [
+            () => Promise.resolve(BATCH_OUTPUT),
+        ]);
+
+        const results = await gateway.transcribeBatch({
+            ...BATCH_REQUEST,
+            onFileProgress,
+        });
+
+        expect(results).toEqual(BATCH_OUTPUT);
+        expect(batchCalls).toHaveLength(1);
+        expect(batchCalls[0].audioPaths).toEqual(BATCH_REQUEST.audioPaths);
+        expect(batchCalls[0].disableGpu).toBe(false);
+        expect(batchCalls[0].onFileProgress).toBe(onFileProgress);
+    });
+
+    it('批量识别发生 GPU 崩溃时自动熔断并以 CPU 重试整批，后续批次与单片均直走 CPU', async () => {
+        const { gateway, calls, batchCalls } = buildGateway(
+            [() => Promise.resolve(OUTPUT)],
+            [
+                () => Promise.reject(new Error('whisper.cpp 被信号 SIGSEGV 终止：ErrorOutOfDeviceMemory')),
+                () => Promise.resolve(BATCH_OUTPUT),
+                () => Promise.resolve(BATCH_OUTPUT),
+            ],
+        );
+
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).resolves.toEqual(BATCH_OUTPUT);
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).resolves.toEqual(BATCH_OUTPUT);
+        await expect(gateway.transcribe(REQUEST)).resolves.toMatchObject({ text: OUTPUT.text });
+
+        expect(batchCalls.map((c) => c.disableGpu)).toEqual([false, true, true]);
+        expect(calls.map((c) => c.disableGpu)).toEqual([true]);
+    });
+
+    it('批量识别遇到用户取消或确定性解析错误时不触发 CPU 重试', async () => {
+        const { gateway, batchCalls } = buildGateway([], [
+            () => Promise.reject(new CancelByUserError('Transcription cancelled by user')),
+            () => Promise.reject(new Error('whisper.cpp 批量识别输出段数不匹配')),
+            () => Promise.resolve(BATCH_OUTPUT),
+        ]);
+
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).rejects.toBeInstanceOf(CancelByUserError);
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).rejects.toThrow('段数不匹配');
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).resolves.toEqual(BATCH_OUTPUT);
+        expect(batchCalls.map((c) => c.disableGpu)).toEqual([false, false, false]);
+    });
+
+    it('模型文件缺失时在调用批量 CLI 之前即显式报错', async () => {
+        vi.mocked(fs.existsSync).mockReturnValueOnce(false);
+        const { gateway, batchCalls } = buildGateway([], [
+            () => Promise.resolve(BATCH_OUTPUT),
+        ]);
+
+        await expect(gateway.transcribeBatch(BATCH_REQUEST)).rejects.toThrow('模型文件缺失');
+        expect(batchCalls).toHaveLength(0);
     });
 });
