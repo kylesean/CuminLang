@@ -15,10 +15,13 @@ import {
     DIARIZATION_SEGMENTATION_DIRECTORY,
     DIARIZATION_SEGMENTATION_DOWNLOAD_URLS,
     DIARIZATION_SEGMENTATION_FILE,
+    LEGACY_DIARIZATION_EMBEDDING_DIRECTORY,
+    LEGACY_DIARIZATION_EMBEDDING_FILE,
 } from '@/backend/services/models/speakerDiarizationModel';
 import type RendererGateway from '@/backend/services/gateways/renderer/RendererGateway';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
+import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type { ModelInstallationStatusVO } from '@/common/types/vo/model-installation-vo';
 
 /** 下载被取消时抛出的错误信息。 */
@@ -83,6 +86,8 @@ export default interface SpeakerDiarizationModelService {
 export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationModelService {
     private readonly segmentation: ModelArchiveInstaller;
     private readonly embedding: ModelArchiveInstaller;
+    private readonly storageDirectoryProvider: StorageDirectoryProvider;
+    private readonly fileSystemGateway: FileSystemGateway;
     /** 串联“分割 + 声纹嵌入”两阶段下载的单飞锁与取消标志，防止阶段切换间隙被重入或漏取消。 */
     private activeDownload: Promise<{ success: boolean; message: string }> | null = null;
     private downloadCancelled = false;
@@ -92,6 +97,8 @@ export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationMod
         @inject(TYPES.StorageDirectoryProvider) storageDirectoryProvider: StorageDirectoryProvider,
         @inject(TYPES.FileSystemGateway) fileSystemGateway: FileSystemGateway,
     ) {
+        this.storageDirectoryProvider = storageDirectoryProvider;
+        this.fileSystemGateway = fileSystemGateway;
         this.segmentation = new ModelArchiveInstaller(
             {
                 downloadUrls: [...DIARIZATION_SEGMENTATION_DOWNLOAD_URLS],
@@ -133,12 +140,25 @@ export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationMod
             this.segmentation.getStatus(),
             this.embedding.getStatus(),
         ]);
+        let embeddingReady = embedding.ready;
+        if (!embeddingReady) {
+            // 新版未安装时回退检查存量旧版 3D-Speaker 模型，避免已安装老模型的用户升级后失效。
+            const modelsRoot = embedding.modelPath
+                ? path.dirname(embedding.modelPath)
+                : await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.MODELS);
+            const legacyEmbeddingPath = path.join(
+                modelsRoot,
+                LEGACY_DIARIZATION_EMBEDDING_DIRECTORY,
+                LEGACY_DIARIZATION_EMBEDDING_FILE,
+            );
+            embeddingReady = !(await this.fileSystemGateway.pathIsMissing(legacyEmbeddingPath));
+        }
         const activePart = segmentation.downloading ? segmentation : (embedding.downloading ? embedding : null);
         const downloading = this.activeDownload !== null || activePart !== null;
         return {
             segmentationReady: segmentation.ready,
-            embeddingReady: embedding.ready,
-            ready: segmentation.ready && embedding.ready,
+            embeddingReady,
+            ready: segmentation.ready && embeddingReady,
             segmentationUrls: segmentation.downloadUrls,
             embeddingUrls: embedding.downloadUrls,
             downloading,
@@ -193,6 +213,10 @@ export class SpeakerDiarizationModelServiceImpl implements SpeakerDiarizationMod
         await this.cancelDownload();
         const segmentation = await this.segmentation.deleteModel();
         const embedding = await this.embedding.deleteModel();
+        const modelsRoot = await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.MODELS);
+        await this.fileSystemGateway.removeDirectoryIfExists(
+            path.join(modelsRoot, LEGACY_DIARIZATION_EMBEDDING_DIRECTORY),
+        );
         return {
             success: segmentation.success && embedding.success,
             message: `${segmentation.message}；${embedding.message}`,

@@ -16,6 +16,7 @@ import {
     DIARIZATION_EMBEDDING_FILE,
     DIARIZATION_SEGMENTATION_DIRECTORY,
     DIARIZATION_SEGMENTATION_FILE,
+    resolveInstalledDiarizationEmbeddingPath,
 } from '@/backend/services/models/speakerDiarizationModel';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
 import { LOG_TAIL_LINES, OutputTail, tailLines } from '@/backend/utils/output-tail';
@@ -78,15 +79,17 @@ export class SherpaSpeakerDiarizationGateway implements SpeakerDiarizationGatewa
             DIARIZATION_SEGMENTATION_DIRECTORY,
             DIARIZATION_SEGMENTATION_FILE,
         );
-        const embeddingModel = path.join(
-            request.modelsRoot,
-            DIARIZATION_EMBEDDING_DIRECTORY,
-            DIARIZATION_EMBEDDING_FILE,
-        );
-        for (const [name, modelPath] of [['分割', segmentationModel], ['声纹嵌入', embeddingModel]] as const) {
-            if (!fs.existsSync(modelPath)) {
-                throw new Error(`说话人分离${name}模型缺失：${modelPath}`);
-            }
+        if (!fs.existsSync(segmentationModel)) {
+            throw new Error(`说话人分离分割模型缺失：${segmentationModel}`);
+        }
+        const embeddingModel = resolveInstalledDiarizationEmbeddingPath(request.modelsRoot, fs.existsSync);
+        if (!embeddingModel) {
+            const expectedEmbeddingModel = path.join(
+                request.modelsRoot,
+                DIARIZATION_EMBEDDING_DIRECTORY,
+                DIARIZATION_EMBEDDING_FILE,
+            );
+            throw new Error(`说话人分离声纹嵌入模型缺失：${expectedEmbeddingModel}`);
         }
 
         const processKey = request.job ?? '';

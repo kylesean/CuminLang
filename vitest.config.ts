@@ -1,9 +1,25 @@
 import { defineConfig } from 'vitest/config'
-import react from '@vitejs/plugin-react'
+import babel from '@rolldown/plugin-babel'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import path from 'path'
 
+const reactCompilerEnv = process.env.REACT_COMPILER?.toLowerCase()
+const enableReactCompiler =
+  reactCompilerEnv !== '0' && reactCompilerEnv !== 'false' && reactCompilerEnv !== 'off'
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    ...(enableReactCompiler
+      ? [
+          babel({
+            // 仅编译前端代码：后端使用 Inversify 装饰器语法且不含 React 组件，限定到 src/frontend 可避免 Babel 解析报错并省去后端测试的无效转译。
+            include: /[/\\]src[/\\]frontend[/\\].*\.(?:[jt]sx?)(?:$|\?)/,
+            presets: [reactCompilerPreset()],
+          }),
+        ]
+      : []),
+  ],
   test: {
     globals: true,
     environment: 'jsdom',
