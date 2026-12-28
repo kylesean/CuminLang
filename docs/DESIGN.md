@@ -23,8 +23,7 @@ Tailwind 提供布局工具类，两者都不提供「本项目怎么用」的�
 
 ### 2.1 字号档位
 
-应用 UI 只允许使用下表的档位。`--font-size-*` 已在 `src/index.css` 的
-`@layer utilities` 里锚定为固定值，**不随主题变化**：
+应用 UI 只允许使用下表的档位。字号（`--font-size-*`）、间距（`--spacing-*`）与控件高度（`--size-element-*`）不再靠 `src/index.css` `@layer utilities` 强覆写，而是收口在 7 套本地主题源码（`src/themes/dp-*/dp*Theme.ts` 的 `defineTheme({ tokens })`）经 `astryx theme build` 编译生成，**不随主题变化**：
 
 | 类名 | 值 | 用途 |
 | --- | --- | --- |
@@ -43,7 +42,8 @@ Tailwind 提供布局工具类，两者都不提供「本项目怎么用」的�
   （`CONTROL_POPOVER_PANEL` 已内置）。
 - Astryx 的 `NumberInput` / `TextInput` 用 `--text-body-size`（= `--font-size-base`），
   与同排 `text-sm` 按钮不同高。放进紧凑弹层时要同时压 `--text-body-size`。
-- **禁止**写裸像素字号（`text-[11px]`）。现有 5 处是历史遗留，改动到时应顺手归并到上表。
+- **禁止**写裸像素字号（`text-[11px]`），改动历史代码时顺手归并到上表。
+- 大标题优先使用 Astryx `Heading` 或 `font-semibold`，不使用 `font-bold`。
 - 同一行内的文字必须有明确的主次：主文案 `text-sm`，辅助信息 `text-metadata`，
   不允许出现两个不同档位却同等强调的文字。
 
@@ -59,10 +59,11 @@ Tailwind 提供布局工具类，两者都不提供「本项目怎么用」的�
 
 | 类别 | 允许 | 禁止 |
 | --- | --- | --- |
-| 背景 | `bg-body` / `bg-surface` / `bg-muted` / `bg-card` | `bg-white` / `bg-[#f5f5f5]` |
-| 文字 | `text-primary` / `text-secondary` / `text-secondary` | `text-black` / `text-gray-500` |
-| 边框 | `border-border` / `border-border/60` | `border-gray-200` |
+| 背景 | `bg-body` / `bg-surface` / `bg-muted` / `bg-card` | `bg-white` / `bg-[#f5f5f5]` / `bg-zinc-*` / `bg-black` |
+| 文字 | `text-primary` / `text-secondary` | `text-black` / `text-gray-500` / `text-zinc-*` |
+| 边框 | `border-border` / `border-border/60` | `border-gray-200` / `border-zinc-*` |
 | 状态 | `text-success-text` / `text-warning-text` / `text-error-text` | 直接写红/绿十六进制 |
+| 搜索高亮 | `bg-search-match-*` / `ring-search-match-ring` | 直接使用 Tailwind `amber` / `zinc` / `black` |
 
 例外：`--color-media-*` 是**视频画面层**专用（遮罩、角标、控制条），
 在浅色主题下也必须保持深底白字，因此不接 `light-dark()`。只有叠在视频画面上的元素可以用它。
@@ -81,6 +82,9 @@ Astryx 的 `--color-<status>` 是**填充色**，文字色在 `--color-text-<sta
 如果发现某个主题下布局变了，先怀疑是不是用了会被主题覆盖的 token
 （`--font-size-*`、`--radius-*`），而不是去给那个主题写特例。
 
+本地主题工作流约束：修改 `src/themes/dp-*/*.ts` 或升级 `@astryxdesign/*` 后，必须重跑
+`pnpm exec astryx theme build src/themes/*/*Theme.ts` 与 `pnpm exec astryx doctor`，校验零 fail。
+
 ## 4. 尺寸与间距
 
 - 间距走 4px 网格：`gap-1`(4px) / `gap-1.5`(6px) / `gap-2`(8px) / `gap-3`(12px)。
@@ -97,12 +101,19 @@ Astryx 的 `--color-<status>` 是**填充色**，文字色在 `--color-text-<sta
 | --- | --- | --- |
 | 布尔开关 | Astryx `Switch`（`PopoverSwitchRow` 包装） | 手写 checkbox、`<input type="checkbox">` |
 | 2~4 项互斥 | Astryx `SegmentedControl` | 手写按钮组、下拉 |
-| 5 项以上互斥 | Astryx `Select` | 横向塞满的分段控件 |
+| 5 项以上互斥 | Astryx `Selector`（`@astryxdesign/core/Selector`） | 横向塞满的分段控件、裸 `<select>` |
+| 单行 / 多行输入 | Astryx `TextInput` / `TextArea` | 常规表单与弹窗里手写裸 `<input>` / `<textarea>` |
 | 数值输入 | Astryx `NumberInput` | `<input type="number">` |
+| 按钮 / 纯图标按钮 | Astryx `Button` / `IconButton` | 手写裸 `<button>` 拼圆角与悬停态（固定 chrome 工具条除外） |
+| 标题与区块 | Astryx `Heading` / `Section` | 手写 `font-bold` 大标题、裸 `<div>` 堆砌区块间距 |
+| 密集数据展示 | Astryx `List` / `Table`（按行组织） | 一条记录一张 `Card` |
+| 状态指示与标签 | Astryx `StatusDot` / `Token` | 手写彩色圆点 `<span>` 或裸色块胶囊 |
 | 弹层 | Astryx `usePopover` | 自己写 absolute 定位 |
+| 链接与国际化 | 根部 `LinkProvider`（零裸 `<a>`）与 `<InternationalizationProvider>`（随 `i18next` 同步） | 业务组件裸写 `<a>`、手写覆盖 Astryx 内置文案 |
 | 图标 | `lucide-react` | 内联 SVG、emoji、**`Sparkles` / `Wand` / `Wand2`（严禁）** |
 
-图标尺寸只用两档：`h-3.5 w-3.5`（行内）、`h-4 w-4`（独立按钮）。
+- 常规表单与弹窗**禁止**手写裸 `<input>` / `<select>` / `<textarea>`；高定制内联字幕编辑与听写槽位属于有意的例外。
+- 图标尺寸只用两档：`h-3.5 w-3.5`（行内）、`h-4 w-4`（独立按钮）。
 
 #### 5.0 禁止使用泛化“AI 魔法星光/仙女棒”图标
 
@@ -137,7 +148,7 @@ Astryx 的 `SegmentedControl` 容器是 `width: fit-content` + `max-width: 100%`
 标签侧用 `min-w-0 shrink whitespace-nowrap`：允许被压缩到省略号，
 但**不允许折行**——折成「词汇提/示」两行比省略号更破坏对齐。
 
-如果标签在 340px 里放不下，说明选项太多：改用 `Select`，而不是继续加宽弹层。
+如果标签在 340px 里放不下，说明选项太多：改用 `Selector`，而不是继续加宽弹层。
 
 ### 5.2 紧凑设置面板的排版原语
 
@@ -211,6 +222,9 @@ const { t } = useTranslation('common');   // wordMemory.*
 - [ ] 工具栏只放视图控制；临时动作贴内容，不为了整齐而制造二级菜单
 - [ ] 「只在某状态下出现」的按钮，它的处理函数没有在该状态下提前 return
 - [ ] 全文件未导入或渲染 `Sparkles`、`Wand`、`Wand2` 等“AI 魔法星光”陈词图标，全部使用贴合业务动作的 `lucide-react` 图标
+- [ ] `pnpm exec astryx doctor` 校验零 fail（修改本地主题或升级 `@astryxdesign/*` 后已同步重跑 `astryx theme build`）
+- [ ] 常规表单与弹窗无裸 `<select>` / `<input>` / `<textarea>`（高定制内联字幕编辑与听写槽位除外），无裸 `<a>`
+- [ ] 中文态下 Astryx 内置文案（关闭、折叠、搜索、筛选等）正确显示为中文，切回英文后同步还原
 
 ## 8.1 别做"无效开关"
 

@@ -19,6 +19,7 @@ import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { applyLanguageSetting } from '@/frontend/i18n';
 import { PlayerLoadingSkeleton, StartupLoading } from '@/frontend/components/shared/LoadingStates';
 import { Theme } from '@astryxdesign/core/theme';
+import { AstryxI18nProvider } from '@/frontend/app/components/AstryxI18nProvider';
 import type { AppearanceThemeFamily } from '@/common/contracts/appearance-setting-vo';
 import {
     DARK_ONLY_THEME_SLUGS,
@@ -256,16 +257,19 @@ export const App = () => {
     if (isDesktopLyricsRoute) {
         return (
             <Theme theme={activeTheme} mode={effectiveThemeMode}>
-                <Suspense fallback={null}>
-                    <DesktopLyricsPage />
-                </Suspense>
+                <AstryxI18nProvider>
+                    <Suspense fallback={null}>
+                        <DesktopLyricsPage />
+                    </Suspense>
+                </AstryxI18nProvider>
             </Theme>
         );
     }
 
     return (
         <Theme theme={activeTheme} mode={effectiveThemeMode}>
-            <div className="w-full h-screen text-primary overflow-hidden select-none font-sans">
+            <AstryxI18nProvider>
+                <div className="w-full h-screen text-primary overflow-hidden select-none font-sans">
                 {gate?.kind === 'migration-failure' && (
                     <Suspense fallback={<StartupLoading />}>
                         <MigrationFailureGate failure={gate.failure} />
@@ -396,6 +400,7 @@ export const App = () => {
                 }}
             />
             {gate?.kind === 'main' && <GlobalShortCut />}
+            </AstryxI18nProvider>
         </Theme>
     );
 };
