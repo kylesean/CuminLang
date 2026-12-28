@@ -127,11 +127,11 @@ void i18nextUse(initReactI18next)
         defaultNS: 'settings',
         returnNull: false,
         debug: import.meta.env.DEV && import.meta.env.MODE !== 'test',
-        parseMissingKeyHandler: (key) => {
+        parseMissingKeyHandler: (key, defaultValue) => {
             if (import.meta.env.DEV) {
                 getRendererLogger('i18n').warn(`[i18n] missing key: ${key}`);
             }
-            return key;
+            return defaultValue || key;
         },
     });
 
