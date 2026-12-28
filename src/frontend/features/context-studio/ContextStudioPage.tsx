@@ -25,7 +25,6 @@ import {
     Volume2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import PageHeader from '@/frontend/components/shared/common/PageHeader';
 import { ContextStudioListSkeleton } from '@/frontend/components/shared/LoadingStates';
 import MemoryMapSection from '@/frontend/features/learning-data/MemoryMapSection';
 import WordEditDialog from '@/frontend/features/video-learning/components/WordEditDialog';
@@ -610,7 +609,7 @@ export default function ContextStudioPage() {
 
     const navButtonClass = (active: boolean) =>
         cn(
-            'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors cursor-pointer text-left',
+            'shrink-0 lg:w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm whitespace-nowrap transition-colors cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring',
             active
                 ? 'bg-accent-bg/12 text-accent font-medium'
                 : 'text-secondary hover:text-primary hover:bg-muted/60',
@@ -731,59 +730,61 @@ export default function ContextStudioPage() {
     return (
         <div className="flex flex-col h-full w-full overflow-hidden bg-body">
             {/* 顶部页面标题栏 */}
-            <div className="px-6 pt-5 pb-2 shrink-0">
-                <PageHeader
-                    title={t('contextStudio.title', { defaultValue: '语境工坊' })}
-                    description={t('contextStudio.description', {
-                        defaultValue: '音视频真实语境中的生词、金句与主动回忆训练',
-                    })}
-                    rightSlot={
-                        <div className="shrink-0">
-                            <SegmentedControl
-                                size="sm"
-                                value={studioView}
-                                onChange={(val) => {
-                                    stopSentencePlaylist();
-                                    if (val === 'review') {
-                                        setTopicCards(null);
-                                        setActiveReviewTopic(null);
-                                        setReviewSessionKey((prev) => prev + 1);
-                                        setStudioView('review');
-                                    } else if (val === 'memory') {
-                                        setStudioView('memory');
-                                    } else {
-                                        setStudioView('workspace');
-                                    }
-                                }}
-                                label={t('contextStudio.viewModeLabel', { defaultValue: '工坊视图切换' })}
-                            >
-                                <SegmentedControlItem
-                                    value="workspace"
-                                    label={t('contextStudio.viewWorkspace', { defaultValue: '语境资产' })}
-                                />
-                                <SegmentedControlItem
-                                    value="review"
-                                    label={
-                                        counts.due > 0
-                                            ? t('contextStudio.viewReviewWithCount', {
-                                                  count: counts.due,
-                                                  defaultValue: `今日训练 (${counts.due})`,
-                                              })
-                                            : t('contextStudio.viewReview', { defaultValue: '今日训练' })
-                                    }
-                                />
-                                <SegmentedControlItem
-                                    value="memory"
-                                    label={t('contextStudio.viewMemory', { defaultValue: '记忆全景' })}
-                                />
-                            </SegmentedControl>
-                        </div>
-                    }
-                />
-            </div>
+            <header className="h-14 shrink-0 px-4 border-b border-border/50 flex items-center justify-between gap-4">
+                <div className="flex items-baseline gap-3 min-w-0">
+                    <h1 className="text-base font-semibold tracking-tight text-primary whitespace-nowrap shrink-0">
+                        {t('contextStudio.title', { defaultValue: '语境工坊' })}
+                    </h1>
+                    <p className="hidden md:block text-sm text-secondary truncate">
+                        {t('contextStudio.description', {
+                            defaultValue: '音视频真实语境中的生词、金句与主动回忆训练',
+                        })}
+                    </p>
+                </div>
+                <div className="shrink-0">
+                    <SegmentedControl
+                        size="sm"
+                        value={studioView}
+                        onChange={(val) => {
+                            stopSentencePlaylist();
+                            if (val === 'review') {
+                                setTopicCards(null);
+                                setActiveReviewTopic(null);
+                                setReviewSessionKey((prev) => prev + 1);
+                                setStudioView('review');
+                            } else if (val === 'memory') {
+                                setStudioView('memory');
+                            } else {
+                                setStudioView('workspace');
+                            }
+                        }}
+                        label={t('contextStudio.viewModeLabel', { defaultValue: '工坊视图切换' })}
+                    >
+                        <SegmentedControlItem
+                            value="workspace"
+                            label={t('contextStudio.viewWorkspace', { defaultValue: '语境资产' })}
+                        />
+                        <SegmentedControlItem
+                            value="review"
+                            label={
+                                counts.due > 0
+                                    ? t('contextStudio.viewReviewWithCount', {
+                                          count: counts.due,
+                                          defaultValue: `今日训练 (${counts.due})`,
+                                      })
+                                    : t('contextStudio.viewReview', { defaultValue: '今日训练' })
+                            }
+                        />
+                        <SegmentedControlItem
+                            value="memory"
+                            label={t('contextStudio.viewMemory', { defaultValue: '记忆全景' })}
+                        />
+                    </SegmentedControl>
+                </div>
+            </header>
 
             {/* 主体工作区：三栏工作台 ↔ 今日主动回忆训练 ↔ 记忆全景 */}
-            <div className="flex-1 min-h-0 px-6 pb-5 pt-2 overflow-hidden">
+            <div className="flex-1 min-h-0 p-4 overflow-hidden">
                 {studioView === 'review' ? (
                     loading && !topicCards ? (
                         <ContextStudioListSkeleton ariaLabel={t('contextStudio.loading', { defaultValue: '正在加载语境资产...' })} />
@@ -832,12 +833,12 @@ export default function ContextStudioPage() {
                         </div>
                     </Card>
                 ) : (
-                <Card padding={0} height="100%" className="h-full min-h-0 flex overflow-hidden">
-                    {/* 左栏：唯一资产范围与标签筛选导航 */}
-                    <aside className="w-52 shrink-0 border-r border-border/40 bg-surface/40 p-3 flex flex-col justify-between gap-4 overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full">
-                        <div className="flex flex-col gap-4">
-                        <div className="flex flex-col gap-1">
-                            <span className="px-2.5 pb-1 text-metadata font-medium text-secondary">
+                <Card padding={0} height="100%" className="h-full min-h-0 flex flex-col lg:flex-row overflow-hidden">
+                    {/* 左栏：桌面宽屏为纵向导航，窄窗（< lg）自动收拢为顶部紧凑横向筛选条 */}
+                    <aside className="w-full lg:w-48 xl:w-52 shrink-0 border-b lg:border-b-0 lg:border-r border-border/40 bg-surface/40 px-3 py-2 lg:p-3 flex flex-row lg:flex-col items-center lg:items-stretch justify-between gap-2 lg:gap-4 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto scrollbar-none lg:scrollbar-thin scrollbar-thumb-rounded-full">
+                        <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-2 lg:gap-4 shrink-0">
+                        <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-1 shrink-0">
+                            <span className="hidden lg:block px-2.5 pb-1 text-metadata font-medium text-secondary">
                                 {t('contextStudio.navCategory', { defaultValue: '资产分类' })}
                             </span>
                             <button
@@ -875,10 +876,12 @@ export default function ContextStudioPage() {
                             </button>
                         </div>
 
+                        <div className="h-4 w-px bg-border/50 shrink-0 lg:hidden" aria-hidden="true" />
+
                         {activeFilter === 'sentences' ? (
-                            <div className="flex flex-col gap-2">
-                                <div className="flex flex-col gap-1">
-                                    <span className="px-2.5 pb-1 text-metadata font-medium text-secondary">
+                            <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-2 shrink-0">
+                                <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-1 shrink-0">
+                                    <span className="hidden lg:block px-2.5 pb-1 text-metadata font-medium text-secondary">
                                         {t('contextStudio.navSentenceTags', { defaultValue: '金句标签' })}
                                     </span>
                                     <button
@@ -925,12 +928,12 @@ export default function ContextStudioPage() {
                                 </div>
 
                                 {filteredSentenceCount > 0 && (
-                                    <div className="pt-2 border-t border-border/40 px-1">
+                                    <div className="shrink-0 lg:w-full lg:pt-2 lg:border-t lg:border-border/40 lg:px-1">
                                         <Button
                                             size="sm"
                                             variant={playlistPlaying ? 'destructive' : 'secondary'}
                                             icon={playlistPlaying ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                                            className="w-full justify-center"
+                                            className="shrink-0 lg:w-full justify-center"
                                             label={
                                                 playlistPlaying
                                                     ? t('contextStudio.stopPlaylist', { defaultValue: '停止连播' })
@@ -948,8 +951,8 @@ export default function ContextStudioPage() {
                                 )}
                             </div>
                         ) : (
-                            <div className="flex flex-col gap-1">
-                                <span className="px-2.5 pb-1 text-metadata font-medium text-secondary">
+                            <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-1 shrink-0">
+                                <span className="hidden lg:block px-2.5 pb-1 text-metadata font-medium text-secondary">
                                     {t('contextStudio.navMemory', { defaultValue: '记忆与复习' })}
                                 </span>
                                 <button
@@ -993,46 +996,45 @@ export default function ContextStudioPage() {
                         )}
                         </div>
 
-                        <div className="pt-2 border-t border-border/40 flex flex-col gap-1.5">
+                        <div className="flex flex-row lg:flex-col items-center lg:items-stretch gap-1 lg:gap-0.5 pl-2 lg:pl-0 border-l lg:border-l-0 lg:pt-2.5 lg:border-t border-border/40 shrink-0">
+                            <span className="hidden lg:block px-2.5 pb-1 text-metadata font-medium text-secondary">
+                                {t('contextStudio.wordToolsHeading', { defaultValue: '导入与导出' })}
+                            </span>
                             {activeFilter !== 'sentences' && (
                                 <>
-                                    <span className="px-2 text-metadata font-medium text-secondary">
-                                        {t('contextStudio.wordToolsHeading', { defaultValue: '词表工具 (.xlsx)' })}
-                                    </span>
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                        <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            icon={<Upload className="w-3.5 h-3.5" />}
-                                            label={t('contextStudio.importWords', { defaultValue: '导入' })}
-                                            className="justify-center"
-                                            onClick={() => void handleImportWords()}
-                                        />
-                                        <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            icon={<Download className="w-3.5 h-3.5" />}
-                                            label={t('contextStudio.exportTemplate', { defaultValue: '导出' })}
-                                            className="justify-center"
-                                            onClick={() => void handleExportTemplate()}
-                                        />
-                                    </div>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        icon={<Upload className="w-3.5 h-3.5" />}
+                                        label={t('contextStudio.importWords', { defaultValue: '导入' })}
+                                        className="shrink-0 lg:w-full justify-start"
+                                        onClick={() => void handleImportWords()}
+                                    />
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        icon={<Download className="w-3.5 h-3.5" />}
+                                        label={t('contextStudio.exportTemplate', { defaultValue: '导出' })}
+                                        className="shrink-0 lg:w-full justify-start"
+                                        onClick={() => void handleExportTemplate()}
+                                    />
                                 </>
                             )}
                             <Button
                                 size="sm"
-                                variant="secondary"
+                                variant="ghost"
                                 icon={<Download className="w-3.5 h-3.5" />}
                                 label={t('contextStudio.exportAnki', { defaultValue: '导出 Anki (.tsv)' })}
-                                className="w-full justify-center"
+                                className="shrink-0 lg:w-full justify-start"
                                 isDisabled={filteredItems.length === 0}
                                 onClick={handleExportAnki}
                             />
                         </div>
                     </aside>
 
+                    <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
                     {/* 中栏：搜索 + 按篇来源筛选 + 资产卡片流 */}
-                    <section className="w-80 shrink-0 border-r border-border/40 flex flex-col min-h-0 bg-body/40">
+                    <section className="w-64 lg:w-72 xl:w-80 shrink-0 border-r border-border/40 flex flex-col min-h-0 bg-body/40">
                         <div className="p-3 border-b border-border/40 flex flex-col gap-2 shrink-0 [--text-body-size:var(--text-supporting-size)]">
                             <TextInput
                                 type="search"
@@ -1187,6 +1189,7 @@ export default function ContextStudioPage() {
                             </div>
                         )}
                     </section>
+                    </div>
                 </Card>
                 )}
             </div>

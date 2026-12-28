@@ -16,6 +16,7 @@ import {
     Eye,
     Headphones,
     NotebookPen,
+    Video,
     Volume2,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -615,12 +616,25 @@ export function ReviewSessionCanvas({
         </div>
     );
 
+    const watchVideoHomeButton = (
+        <Button
+            size="md"
+            variant="ghost"
+            icon={<Video className="w-4 h-4" />}
+            label={t('contextStudio.reviewWatchVideoCta', { defaultValue: '回首页看 5 分钟视频' })}
+            onClick={() => {
+                stopActiveAudio();
+                navigate('/');
+            }}
+        />
+    );
+
     if (reviewMode === 'sentences') {
         if (isSentenceCompleted || !currentReviewSentence) {
             const total = sessionSentences.length;
             return (
                 <Card padding={6} height="100%" className="h-full min-h-0 flex flex-col items-center justify-center">
-                    <div className="max-w-md w-full flex flex-col items-center text-center gap-5">
+                    <div className="max-w-md w-full flex flex-col items-center text-center gap-5 animate-in fade-in duration-200 motion-reduce:animate-none">
                         <div className="w-12 h-12 rounded-xl bg-accent-bg/15 text-accent flex items-center justify-center">
                             <CheckCircle2 className="w-6 h-6" />
                         </div>
@@ -666,6 +680,7 @@ export function ReviewSessionCanvas({
                                     setClipReplaySignal(0);
                                 }}
                             />
+                            {watchVideoHomeButton}
                         </div>
                     </div>
                 </Card>
@@ -726,13 +741,16 @@ export function ReviewSessionCanvas({
                     <div className="flex items-center gap-3 shrink-0">
                         {autoPlayToggle}
                         <div className="w-28 h-1.5 rounded-full bg-border/40 overflow-hidden shrink-0">
-                            <div className="h-full bg-accent transition-all duration-300" style={{ width: `${sentenceProgress}%` }} />
+                            <div className="h-full bg-accent transition-all duration-300 motion-reduce:transition-none" style={{ width: `${sentenceProgress}%` }} />
                         </div>
                     </div>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full p-6 flex flex-col items-center justify-center">
-                    <div className="w-full max-w-2xl rounded-xl border border-border/50 bg-surface p-6 shadow-xs flex flex-col gap-5">
+                    <div
+                        key={`sentence-card-${currentReviewSentence.sentenceKey}-${sentenceIndex}`}
+                        className="w-full max-w-2xl rounded-xl border border-border/50 bg-surface p-6 shadow-xs flex flex-col gap-5 animate-in fade-in slide-in-from-right-2 duration-150 motion-reduce:animate-none"
+                    >
                         <div className="flex items-center justify-between gap-2 text-metadata text-secondary border-b border-border/40 pb-3">
                             <span className="inline-flex items-center gap-1.5 truncate">
                                 {isAudio && <Headphones className="w-3.5 h-3.5 shrink-0" />}
@@ -798,7 +816,7 @@ export function ReviewSessionCanvas({
                                 />
                             </div>
                         ) : (
-                            <div className="flex flex-col gap-4">
+                            <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-1 duration-150 motion-reduce:animate-none">
                                 <div className="rounded-lg border border-accent-bg/30 bg-accent-bg/8 p-4 flex flex-col gap-3">
                                     <p className="text-lg font-semibold text-primary leading-relaxed select-text">
                                         {currentReviewSentence.text}
@@ -879,7 +897,7 @@ export function ReviewSessionCanvas({
     if (sessionCards.length === 0) {
         return (
             <Card padding={6} height="100%" className="h-full min-h-0 flex flex-col items-center justify-center">
-                <div className="max-w-md flex flex-col items-center text-center gap-4">
+                <div className="max-w-md flex flex-col items-center text-center gap-4 animate-in fade-in duration-200 motion-reduce:animate-none">
                     <div className="w-12 h-12 rounded-xl bg-success/10 text-success-text flex items-center justify-center">
                         <CheckCircle2 className="w-6 h-6" />
                     </div>
@@ -912,6 +930,7 @@ export function ReviewSessionCanvas({
                             label={t('contextStudio.backToWorkspace', { defaultValue: '返回工作台' })}
                             onClick={onExit}
                         />
+                        {watchVideoHomeButton}
                     </div>
                 </div>
             </Card>
@@ -923,7 +942,7 @@ export function ReviewSessionCanvas({
         const retentionPct = Math.round((recalledCount / total) * 100);
         return (
             <Card padding={6} height="100%" className="h-full min-h-0 flex flex-col items-center justify-center">
-                <div className="max-w-md w-full flex flex-col items-center text-center gap-5">
+                <div className="max-w-md w-full flex flex-col items-center text-center gap-5 animate-in fade-in duration-200 motion-reduce:animate-none">
                     <div className="w-12 h-12 rounded-xl bg-accent-bg/15 text-accent flex items-center justify-center">
                         <CheckCircle2 className="w-6 h-6" />
                     </div>
@@ -995,6 +1014,7 @@ export function ReviewSessionCanvas({
                             label={t('contextStudio.backToWorkspace', { defaultValue: '返回工作台' })}
                             onClick={onExit}
                         />
+                        {watchVideoHomeButton}
                     </div>
                 </div>
             </Card>
@@ -1085,7 +1105,7 @@ export function ReviewSessionCanvas({
                     {autoPlayToggle}
                     <div className="w-28 h-1.5 rounded-full bg-border/40 overflow-hidden">
                         <div
-                            className="h-full bg-accent transition-all duration-300"
+                            className="h-full bg-accent transition-all duration-300 motion-reduce:transition-none"
                             style={{ width: `${progressPercent}%` }}
                         />
                     </div>
@@ -1103,7 +1123,10 @@ export function ReviewSessionCanvas({
             {/* 中央主动回忆闪卡 */}
             <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full p-6 flex flex-col items-center justify-center">
                 <div className="w-full max-w-2xl flex flex-col gap-5">
-                    <div className="rounded-xl border border-border/50 bg-surface p-6 shadow-xs flex flex-col gap-5">
+                    <div
+                        key={`word-card-${currentCard.word}-${currentIndex}`}
+                        className="rounded-xl border border-border/50 bg-surface p-6 shadow-xs flex flex-col gap-5 animate-in fade-in slide-in-from-right-2 duration-150 motion-reduce:animate-none"
+                    >
                         {/* 词头与调度元数据 */}
                         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/40 pb-4">
                             <div className="flex flex-col gap-1.5">
@@ -1209,7 +1232,7 @@ export function ReviewSessionCanvas({
                                         />
                                     </p>
                                     {revealed && primaryContext.contextZh && (
-                                        <p className="text-sm text-secondary leading-relaxed">
+                                        <p className="text-sm text-secondary leading-relaxed animate-in fade-in duration-150 motion-reduce:animate-none">
                                             {primaryContext.contextZh}
                                         </p>
                                     )}
@@ -1275,7 +1298,7 @@ export function ReviewSessionCanvas({
                                 />
                             </div>
                         ) : (
-                            <div className="flex flex-col gap-4">
+                            <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-1 duration-150 motion-reduce:animate-none">
                                 <div className="rounded-lg border border-accent-bg/30 bg-accent-bg/8 p-4 flex flex-col gap-1.5">
                                     <span className="text-metadata font-medium text-accent">
                                         {t('contextStudio.reviewAnswerLabel', { defaultValue: '词义答案' })}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ReviewSessionCanvas } from '@/frontend/features/context-studio/components/ReviewSessionCanvas';
 import type { ReviewCardVO } from '@/common/types/review';
 import type { SavedSentenceVO, WordContextOccurrence } from '@/common/types/contextStudio';
@@ -230,5 +230,62 @@ describe('ReviewSessionCanvas - Video-Clip SRS & Keyboard Speed Review', () => {
             expect(onSentenceRated).toHaveBeenCalledTimes(1);
             expect(screen.getByText('本轮金句表达回忆完成')).toBeDefined();
         });
+    });
+
+    it('待复习清零态与完成态均提供「回首页看 5 分钟视频」轻按钮并导航回首页 /', async () => {
+        function LocationProbe() {
+            const location = useLocation();
+            return <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>;
+        }
+
+        // 1. 待复习清零态（reviewAllClear）
+        const first = render(
+            <MemoryRouter initialEntries={['/context-studio?view=review']}>
+                <LocationProbe />
+                <ReviewSessionCanvas
+                    cards={[]}
+                    allWords={[]}
+                    onRated={vi.fn()}
+                    onOpenWord={vi.fn()}
+                    onExit={vi.fn()}
+                />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('今日待复习已全部清零')).toBeDefined();
+        const allClearHomeBtn = screen.getByRole('button', { name: '回首页看 5 分钟视频' });
+        expect(allClearHomeBtn.getAttribute('data-variant')).toBe('ghost');
+        fireEvent.click(allClearHomeBtn);
+        expect(screen.getByTestId('location-probe').textContent).toBe('/');
+        expect(mockStopActiveAudio).toHaveBeenCalled();
+
+        first.unmount();
+
+        // 2. 本轮单词复习完成态（reviewComplete）
+        mockGetWordContexts.mockResolvedValue([]);
+        render(
+            <MemoryRouter initialEntries={['/context-studio?view=review']}>
+                <LocationProbe />
+                <ReviewSessionCanvas
+                    cards={[makeCard('serendipity', 'n. 机缘巧合')]}
+                    allWords={[]}
+                    onRated={vi.fn()}
+                    onOpenWord={vi.fn()}
+                    onExit={vi.fn()}
+                />
+            </MemoryRouter>,
+        );
+
+        fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+        fireEvent.keyDown(window, { key: '3' });
+
+        await waitFor(() => {
+            expect(screen.getByText('本轮语境复习已完成')).toBeDefined();
+        });
+
+        const completeHomeBtn = screen.getByRole('button', { name: '回首页看 5 分钟视频' });
+        expect(completeHomeBtn.getAttribute('data-variant')).toBe('ghost');
+        fireEvent.click(completeHomeBtn);
+        expect(screen.getByTestId('location-probe').textContent).toBe('/');
     });
 });

@@ -115,7 +115,7 @@
             "quote": "金句名言"
         },
         "tagUncategorized": "未分类",
-        "wordToolsHeading": "词表工具 (.xlsx)",
+        "wordToolsHeading": "导入与导出",
         "filterSourceLabel": "按内容来源筛选",
         "allSourcesOption": "全部来源 ({{count}})",
         "dueCapNotice": "当前列表展示前 {{shown}} 词，共 {{total}} 词可前往「今日训练」",
@@ -150,6 +150,7 @@
         "notePlaceholder": "添加发音、搭配或理解笔记...",
         "exitReview": "退出复习",
         "backToWorkspace": "返回工作台",
+        "reviewWatchVideoCta": "回首页看 5 分钟视频",
         "reviewAllClearTitle": "今日待复习已全部清零",
         "reviewAllClearDesc": "当前没有到期需要巩固的生词，可以在工作台继续浏览词汇或金句。",
         "reviewCompleteTitle": "本轮语境复习已完成",

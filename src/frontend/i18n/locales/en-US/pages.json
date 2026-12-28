@@ -115,7 +115,7 @@
             "quote": "Quote"
         },
         "tagUncategorized": "Uncategorized",
-        "wordToolsHeading": "Vocabulary (.xlsx)",
+        "wordToolsHeading": "Import & Export",
         "filterSourceLabel": "Filter by source",
         "allSourcesOption": "All sources ({{count}})",
         "dueCapNotice": "Showing top {{shown}} due words here; train all {{total}} in Today's Training",
@@ -150,6 +150,7 @@
         "notePlaceholder": "Add notes...",
         "exitReview": "Exit Review",
         "backToWorkspace": "Back to Workspace",
+        "reviewWatchVideoCta": "Watch a 5-min video",
         "reviewAllClearTitle": "All caught up for today",
         "reviewAllClearDesc": "No due words need review right now. Browse your words and sentences in the workspace.",
         "reviewCompleteTitle": "Review session complete",

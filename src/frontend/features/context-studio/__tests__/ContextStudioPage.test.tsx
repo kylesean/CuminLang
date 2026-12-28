@@ -646,4 +646,35 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
         fireEvent.click(screen.getByRole('radio', { name: '今日训练' }));
         expect(await screen.findByText('今日待复习已全部清零')).toBeDefined();
     });
+
+    it('左栏底部呈现语义准确的「导入与导出」轻量 ghost 操作，空列表时禁用导出 Anki', async () => {
+        mockGetVocabulary.mockResolvedValueOnce({ success: true, data: [] });
+        mockGetReviewQueue.mockResolvedValueOnce({
+            items: [],
+            dueCount: 0,
+            nextDueAt: null,
+            stats: { last7Days: { reviewed: 0, retention: null }, last30Days: { reviewed: 0, retention: null } },
+        });
+        mockListSavedSentences.mockResolvedValueOnce([]);
+
+        render(
+            <MemoryRouter>
+                <ContextStudioPage />
+            </MemoryRouter>,
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('导入与导出')).toBeDefined();
+        });
+        expect(screen.queryByText(/\.xlsx/i)).toBeNull();
+
+        const importBtn = screen.getByRole('button', { name: '导入' });
+        const exportBtn = screen.getByRole('button', { name: '导出' });
+        const ankiBtn = screen.getByRole('button', { name: '导出 Anki (.tsv)' });
+
+        expect(importBtn.getAttribute('data-variant')).toBe('ghost');
+        expect(exportBtn.getAttribute('data-variant')).toBe('ghost');
+        expect(ankiBtn.getAttribute('data-variant')).toBe('ghost');
+        expect(ankiBtn).toHaveAttribute('aria-disabled', 'true');
+    });
 });

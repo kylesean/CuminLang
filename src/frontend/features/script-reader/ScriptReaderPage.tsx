@@ -17,7 +17,6 @@ import type {
 import type { Sentence } from '@/common/types/SentenceC';
 import type { WordStatus } from '@/common/types/vocabulary';
 import MediaUtil, { SupportedAudioFormats } from '@/common/utils/MediaUtil';
-import PageHeader from '@/frontend/components/shared/common/PageHeader';
 import useDpTaskCenter from '@/frontend/app/stores/dpTaskStore';
 import { contextStudioApi } from '@/frontend/features/context-studio/contextStudioApi';
 import { useSavedSentences } from '@/frontend/features/context-studio/savedSentencesStore';
@@ -1002,14 +1001,18 @@ export default function ScriptReaderPage() {
     return (
         <div className="flex flex-col h-full w-full overflow-hidden bg-body">
             {/* 顶栏标题 */}
-            <div className="px-6 pt-5 pb-2 shrink-0">
-                <PageHeader
-                    title={t('scriptReader.title', { defaultValue: '精读文稿' })}
-                    description={t('scriptReader.description', {
-                        defaultValue: '书卷排版阅读、词汇难点诊断、AI 精读搭档与双语讲义沉淀',
-                    })}
-                />
-            </div>
+            <header className="h-14 shrink-0 px-4 border-b border-border/50 flex items-center justify-between gap-4">
+                <div className="flex items-baseline gap-3 min-w-0">
+                    <h1 className="text-base font-semibold tracking-tight text-primary whitespace-nowrap shrink-0">
+                        {t('scriptReader.title', { defaultValue: '精读文稿' })}
+                    </h1>
+                    <p className="hidden md:block text-sm text-secondary truncate">
+                        {t('scriptReader.description', {
+                            defaultValue: '书卷排版阅读、词汇难点诊断、AI 精读搭档与双语讲义沉淀',
+                        })}
+                    </p>
+                </div>
+            </header>
 
             {/* 篇目切换与纯音频导入抽屉 */}
             <ScriptDocDrawer
@@ -1027,7 +1030,7 @@ export default function ScriptReaderPage() {
             />
 
             {/* 主工作区：默认两栏（左文阅读 + 右精读案头） */}
-            <div className="flex-1 min-h-0 px-6 pb-5 pt-2 overflow-hidden">
+            <div className="flex-1 min-h-0 p-4 overflow-hidden">
                 <Card padding={0} height="100%" className="h-full min-h-0 flex flex-col overflow-hidden">
                     {activeDoc ? (
                         <>
