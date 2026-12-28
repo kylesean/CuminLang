@@ -12,7 +12,7 @@
  *   修改该内联脚本必须同步更新这里的哈希——`content-security-policy.test.ts` 会对源文件
  *   重新计算并兜底校验，避免构建产物在生产期静默被 CSP 拦截。
  *   `file://` 页面下 `'self'` 按同目录匹配，已经在 Electron 45 上实测通过。
- * - `style-src 'self' 'unsafe-inline'`：framer-motion 与 Astryx 大量使用行内
+ * - `style-src 'self' 'unsafe-inline'`：Astryx 与样式系统使用行内
  *   style 属性（约 20 处），行内 style 属性需要 `'unsafe-inline'`。
  * - `img-src 'self' media: data: blob:`：视频缩略图走 `media://`，图表与占位图用 data: URL。
  * - `font-src 'self' data:`：字体全部随包分发在本地 woff2。

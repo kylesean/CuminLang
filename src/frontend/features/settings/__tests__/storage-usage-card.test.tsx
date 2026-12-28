@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { fireEvent, render, screen, cleanup } from '@testing-library/react';
 import StorageUsageCard from '@/frontend/features/settings/components/StorageUsageCard';
 import type { StorageUsageVO } from '@/common/contracts/storage-usage-vo';
 
@@ -14,15 +14,6 @@ const mockUsage: StorageUsageVO = {
         { category: 'other', bytes: 0 },
     ],
 };
-
-beforeAll(() => {
-    // 模拟 recharts ResponsiveContainer
-    global.ResizeObserver = class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-    };
-});
 
 afterEach(() => {
     cleanup();
@@ -41,7 +32,7 @@ describe('StorageUsageCard', () => {
         expect(screen.getByTestId('storage-usage-skeleton')).toBeInTheDocument();
     });
 
-    it('加载完成并具有用量数据时，展示用量明细', () => {
+    it('加载完成并具有用量数据时，展示用量明细与真实 SVG 环形图', () => {
         render(
             <StorageUsageCard
                 usage={mockUsage}
@@ -54,6 +45,11 @@ describe('StorageUsageCard', () => {
         expect(screen.getByText('100.00 MB')).toBeInTheDocument();
         expect(screen.getByText('60.00 MB')).toBeInTheDocument();
         expect(screen.getByText('60.0%')).toBeInTheDocument();
+
+        const segments = screen.getAllByTestId('usage-donut-segment');
+        expect(segments).toHaveLength(5);
+        fireEvent.mouseEnter(segments[0]);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('60.00 MB');
     });
 
     it('未加载但数据为空 (totalBytes=0) 时，展示空状态提示', () => {

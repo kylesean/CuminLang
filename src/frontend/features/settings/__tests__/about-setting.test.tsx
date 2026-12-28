@@ -62,14 +62,15 @@ describe('AboutSetting', () => {
         expect(screen.getByRole('button', { name: /Check for Updates/ })).toBeDefined();
     });
 
-    it('renders release changelog when a newer version is available', async () => {
+    it('renders release changelog when a newer version is available and opens external links safely', async () => {
         vi.mocked(settingsApi.getAppVersion).mockResolvedValue('0.15.2');
+        vi.mocked(settingsApi.openUrl).mockResolvedValue(undefined);
         vi.mocked(settingsApi.checkUpdate).mockResolvedValue({
             status: 'ok',
             releases: [
                 {
                     version: 'v0.16.0',
-                    content: 'Added new features and bug fixes',
+                    content: '## Highlights\n\n- Added new features and bug fixes\n- See [Release Notes](https://github.com/kylesean/CuminLang/releases/tag/v0.16.0)',
                     url: 'https://github.com/kylesean/CuminLang/releases/tag/v0.16.0',
                 },
             ],
@@ -79,6 +80,12 @@ describe('AboutSetting', () => {
 
         expect(await screen.findByText('Download New Release')).toBeDefined();
         expect(screen.getAllByText(/v0.16.0/).length).toBeGreaterThan(0);
+        expect(screen.getByText('Added new features and bug fixes')).toBeDefined();
+
+        const releaseLink = screen.getByRole('link', { name: 'Release Notes' });
+        expect(releaseLink.getAttribute('rel')).toBe('noopener noreferrer');
+        fireEvent.click(releaseLink);
+        expect(settingsApi.openUrl).toHaveBeenCalledWith('https://github.com/kylesean/CuminLang/releases/tag/v0.16.0');
     });
 
     it('triggers opening local diagnostic logs directory when clicked', async () => {

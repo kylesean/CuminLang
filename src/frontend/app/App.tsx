@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import React, { lazy, Suspense, useEffect, useRef } from 'react';
 import useSetting from '@/frontend/features/settings/settingsStore';
-import { HashRouter, Link as RouterLink, type LinkProps as RouterLinkProps, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Link as RouterLink, type LinkProps as RouterLinkProps, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LinkProvider } from '@astryxdesign/core/Link';
 import TitleBarLayout from '@/frontend/components/layout/TitleBarLayout';
 import AppShellLayout from '@/frontend/components/layout/AppShellLayout';
@@ -10,7 +10,7 @@ import { showNotification } from '@/frontend/components/shared/toasts/notificati
 
 import GlobalShortCut from '@/frontend/components/shared/shortcuts/GlobalShortCut';
 import { NavigationHistoryTracker } from '@/frontend/app/hooks/useAppHistoryNavigation';
-import { WordPopoverHost } from '@/frontend/features/player/components/translatable-line/WordPopoverHost';
+import { useWordPopoverStore } from '@/frontend/features/player/components/translatable-line/wordPopoverStore';
 import Eb from '@/frontend/components/shared/common/Eb';
 import { getOnboardingCompletedVersion } from '@/frontend/features/onboarding/onboardingApi';
 import { backendClient } from '@/frontend/infrastructure/electron/backendClient';
@@ -34,12 +34,13 @@ import {
 } from '@/frontend/app/lib/startup-theme';
 import type { MigrationFailureDetail } from '@/common/contracts/migration-failure';
 import HomePage from '@/frontend/features/file-browser/HomePage';
-import FolderPage from '@/frontend/features/file-browser/FolderPage';
 import { useDesktopLyricsBridge } from '@/frontend/features/desktop-lyrics/useDesktopLyricsBridge';
 import { APP_SHELL_TESTIDS } from '@/common/constants/qa-testids';
 
 const DesktopLyricsPage = lazy(() => import('@/frontend/features/desktop-lyrics/DesktopLyricsPage'));
 
+const FolderPage = lazy(() => import('@/frontend/features/file-browser/FolderPage'));
+const WordPopoverHost = lazy(() => import('@/frontend/features/player/components/translatable-line/WordPopoverHost'));
 const YoutubeImportDialogHost = lazy(() => import('@/frontend/features/youtube-import/YoutubeImportDialogHost'));
 const PlayerPage = lazy(() => import('@/frontend/features/player/PlayerPage'));
 const ContextStudioPage = lazy(() => import('@/frontend/features/context-studio/ContextStudioPage'));
@@ -58,6 +59,33 @@ const MigrationFailureGate = lazy(() => import('@/frontend/features/migration-fa
 
 const UPDATE_CHECK_DELAY_MS = 6000;
 const UPDATE_TOAST_ID = 'update-available';
+const WORD_LOOKUP_ROUTE_PATTERN = /^\/(player|reader|script-reader)(?:\/|$)/;
+
+/**
+ * 仅在进入查词相关路由或显式打开查词浮层后才挂载 WordPopoverHost，
+ * 避免把 Floating UI、词典流与播放器 store 拉进首页首屏包；
+ * 首次激活后保持挂载，确保后续查词与划词交互无懒加载闪断。
+ */
+const LazyWordPopoverHost = () => {
+    const { pathname } = useLocation();
+    const open = useWordPopoverStore((s) => s.open);
+    const shouldActivate = open || WORD_LOOKUP_ROUTE_PATTERN.test(pathname);
+    const [activated, setActivated] = React.useState(shouldActivate);
+
+    if (shouldActivate && !activated) {
+        setActivated(true);
+    }
+
+    if (!activated) {
+        return null;
+    }
+
+    return (
+        <Suspense fallback={null}>
+            <WordPopoverHost />
+        </Suspense>
+    );
+};
 
 /**
  * 将 Astryx LinkProvider 期望的 href/className/children 等属性桥接到 React Router 的 Link。
@@ -354,6 +382,7 @@ export const App = () => {
                         <Suspense fallback={null}>
                             <YoutubeImportDialogHost />
                         </Suspense>
+                        <LazyWordPopoverHost />
                     </LinkProvider>
                 </HashRouter>
                 )}
@@ -366,12 +395,7 @@ export const App = () => {
                     className: 'border border-border/80 bg-body/95 text-primary shadow-lg backdrop-blur-md text-sm font-medium rounded-lg',
                 }}
             />
-            {gate?.kind === 'main' && (
-                <>
-                    <GlobalShortCut />
-                    <WordPopoverHost />
-                </>
-            )}
+            {gate?.kind === 'main' && <GlobalShortCut />}
         </Theme>
     );
 };

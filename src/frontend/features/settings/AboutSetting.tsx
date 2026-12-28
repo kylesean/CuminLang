@@ -20,6 +20,7 @@ import { Divider } from '@astryxdesign/core/Divider';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Lightbox, type LightboxMedia } from '@astryxdesign/core/Lightbox';
+import { Markdown } from '@astryxdesign/core/Markdown';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
@@ -28,7 +29,6 @@ import { Banner } from '@astryxdesign/core/Banner';
 
 import { AUTHOR_SUPPORT_CONTACT } from '@/common/constants/author-support';
 import { BrandLogo } from '@/frontend/components/shared/BrandLogo';
-import Md from '@/frontend/components/shared/markdown/Markdown';
 import { writeTextToClipboard } from '@/frontend/lib/clipboard';
 import { settingsApi } from '@/frontend/features/settings/settingsApi';
 import type { UpdateCheckResult } from '@/common/types/update-check';
@@ -90,13 +90,21 @@ const AboutSetting: React.FC = () => {
 
     const [supportLightboxIndex, setSupportLightboxIndex] = React.useState<number | null>(null);
 
-    const openUrl = async (url: string) => {
+    const openUrl = React.useCallback(async (url: string) => {
         try {
             await settingsApi.openUrl(url);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : String(error));
         }
-    };
+    }, []);
+
+    const handleReleaseLinkClick = React.useCallback((href: string) => {
+        if (href.startsWith('https://') || href.startsWith('http://')) {
+            void openUrl(href);
+        }
+        // 拦截默认导航，防止 Electron 窗口离开应用或打开不受控弹窗
+        return false;
+    }, [openUrl]);
 
     const openLogsFolder = async () => {
         try {
@@ -244,13 +252,18 @@ const AboutSetting: React.FC = () => {
 
                         <Card variant="default" padding={3}>
                             <ScrollableArea label={t('about.update.releaseNotesLabel')} height={192}>
-                                <Md>
+                                <Markdown
+                                    density="compact"
+                                    headingLevelStart={3}
+                                    contentWidth="100%"
+                                    onLinkClick={handleReleaseLinkClick}
+                                >
                                     {(updateResult?.releases ?? []).map((release) => (
                                         codeBlock`
                                         ${release.content}
                                         `
                                     )).join('\n---\n')}
-                                </Md>
+                                </Markdown>
                             </ScrollableArea>
                         </Card>
                     </VStack>

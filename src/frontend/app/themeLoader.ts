@@ -37,6 +37,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-stone/dp-stone.js'),
             import('../../themes/dp-stone/dp-stone.css'),
+            import('../styles/fonts/dp-stone.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpStoneTheme;
     },
@@ -44,6 +46,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-matcha/dp-matcha.js'),
             import('../../themes/dp-matcha/dp-matcha.css'),
+            import('../styles/fonts/dp-matcha.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpMatchaTheme;
     },
@@ -51,6 +55,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-butter/dp-butter.js'),
             import('../../themes/dp-butter/dp-butter.css'),
+            import('../styles/fonts/dp-butter.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpButterTheme;
     },
@@ -58,6 +64,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-chocolate/dp-chocolate.js'),
             import('../../themes/dp-chocolate/dp-chocolate.css'),
+            import('../styles/fonts/dp-chocolate.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpChocolateTheme;
     },
@@ -65,6 +73,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-gothic/dp-gothic.js'),
             import('../../themes/dp-gothic/dp-gothic.css'),
+            import('../styles/fonts/dp-gothic.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpGothicTheme;
     },
@@ -72,6 +82,8 @@ const THEME_LOADERS: Record<Exclude<ThemeSlug, 'dp-neutral'>, () => Promise<Defi
         const [mod] = await Promise.all([
             import('../../themes/dp-y2k/dp-y2k.js'),
             import('../../themes/dp-y2k/dp-y2k.css'),
+            import('../styles/fonts/dp-y2k.css'),
+            import('../styles/fonts/jetbrains-mono.css'),
         ]);
         return mod.dpY2kTheme;
     },

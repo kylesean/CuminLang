@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AppearanceThemeFamily } from '@/common/contracts/appearance-setting-vo';
-import { DARK_ONLY_THEME_SLUGS, THEME_SLUG_BY_FAMILY } from '@/frontend/app/themeFamilies';
+import { DARK_ONLY_THEME_SLUGS, THEME_SLUG_BY_FAMILY } from '@/frontend/app/themeLoader';
 import useSetting from '@/frontend/features/settings/settingsStore';
 
 function subscribeRootThemeClass(callback: () => void): () => void {

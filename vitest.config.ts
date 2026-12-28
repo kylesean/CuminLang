@@ -8,24 +8,48 @@ const enableReactCompiler =
   reactCompilerEnv !== '0' && reactCompilerEnv !== 'false' && reactCompilerEnv !== 'off'
 
 export default defineConfig({
-  plugins: [
-    react(),
-    ...(enableReactCompiler
-      ? [
-          babel({
-            // 仅编译前端代码：后端使用 Inversify 装饰器语法且不含 React 组件，限定到 src/frontend 可避免 Babel 解析报错并省去后端测试的无效转译。
-            include: /[/\\]src[/\\]frontend[/\\].*\.(?:[jt]sx?)(?:$|\?)/,
-            presets: [reactCompilerPreset()],
-          }),
-        ]
-      : []),
-  ],
   test: {
     globals: true,
-    environment: 'jsdom',
-    setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     exclude: ['node_modules', 'dist', '.idea', '.git', '.cache'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          setupFiles: ['./src/test/setup-node.ts'],
+          include: [
+            'src/backend/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
+            'src/common/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
+          ],
+        },
+      },
+      {
+        extends: true,
+        plugins: [
+          react(),
+          ...(enableReactCompiler
+            ? [
+                babel({
+                  // 仅编译前端代码：避免无 React 组件的测试承担额外 Babel 转译开销。
+                  include: /[/\\]src[/\\]frontend[/\\].*\.(?:[jt]sx?)(?:$|\?)/,
+                  presets: [reactCompilerPreset()],
+                }),
+              ]
+            : []),
+        ],
+        test: {
+          name: 'dom',
+          environment: 'jsdom',
+          setupFiles: ['./src/test/setup.ts'],
+          include: [
+            'src/frontend/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
+            'src/mobile/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
+            'src/__tests__/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
+          ],
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}'],

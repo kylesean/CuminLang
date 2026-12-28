@@ -8,7 +8,6 @@ import {
     stopListeningToDpTasks,
 } from '@/frontend/app/stores/dpTaskStore';
 import { syncStatus } from '@/frontend/app/stores/systemStore';
-import { initPlayerDebug } from '@/frontend/features/player/dev/playerDebug';
 import { resolveDevMode } from '@/frontend/lib/devMode';
 
 let cleanupRuntime: (() => void) | null = null;
@@ -77,9 +76,28 @@ export function startRendererRuntime(): () => void {
             cleanups.push(initMouseFocusCleanup());
             startListeningToDpTasks();
             syncStatus();
-            // 开发态判定与播放器调试面：启动时各查一次，后续所有 dev/qa 能力读缓存
-            void resolveDevMode();
-            void initPlayerDebug();
+            // 开发态判定与播放器调试面：启动时查一次并缓存；仅在开发态按需加载 playerDebug，
+            // 避免把 playerStore / 字幕滚动等播放器模块拉进首屏 preload。
+            let disposed = false;
+            cleanups.push(() => {
+                disposed = true;
+            });
+            void resolveDevMode()
+                .then((dev) => {
+                    if (!dev || disposed) {
+                        return;
+                    }
+                    return import('@/frontend/features/player/dev/playerDebug').then(({ initPlayerDebug }) => {
+                        if (!disposed) {
+                            return initPlayerDebug();
+                        }
+                    });
+                })
+                .catch((error) => {
+                    logger.warn('failed to initialize player debug', {
+                        error: error instanceof Error ? error.message : String(error),
+                    });
+                });
         }
     } catch (error) {
         cleanups.reverse().forEach((cleanup) => cleanup());

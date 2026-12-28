@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { cn } from '@/frontend/lib/utils';
 import type { StorageUsageCategory } from '@/common/contracts/storage-usage-vo';
 
@@ -17,6 +16,16 @@ const USAGE_CHART_COLORS: Record<StorageUsageCategory, string> = {
     temp: 'var(--color-border-gray)',
     other: 'var(--color-border-pink)',
 };
+
+const VIEWBOX_SIZE = 176;
+const CENTER = VIEWBOX_SIZE / 2;
+const INNER_RADIUS = 50;
+const OUTER_RADIUS = 78;
+const RING_RADIUS = (INNER_RADIUS + OUTER_RADIUS) / 2;
+const RING_STROKE_WIDTH = OUTER_RADIUS - INNER_RADIUS;
+const HOVER_STROKE_WIDTH = RING_STROKE_WIDTH + 3;
+const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const PADDING_ANGLE_DEG = 2;
 
 /** 环形图的一段用量。 */
 interface UsageSegment {
@@ -38,59 +47,22 @@ export interface StorageUsageDonutChartProps {
     className?: string;
 }
 
-interface UsageTooltipProps {
-    active?: boolean;
-    payload?: ReadonlyArray<{ value?: number | string; name?: string | number }>;
-    totalBytes: number;
-    formatBytes: (bytes: number) => string;
-    labelFor: (category: StorageUsageCategory) => string;
+interface ComputedArc {
+    category: StorageUsageCategory;
+    bytes: number;
+    color: string;
+    dashLength: number;
+    dashOffset: number;
+    midXPercent: number;
+    midYPercent: number;
+    preferBelow: boolean;
 }
-
-/**
- * 环形图悬浮提示：分类名 + 可读大小 + 占比。
- *
- * recharts 会把 active/payload 注入到 content 元素，其余属性沿用调用方传入值。
- */
-const UsageTooltip: React.FC<UsageTooltipProps> = ({
-    active,
-    payload,
-    totalBytes,
-    formatBytes,
-    labelFor,
-}) => {
-    if (!active || !payload?.length) {
-        return null;
-    }
-
-    const item = payload[0];
-    const value = Number(item.value ?? 0);
-    const category = item.name as StorageUsageCategory;
-
-    return (
-        <div
-            className={cn(
-                'min-w-[8rem] rounded-lg border border-border bg-body px-2.5 py-1.5 text-sm shadow-xl',
-            )}
-        >
-            <div className="flex min-w-32 items-center justify-between gap-4 leading-none">
-                <span className="text-secondary">{labelFor(category)}</span>
-                <span className="font-mono font-medium tabular-nums text-primary">
-                    {formatBytes(value)}
-                    {totalBytes > 0 && (
-                        <span className="ml-2 text-secondary">
-                            {((value / totalBytes) * 100).toFixed(1)}%
-                        </span>
-                    )}
-                </span>
-            </div>
-        </div>
-    );
-};
 
 /**
  * 存储用量环形图。
  *
- * 只负责图表本身：尺寸、明细列表与空/加载态由 StorageUsageCard 决定。
+ * 使用原生 SVG 描边圆弧实现，避免在设置页引入整套图表运行时；
+ * 只负责图表本身，尺寸、明细列表与空/加载态由 StorageUsageCard 决定。
  *
  * @param props 组件属性。
  * @returns 环形图 JSX 元素。
@@ -102,46 +74,152 @@ const StorageUsageDonutChart: React.FC<StorageUsageDonutChartProps> = ({
     labelFor,
     className,
 }) => {
+    const [activeCategory, setActiveCategory] = React.useState<StorageUsageCategory | null>(null);
+
+    const arcs = React.useMemo<ComputedArc[]>(() => {
+        const positive = segments.filter((segment) => segment.bytes > 0);
+        const sumBytes = positive.reduce((acc, segment) => acc + segment.bytes, 0);
+        if (positive.length === 0 || sumBytes <= 0) {
+            return [];
+        }
+
+        const singleSegment = positive.length === 1;
+        const baseGapArc = singleSegment ? 0 : (PADDING_ANGLE_DEG / 360) * CIRCUMFERENCE;
+        let cursor = 0;
+
+        return positive.map((segment) => {
+            const rawArc = (segment.bytes / sumBytes) * CIRCUMFERENCE;
+            const gapArc = singleSegment ? 0 : Math.min(baseGapArc, rawArc * 0.4);
+            const dashLength = singleSegment ? CIRCUMFERENCE : Math.max(0.5, rawArc - gapArc);
+            const startArc = cursor + gapArc / 2;
+            const dashOffset = startArc === 0 ? 0 : CIRCUMFERENCE - startArc;
+            const midArc = startArc + dashLength / 2;
+            const midAngleRad = (midArc / CIRCUMFERENCE) * 2 * Math.PI - Math.PI / 2;
+            const midX = CENTER + Math.cos(midAngleRad) * RING_RADIUS;
+            const midY = CENTER + Math.sin(midAngleRad) * RING_RADIUS;
+
+            cursor += rawArc;
+
+            return {
+                category: segment.category,
+                bytes: segment.bytes,
+                color: USAGE_CHART_COLORS[segment.category],
+                dashLength,
+                dashOffset,
+                midXPercent: (midX / VIEWBOX_SIZE) * 100,
+                midYPercent: (midY / VIEWBOX_SIZE) * 100,
+                preferBelow: midY < VIEWBOX_SIZE * 0.35,
+            };
+        });
+    }, [segments]);
+
+    const activeArc = activeCategory
+        ? arcs.find((arc) => arc.category === activeCategory) ?? null
+        : null;
+
+    const svgAriaLabel = React.useMemo(() => {
+        if (arcs.length === 0 || totalBytes <= 0) {
+            return formatBytes(0);
+        }
+        const summary = arcs
+            .map((arc) => {
+                const percent = ((arc.bytes / totalBytes) * 100).toFixed(1);
+                return `${labelFor(arc.category)} ${formatBytes(arc.bytes)} (${percent}%)`;
+            })
+            .join(', ');
+        return `${formatBytes(totalBytes)}: ${summary}`;
+    }, [arcs, formatBytes, labelFor, totalBytes]);
+
     return (
         <div
-            className={cn(
-                'flex justify-center text-sm',
-                '[&_.recharts-layer]:outline-none',
-                '[&_.recharts-sector]:stroke-transparent [&_.recharts-sector]:outline-none',
-                '[&_.recharts-surface]:outline-none',
-                className,
-            )}
+            className={cn('relative flex items-center justify-center text-sm', className)}
+            onMouseLeave={() => setActiveCategory(null)}
         >
-            <ResponsiveContainer>
-                <PieChart>
-                    <Tooltip
-                        cursor={false}
-                        content={
-                            <UsageTooltip
-                                totalBytes={totalBytes}
-                                formatBytes={formatBytes}
-                                labelFor={labelFor}
-                            />
-                        }
+            <svg
+                viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
+                className="h-full w-full overflow-visible"
+                role="img"
+                aria-label={svgAriaLabel}
+            >
+                {arcs.length === 0 ? (
+                    <circle
+                        cx={CENTER}
+                        cy={CENTER}
+                        r={RING_RADIUS}
+                        fill="none"
+                        stroke="var(--color-border)"
+                        strokeOpacity={0.45}
+                        strokeWidth={RING_STROKE_WIDTH}
+                        data-testid="usage-donut-empty"
                     />
-                    <Pie
-                        data={segments}
-                        dataKey="bytes"
-                        nameKey="category"
-                        innerRadius={50}
-                        outerRadius={78}
-                        paddingAngle={2}
-                        strokeWidth={2}
-                    >
-                        {segments.map((segment) => (
-                            <Cell
-                                key={segment.category}
-                                fill={USAGE_CHART_COLORS[segment.category]}
+                ) : (
+                    <g transform={`rotate(-90 ${CENTER} ${CENTER})`}>
+                        {arcs.map((arc) => {
+                            const isHovered = activeCategory === arc.category;
+                            const percentLabel = totalBytes > 0
+                                ? ` (${((arc.bytes / totalBytes) * 100).toFixed(1)}%)`
+                                : '';
+                            return (
+                                <circle
+                                    key={arc.category}
+                                    cx={CENTER}
+                                    cy={CENTER}
+                                    r={RING_RADIUS}
+                                    fill="none"
+                                    stroke={arc.color}
+                                    strokeWidth={isHovered ? HOVER_STROKE_WIDTH : RING_STROKE_WIDTH}
+                                    strokeDasharray={`${arc.dashLength} ${CIRCUMFERENCE - arc.dashLength}`}
+                                    strokeDashoffset={arc.dashOffset}
+                                    opacity={activeCategory && !isHovered ? 0.55 : 1}
+                                    tabIndex={0}
+                                    role="graphics-symbol"
+                                    aria-label={`${labelFor(arc.category)}: ${formatBytes(arc.bytes)}${percentLabel}`}
+                                    data-testid="usage-donut-segment"
+                                    data-category={arc.category}
+                                    className="cursor-pointer outline-none transition-[stroke-width,opacity] duration-150 motion-reduce:transition-none focus-visible:opacity-100"
+                                    onMouseEnter={() => setActiveCategory(arc.category)}
+                                    onMouseLeave={() => setActiveCategory((current) => (current === arc.category ? null : current))}
+                                    onFocus={() => setActiveCategory(arc.category)}
+                                    onBlur={() => setActiveCategory((current) => (current === arc.category ? null : current))}
+                                />
+                            );
+                        })}
+                    </g>
+                )}
+            </svg>
+
+            {activeArc && (
+                <div
+                    role="tooltip"
+                    style={{
+                        left: `${activeArc.midXPercent}%`,
+                        top: `${activeArc.midYPercent}%`,
+                    }}
+                    className={cn(
+                        'pointer-events-none absolute z-20 min-w-[8rem] -translate-x-1/2 whitespace-nowrap rounded-lg border border-border bg-body px-2.5 py-1.5 text-sm shadow-xl',
+                        activeArc.preferBelow ? 'mt-2 translate-y-0' : '-mt-2 -translate-y-full',
+                    )}
+                >
+                    <div className="flex min-w-32 items-center justify-between gap-4 leading-none">
+                        <span className="inline-flex items-center gap-1.5 text-secondary">
+                            <span
+                                aria-hidden="true"
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: activeArc.color }}
                             />
-                        ))}
-                    </Pie>
-                </PieChart>
-            </ResponsiveContainer>
+                            <span>{labelFor(activeArc.category)}</span>
+                        </span>
+                        <span className="font-mono font-medium tabular-nums text-primary">
+                            {formatBytes(activeArc.bytes)}
+                            {totalBytes > 0 && (
+                                <span className="ml-2 text-secondary">
+                                    {((activeArc.bytes / totalBytes) * 100).toFixed(1)}%
+                                </span>
+                            )}
+                        </span>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };

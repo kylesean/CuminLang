@@ -1,41 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import StorageUsageDonutChart from '../components/StorageUsageDonutChart';
-
-/**
- * 用替身替换 recharts 的渲染层，只校验本仓库负责的部分：
- * 分类取色、环形尺寸与 tooltip 内容/主题类。recharts 自身渲染不在本用例范围。
- */
-vi.mock('recharts', async () => {
-    const React = await import('react');
-
-    const ResponsiveContainer = ({ children }: { children: React.ReactNode }) => <>{children}</>;
-    const PieChart = ({ children }: { children: React.ReactNode }) => <svg>{children}</svg>;
-    const Pie = ({ children, ...props }: { children: React.ReactNode } & Record<string, unknown>) => (
-        <g
-            data-testid="usage-pie"
-            data-inner-radius={String(props.innerRadius)}
-            data-outer-radius={String(props.outerRadius)}
-            data-padding-angle={String(props.paddingAngle)}
-        >
-            {children}
-        </g>
-    );
-    const Cell = ({ fill }: { fill?: string }) => <path data-testid="usage-cell" data-fill={fill} />;
-    const Tooltip = ({
-        content,
-    }: {
-        content?: React.ReactElement<{ active?: boolean; payload?: unknown[] }>;
-    }) =>
-        content
-            ? React.cloneElement(content, {
-                  active: true,
-                  payload: [{ value: 1024, name: 'videos' }],
-              })
-            : null;
-
-    return { ResponsiveContainer, PieChart, Pie, Cell, Tooltip };
-});
 
 describe('StorageUsageDonutChart', () => {
     const renderChart = () =>
@@ -44,6 +9,7 @@ describe('StorageUsageDonutChart', () => {
                 segments={[
                     { category: 'videos', bytes: 1024 },
                     { category: 'word_clips', bytes: 512 },
+                    { category: 'other', bytes: 0 },
                 ]}
                 totalBytes={1536}
                 formatBytes={(bytes) => `${bytes} B`}
@@ -51,29 +17,60 @@ describe('StorageUsageDonutChart', () => {
             />,
         );
 
-    it('每个分类继续使用原有的 Astryx 主题 token 取色', () => {
+    it('渲染原生 SVG 环形图并按原有 Astryx 主题 token 为正用量分类着色', () => {
         renderChart();
 
-        const fills = screen.getAllByTestId('usage-cell').map((cell) => cell.getAttribute('data-fill'));
-        expect(fills).toEqual(['var(--color-border-blue)', 'var(--color-border-green)']);
+        const svg = screen.getByRole('img');
+        expect(svg.tagName.toLowerCase()).toBe('svg');
+
+        const segments = screen.getAllByTestId('usage-donut-segment');
+        expect(segments).toHaveLength(2);
+        expect(segments.map((segment) => segment.getAttribute('stroke'))).toEqual([
+            'var(--color-border-blue)',
+            'var(--color-border-green)',
+        ]);
+        expect(segments.map((segment) => segment.getAttribute('data-category'))).toEqual([
+            'videos',
+            'word_clips',
+        ]);
     });
 
-    it('保持环形尺寸与切片间距不变', () => {
-        renderChart();
+    it('无用量数据时渲染空环态轨道', () => {
+        render(
+            <StorageUsageDonutChart
+                segments={[{ category: 'videos', bytes: 0 }]}
+                totalBytes={0}
+                formatBytes={(bytes) => `${bytes} B`}
+                labelFor={(category) => `label-${category}`}
+            />,
+        );
 
-        const pie = screen.getByTestId('usage-pie');
-        expect(pie).toHaveAttribute('data-inner-radius', '50');
-        expect(pie).toHaveAttribute('data-outer-radius', '78');
-        expect(pie).toHaveAttribute('data-padding-angle', '2');
+        expect(screen.getByTestId('usage-donut-empty')).toBeInTheDocument();
+        expect(screen.queryAllByTestId('usage-donut-segment')).toHaveLength(0);
     });
 
-    it('tooltip 使用主题语义类并展示大小与占比', () => {
+    it('悬停与键盘聚焦弧段时展示带语义样式的浮层，离开后隐藏', () => {
         renderChart();
 
-        expect(screen.getByText('label-videos')).toBeInTheDocument();
-        expect(screen.getByText('66.7%')).toBeInTheDocument();
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 
-        const tooltip = screen.getByText('label-videos').parentElement?.parentElement;
+        const [videosSegment, wordClipsSegment] = screen.getAllByTestId('usage-donut-segment');
+        fireEvent.mouseEnter(videosSegment);
+
+        const tooltip = screen.getByRole('tooltip');
         expect(tooltip).toHaveClass('bg-body', 'border-border', 'text-sm');
+        expect(tooltip).toHaveTextContent('label-videos');
+        expect(tooltip).toHaveTextContent('1024 B');
+        expect(tooltip).toHaveTextContent('66.7%');
+
+        fireEvent.mouseLeave(videosSegment);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        fireEvent.focus(wordClipsSegment);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('label-word_clips');
+        expect(screen.getByRole('tooltip')).toHaveTextContent('33.3%');
+
+        fireEvent.blur(wordClipsSegment);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     });
 });
