@@ -1,12 +1,24 @@
-import { inject, injectable } from 'inversify';
+import { inject, injectable, optional } from 'inversify';
 
 import TYPES from '@/backend/ioc/types';
 import type { Word } from '@/backend/infrastructure/db/tables/words';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
+import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import type LearningDataRepository from '@/backend/services/repositories/LearningDataRepository';
+import type WatchHistoryRepository from '@/backend/services/repositories/WatchHistoryRepository';
+import {
+    WatchHistoryProjectType,
+    type WatchHistoryRecord,
+} from '@/backend/services/repositories/WatchHistoryRepository';
 import type SentencePracticeService from '@/backend/services/SentencePracticeService';
 import type { WordMatchService } from '@/backend/services/WordMatchService';
 import type SubtitleService from '@/backend/services/SubtitleService';
+import MediaUtil from '@/common/utils/MediaUtil';
+import type {
+    DailySessionLatestReaderVO,
+    DailySessionPlanVO,
+    DailySessionStuckSentenceVO,
+} from '@/common/contracts/daily-session-plan';
 import {
     isActiveWordStatus,
     type WordEncounterAction,
@@ -25,6 +37,37 @@ import type { ReviewRetentionStats } from '@/common/types/review';
 import { parseLearningDataExport } from '@/common/learning/learningDataSnapshot';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_DAILY_GOAL_MINUTES = 10;
+const STUCK_LOW_SCORE_THRESHOLD = 75;
+const MAX_STUCK_SENTENCES = 3;
+const FREQUENT_REPLAY_MIN_COUNT = 2;
+
+const parseExpectedTextFromDetailJson = (raw: string | null): string => {
+    if (!raw) return '';
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return '';
+        const words: string[] = [];
+        for (const item of parsed) {
+            if (!item || typeof item !== 'object') continue;
+            const entry = item as { expected?: unknown; status?: unknown };
+            if (entry.status !== 'extra' && typeof entry.expected === 'string' && entry.expected.trim()) {
+                words.push(entry.expected.trim());
+            }
+        }
+        return words.join(' ');
+    } catch {
+        return '';
+    }
+};
+
+const parseDailyGoalMinutes = (raw?: string | null): number => {
+    const parsed = Number.parseInt(raw ?? '', 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 180) {
+        return DEFAULT_DAILY_GOAL_MINUTES;
+    }
+    return parsed;
+};
 
 /**
  * 角色扮演轮次里的目标表达以 JSON 文本存储；畸形值不应让整份导出失败。
@@ -66,6 +109,11 @@ export default interface LearningDataService {
     getSessionSummary(params: LearningSessionSummaryParams): Promise<LearningSessionSummaryVO>;
 
     /**
+     * 首页「今日学习主线」聚合：纯 SQLite 统计到期词/金句、待攻克卡壳句与续读入口，零磁盘扫描。
+     */
+    getDailySessionPlan(): Promise<DailySessionPlanVO>;
+
+    /**
      * 构造可移植的学习数据快照。
      */
     buildExport(): Promise<LearningDataExportVO>;
@@ -104,6 +152,8 @@ export class LearningDataServiceImpl implements LearningDataService {
         @inject(TYPES.WordMatchService) private readonly wordMatchService: WordMatchService,
         @inject(TYPES.SubtitleService) private readonly subtitleService: SubtitleService,
         @inject(TYPES.SentencePracticeService) private readonly sentencePracticeService: SentencePracticeService,
+        @optional() @inject(TYPES.SettingsStore) private readonly settingsStore?: SettingsStore,
+        @optional() @inject(TYPES.WatchHistoryRepository) private readonly watchHistoryRepository?: WatchHistoryRepository,
     ) {}
 
     /**
@@ -215,6 +265,264 @@ export class LearningDataServiceImpl implements LearningDataService {
             mastered: mastered.slice(0, 12),
             due: due.slice(0, 12),
             nextDueAt,
+        };
+    }
+
+    public async getDailySessionPlan(): Promise<DailySessionPlanVO> {
+        const now = Date.now();
+        const since30Days = new Date(now - 30 * DAY_MS).toISOString();
+        const goalMinutes = parseDailyGoalMinutes(this.settingsStore?.get('learning.dailyGoalMinutes'));
+
+        const [
+            userWords,
+            reviewCards,
+            savedSentences,
+            practiceRecords,
+            recentEncounters,
+            studyNotes,
+            fileHistory,
+            dirHistory,
+        ] = await Promise.all([
+            this.repository.listUserWords(),
+            this.repository.listReviewCards(),
+            this.repository.listSavedSentences(),
+            this.repository.listSentencePracticeRecords(),
+            this.repository.listEncountersSince(since30Days),
+            this.repository.listSentenceStudyNotes(),
+            this.watchHistoryRepository
+                ? this.watchHistoryRepository.listByProjectTypeOrderedByUpdatedAtDesc(WatchHistoryProjectType.FILE)
+                : Promise.resolve<WatchHistoryRecord[]>([]),
+            this.watchHistoryRepository
+                ? this.watchHistoryRepository.listByProjectTypeOrderedByUpdatedAtDesc(WatchHistoryProjectType.DIRECTORY)
+                : Promise.resolve<WatchHistoryRecord[]>([]),
+        ]);
+
+        const activeLemmas = new Set(
+            userWords
+                .filter((word) => isActiveWordStatus(word.status))
+                .map((word) => word.word.toLowerCase()),
+        );
+        const dueWordCount = reviewCards.filter(
+            (card) => activeLemmas.has(card.word.toLowerCase()) && Date.parse(card.due_at) <= now,
+        ).length;
+
+        const dueSentenceCount = savedSentences.filter(
+            (row) => row.due_at === null || Date.parse(row.due_at) <= now,
+        ).length;
+
+        const allWatchRecords = [...fileHistory, ...dirHistory].sort((left, right) =>
+            right.updated_at.localeCompare(left.updated_at),
+        );
+        const watchTitleById = new Map<string, string>();
+        for (const record of allWatchRecords) {
+            if (!watchTitleById.has(record.id)) {
+                watchTitleById.set(record.id, MediaUtil.formatDisplayTitle(record.file_name));
+            }
+        }
+
+        const savedByKey = new Map<string, (typeof savedSentences)[number]>();
+        const videoByFileHash = new Map<string, { videoId: string; videoTitle: string }>();
+        for (const row of savedSentences) {
+            const key = `${row.file_hash}:${row.sentence_index}`;
+            savedByKey.set(key, row);
+            if (row.file_hash && row.video_id && !videoByFileHash.has(row.file_hash)) {
+                videoByFileHash.set(row.file_hash, {
+                    videoId: row.video_id,
+                    videoTitle: row.video_title || watchTitleById.get(row.video_id) || '',
+                });
+            }
+        }
+
+        const studyNoteByKey = new Map<string, (typeof studyNotes)[number]>();
+        for (const note of studyNotes) {
+            const key = `${note.file_hash}:${note.sentence_index}`;
+            studyNoteByKey.set(key, note);
+            if (note.file_hash && note.video_id && !videoByFileHash.has(note.file_hash)) {
+                videoByFileHash.set(note.file_hash, {
+                    videoId: note.video_id,
+                    videoTitle: watchTitleById.get(note.video_id) || '',
+                });
+            }
+        }
+
+        const encounterMetaByKey = new Map<string, { videoId: string; text: string }>();
+        for (const encounter of recentEncounters) {
+            if (encounter.file_hash && encounter.video_id && !videoByFileHash.has(encounter.file_hash)) {
+                videoByFileHash.set(encounter.file_hash, {
+                    videoId: encounter.video_id,
+                    videoTitle: watchTitleById.get(encounter.video_id) || '',
+                });
+            }
+            if (encounter.file_hash && encounter.sentence_index !== null && encounter.video_id) {
+                const key = `${encounter.file_hash}:${encounter.sentence_index}`;
+                const prev = encounterMetaByKey.get(key);
+                const candidateText = encounter.context?.trim() ?? '';
+                if (!prev || (!prev.text && candidateText)) {
+                    encounterMetaByKey.set(key, {
+                        videoId: encounter.video_id,
+                        text: candidateText || prev?.text || '',
+                    });
+                }
+            }
+        }
+
+        const stuckSentences: DailySessionStuckSentenceVO[] = [];
+        const addedKeys = new Set<string>();
+
+        const pushStuck = (item: DailySessionStuckSentenceVO): void => {
+            if (stuckSentences.length >= MAX_STUCK_SENTENCES) return;
+            const dedupeKey = `${item.videoId}:${item.sentenceIndex}`;
+            if (!item.videoId || !item.text.trim() || addedKeys.has(dedupeKey)) return;
+            addedKeys.add(dedupeKey);
+            stuckSentences.push(item);
+        };
+
+        // 1. 近期跟读/听写低分（每句仅看最近一次成绩，避免已经攻克的高分句反复出现）
+        const latestPracticeBySentence = new Map<string, (typeof practiceRecords)[number]>();
+        for (const record of practiceRecords) {
+            const key = `${record.file_hash}:${record.sentence_index}`;
+            const prev = latestPracticeBySentence.get(key);
+            if (!prev || record.created_at > prev.created_at || (record.created_at === prev.created_at && record.id > prev.id)) {
+                latestPracticeBySentence.set(key, record);
+            }
+        }
+        const lowScoreCandidates = Array.from(latestPracticeBySentence.values())
+            .filter((record) => record.score < STUCK_LOW_SCORE_THRESHOLD)
+            .sort((left, right) => (
+                left.score !== right.score
+                    ? left.score - right.score
+                    : right.created_at.localeCompare(left.created_at)
+            ));
+        for (const record of lowScoreCandidates) {
+            if (stuckSentences.length >= MAX_STUCK_SENTENCES) break;
+            const key = `${record.file_hash}:${record.sentence_index}`;
+            const saved = savedByKey.get(key);
+            const note = studyNoteByKey.get(key);
+            const encounterMeta = encounterMetaByKey.get(key);
+            const fallbackVideo = videoByFileHash.get(record.file_hash);
+            const videoId = saved?.video_id ?? note?.video_id ?? encounterMeta?.videoId ?? fallbackVideo?.videoId ?? '';
+            if (!videoId) continue;
+            const videoTitle = watchTitleById.get(videoId) || saved?.video_title || fallbackVideo?.videoTitle || '';
+            const text = (
+                saved?.text
+                || note?.original_text
+                || encounterMeta?.text
+                || parseExpectedTextFromDetailJson(record.detail_json)
+                || record.transcript
+                || ''
+            ).trim();
+            pushStuck({
+                videoId,
+                videoTitle,
+                sentenceIndex: record.sentence_index,
+                text,
+                reason: 'low_score',
+                score: Math.round(record.score),
+            });
+        }
+
+        // 2. 回退：收藏金句中标记为发音攻克（tag = 'pronunciation'）的句子
+        if (stuckSentences.length < MAX_STUCK_SENTENCES) {
+            const pronunciationTagged = savedSentences
+                .filter((row) => row.tag === 'pronunciation')
+                .slice()
+                .sort((left, right) => right.updated_at.localeCompare(left.updated_at));
+            for (const row of pronunciationTagged) {
+                if (stuckSentences.length >= MAX_STUCK_SENTENCES) break;
+                pushStuck({
+                    videoId: row.video_id,
+                    videoTitle: watchTitleById.get(row.video_id) || row.video_title || '',
+                    sentenceIndex: row.sentence_index,
+                    text: row.text.trim(),
+                    reason: 'pronunciation_tag',
+                });
+            }
+        }
+
+        // 3. 回退：近 30 天内高频回放/查词（replay / lookup >= 2 次）的句子
+        if (stuckSentences.length < MAX_STUCK_SENTENCES) {
+            const replayAgg = new Map<string, {
+                videoId: string;
+                sentenceIndex: number;
+                count: number;
+                text: string;
+                latestAt: string;
+            }>();
+            for (const encounter of recentEncounters) {
+                if (
+                    (encounter.action !== 'replay' && encounter.action !== 'lookup')
+                    || !encounter.video_id
+                    || encounter.sentence_index === null
+                ) {
+                    continue;
+                }
+                const key = `${encounter.video_id}:${encounter.sentence_index}`;
+                const existing = replayAgg.get(key);
+                const contextText = encounter.context?.trim() ?? '';
+                if (existing) {
+                    existing.count += 1;
+                    if (!existing.text && contextText) {
+                        existing.text = contextText;
+                    }
+                    if (encounter.created_at > existing.latestAt) {
+                        existing.latestAt = encounter.created_at;
+                    }
+                } else {
+                    replayAgg.set(key, {
+                        videoId: encounter.video_id,
+                        sentenceIndex: encounter.sentence_index,
+                        count: 1,
+                        text: contextText,
+                        latestAt: encounter.created_at,
+                    });
+                }
+            }
+            const frequentCandidates = Array.from(replayAgg.values())
+                .filter((item) => item.count >= FREQUENT_REPLAY_MIN_COUNT && item.text.length > 0)
+                .sort((left, right) => (
+                    right.count !== left.count
+                        ? right.count - left.count
+                        : right.latestAt.localeCompare(left.latestAt)
+                ));
+            for (const item of frequentCandidates) {
+                if (stuckSentences.length >= MAX_STUCK_SENTENCES) break;
+                pushStuck({
+                    videoId: item.videoId,
+                    videoTitle: watchTitleById.get(item.videoId) || '',
+                    sentenceIndex: item.sentenceIndex,
+                    text: item.text,
+                    reason: 'frequent_replay',
+                });
+            }
+        }
+
+        let latestReader: DailySessionLatestReaderVO | null = null;
+        const latestSubtitledWatch = allWatchRecords.find(
+            (record) => Boolean(record.srt_file && MediaUtil.isSubtitle(record.srt_file)),
+        );
+        if (latestSubtitledWatch) {
+            latestReader = {
+                videoId: latestSubtitledWatch.id,
+                title: MediaUtil.formatDisplayTitle(latestSubtitledWatch.file_name),
+            };
+        } else if (savedSentences.length > 0) {
+            const latestSaved = savedSentences
+                .slice()
+                .sort((left, right) => right.updated_at.localeCompare(left.updated_at))[0];
+            if (latestSaved) {
+                latestReader = {
+                    videoId: latestSaved.video_id,
+                    title: watchTitleById.get(latestSaved.video_id) || latestSaved.video_title || latestSaved.video_id,
+                };
+            }
+        }
+
+        return {
+            goalMinutes,
+            dueWordCount,
+            dueSentenceCount,
+            stuckSentences,
+            latestReader,
         };
     }
 

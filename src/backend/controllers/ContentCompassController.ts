@@ -11,6 +11,7 @@ import {
     type ContentCompassEventParams,
     type ContentCompassListParams,
     type ContentCompassStatsParams,
+    type VideoComprehensionBatchParams,
 } from '@/common/types/contentCompass';
 
 /**
@@ -41,6 +42,13 @@ export default class ContentCompassController implements Controller {
         return this.contentCompassService.getAttribution(params);
     }
 
+    /**
+     * 批量异步估算视频前置 i+1 可理解度徽标。
+     */
+    public async getVideoComprehension(params: VideoComprehensionBatchParams) {
+        return this.contentCompassService.estimateVideosComprehension(params.videoIds);
+    }
+
     registerRoutes(): void {
         registerRoute('content-compass/list', (params) => this.list(params), {
             schema: z.object({
@@ -65,6 +73,11 @@ export default class ContentCompassController implements Controller {
         registerRoute('content-compass/attribution', (params) => this.getAttribution(params), {
             schema: z.object({
                 days: z.number().int().min(1).max(90).optional(),
+            }),
+        });
+        registerRoute('content-compass/video-comprehension', (params) => this.getVideoComprehension(params), {
+            schema: z.object({
+                videoIds: z.array(z.string().min(1)).max(24),
             }),
         });
     }

@@ -49,6 +49,13 @@ export default class LearningDataController implements Controller {
     }
 
     /**
+     * 首页今日学习主线聚合视图（纯 SQLite，零磁盘扫描）。
+     */
+    public async getDailySessionPlan() {
+        return this.learningDataService.getDailySessionPlan();
+    }
+
+    /**
      * 生成当前播放会话的学习复盘。
      */
     public async getRecap(params: LearningRecapParams) {
@@ -288,5 +295,6 @@ export default class LearningDataController implements Controller {
                 windowDays: z.union([z.literal(7), z.literal(30)]).optional(),
             }),
         });
+        registerRoute('learning-data/daily-session-plan', () => this.getDailySessionPlan());
     }
 }

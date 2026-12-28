@@ -11,6 +11,7 @@ import type {
 } from '@/common/types/learningRecap';
 import type { MemoryMapParams } from '@/common/types/memoryMap';
 import type { LearningMetricsParams, LearningMetricsVO } from '@/common/types/learningMetrics';
+import type { DailySessionPlanVO } from '@/common/contracts/daily-session-plan';
 
 /**
  * 学习数据与播放会话摘要接口。
@@ -81,6 +82,12 @@ export const learningDataApi = {
      */
     getMetrics: (params: LearningMetricsParams = {}): Promise<LearningMetricsVO> =>
         backendClient.call('learning-data/metrics', params),
+
+    /**
+     * 首页「今日学习主线」聚合视图（纯 SQLite，零磁盘扫描）。
+     */
+    getDailySessionPlan: (): Promise<DailySessionPlanVO> =>
+        backendClient.call('learning-data/daily-session-plan'),
 
     /**
      * 打开保存对话框并导出学习数据 JSON。

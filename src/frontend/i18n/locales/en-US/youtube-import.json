@@ -36,7 +36,12 @@
         "copyFailed": "Couldn't copy the link. Copy it manually.",
         "noSubtitle": "No subtitles found; generate AI subtitles in the player",
         "completed": "Completed",
-        "inProgress": "In progress"
+        "inProgress": "In progress",
+        "comprehensionSweetSpot": "{{percent}}% · Sweet spot",
+        "comprehensionHigh": "{{percent}}% · Easy",
+        "comprehensionMedium": "{{percent}}% · Just right",
+        "comprehensionLow": "{{percent}}% · Challenging",
+        "estimatedUnknownWords": "~{{count}} new words"
     },
     "stages": {
         "queued": "Waiting for another download…",

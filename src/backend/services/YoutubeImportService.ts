@@ -4,6 +4,7 @@ import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
 import { concurrency, ConcurrencyCancelledError } from '@/backend/utils/concurrency';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
+import type ContentCompassService from '@/backend/services/ContentCompassService';
 import type DpTaskService from '@/backend/services/DpTaskService';
 import type SubtitleGenerationService from '@/backend/services/SubtitleGenerationService';
 import type WatchHistoryService from '@/backend/services/WatchHistoryService';
@@ -19,6 +20,7 @@ import { DpTaskState } from '@/common/contracts/dp-task';
 import MediaUtil from '@/common/utils/MediaUtil';
 import { parseYoutubeVideoId } from '@/common/utils/youtubeUrl';
 import { pickPreferredEnglishSubtitle } from '@/common/utils/subtitle/preferred-track';
+import type { VideoComprehensionBadgeVO } from '@/common/types/contentCompass';
 import type {
     YoutubeImportMode,
     YoutubeImportSettingDetailVO,
@@ -137,6 +139,8 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
         @inject(TYPES.RendererGateway) rendererGateway: RendererGateway,
         @optional() @inject(TYPES.SubtitleGenerationService)
         private readonly subtitleGenerationService?: SubtitleGenerationService,
+        @optional() @inject(TYPES.ContentCompassService)
+        private readonly contentCompassService?: ContentCompassService,
     ) {
         this.binaryInstaller = new ModelArchiveInstaller(
             {
@@ -394,10 +398,25 @@ export class YoutubeImportServiceImpl implements YoutubeImportService {
                 mismatchSuspected: false,
             });
         }
+        let comprehensionPreview: VideoComprehensionBadgeVO | undefined;
+        if (englishSrt && this.contentCompassService) {
+            try {
+                const badge = await this.contentCompassService.estimateSubtitleComprehension(englishSrt);
+                if (badge) {
+                    comprehensionPreview = badge;
+                }
+            } catch (error) {
+                this.logger.warn('youtube import comprehension preview skipped', {
+                    videoPath,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
         return {
             videoId,
             fileName: path.basename(videoPath),
             attachedSrtFileName: englishSrt ? path.basename(englishSrt) : null,
+            ...(comprehensionPreview ? { comprehensionPreview } : {}),
         };
     }
 

@@ -3,6 +3,7 @@ import type {
     ContentCompassEventParams,
     ContentCompassListParams,
     ContentCompassStatsParams,
+    VideoComprehensionBadgeVO,
 } from '@/common/types/contentCompass';
 
 /**
@@ -23,4 +24,10 @@ export const contentCompassApi = {
      */
     getAttribution: (params: { days?: number } = {}) =>
         backendClient.call('content-compass/attribution', params),
+
+    /**
+     * 批量异步估算视频前置 i+1 可理解度徽标（单批最多 24 个）。
+     */
+    getVideoComprehension: (videoIds: string[]): Promise<Record<string, VideoComprehensionBadgeVO>> =>
+        backendClient.call('content-compass/video-comprehension', { videoIds }),
 };

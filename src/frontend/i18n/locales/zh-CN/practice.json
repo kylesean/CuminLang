@@ -89,7 +89,17 @@
         "prosodyTitle": "原声 DTW 韵律对比",
         "prosodyMetrics": "贴合 {{prosody}}% · 停顿 {{pause}}% · 重音 {{energy}}%",
         "phonemeIssuesTitle": "音素定位建议",
-        "phonemeGopMissingNote": "当前为词级评分；下载音素模型可开启音素级纠错"
+        "phonemeGopMissingNote": "当前为词级评分；下载音素模型可开启音素级纠错",
+        "phonemeCoachTitle": "发音私教 · 口腔动作指导",
+        "coachCompareAction": "对比原声/录音",
+        "phonemeStatusError": "偏音",
+        "phonemeStatusWeak": "偏弱"
+    },
+    "connectedSpeech": {
+        "linking": "辅元连读：前词尾辅音自然滑向后词首元音",
+        "elision": "同辅音叠合 / 失去爆破：保留口型轻停后只发一次音",
+        "assimilation": "腭化同化：相邻音自然融合（如 {{ipa}}）",
+        "weakForm": "弱读功能词：自然语流中常轻读为 {{ipa}}"
     },
     "rhythm": {
         "title": "节奏与重读",

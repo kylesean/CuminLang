@@ -302,5 +302,24 @@
             "cancelled": "任务取消",
             "failed": "任务失败"
         }
+    },
+    "dailySession": {
+        "title": "今日 {{minutes}} 分钟学习主线",
+        "subtitle": "按顺位一步开练，5 秒进入状态",
+        "startPrimary": "开始今日学习",
+        "continueReaderCta": "继续精读",
+        "stepReviewTitle": "原声闪卡复习",
+        "stepReviewDue": "{{words}} 词 · {{sentences}} 金句待复习",
+        "stepReviewDueTotal": "共 {{count}} 项到期",
+        "stepReviewClear": "今日待复习已清空",
+        "stepContinueTitle": "续看上次视频",
+        "stepContinueProgress": "已看 {{percent}}%",
+        "stepContinueStart": "从头开始播放",
+        "stepContinueEmpty": "暂无最近播放记录",
+        "stepStuckTitle": "卡壳句跟读",
+        "stepStuckEmpty": "暂无待攻克卡壳句",
+        "reasonLowScore": "上次得分 {{score}}",
+        "reasonPronunciationTag": "发音收藏句",
+        "reasonFrequentReplay": "高频回放句"
     }
 }

@@ -664,4 +664,49 @@ My grandmother baked a lemon cake in the kitchen.
             vi.useRealTimers();
         }
     });
+
+    it('批量估算视频前置 i+1 可理解度徽标，跳过无字幕视频并复用 5 秒词表与抽样缓存', async () => {
+        harness = await buildHarness();
+        await writeMedia(harness.directory, 'lesson-a.mp4', SRT_DUE);
+        await fs.writeFile(path.join(harness.directory, 'no-sub.mp4'), 'video');
+        await insertHistory(harness.memoryDb, [
+            {
+                id: 'vid-a',
+                basePath: harness.directory,
+                fileName: 'lesson-a.mp4',
+                updatedAt: '2026-07-01T00:00:00.000Z',
+            },
+            {
+                id: 'vid-no-sub',
+                basePath: harness.directory,
+                fileName: 'no-sub.mp4',
+                updatedAt: '2026-07-01T00:00:00.000Z',
+            },
+        ]);
+
+        const readSpy = vi.spyOn(harness.fileSystemGateway, 'readTextFile');
+        try {
+            const first = await harness.service.estimateVideosComprehension(['vid-a', 'vid-no-sub', 'vid-a']);
+            expect(Object.keys(first)).toEqual(['vid-a']);
+            expect(first['vid-a'].comprehension).toBeGreaterThan(0.5);
+            expect(first['vid-a'].comprehension).toBeLessThanOrEqual(1);
+            expect(['high', 'medium', 'low']).toContain(first['vid-a'].comprehensionBand);
+            expect(typeof first['vid-a'].estimatedUnknownCount).toBe('number');
+            expect(typeof first['vid-a'].isSweetSpot).toBe('boolean');
+            expect(readSpy).toHaveBeenCalledTimes(1);
+
+            // 二次批量查询应命中 sampleStatCache，不重复读盘
+            const second = await harness.service.estimateVideosComprehension(['vid-a']);
+            expect(second['vid-a']).toEqual(first['vid-a']);
+            expect(readSpy).toHaveBeenCalledTimes(1);
+
+            // 直接基于单个字幕文件估算（YouTube 导入完成态复用）
+            const preview = await harness.service.estimateSubtitleComprehension(
+                path.join(harness.directory, 'lesson-a.srt'),
+            );
+            expect(preview).toEqual(first['vid-a']);
+        } finally {
+            readSpy.mockRestore();
+        }
+    });
 });

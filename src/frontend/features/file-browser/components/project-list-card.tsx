@@ -11,6 +11,7 @@ import TimeUtil from '@/common/utils/TimeUtil';
 import { ContextMenu } from '@astryxdesign/core/ContextMenu';
 import UrlUtil from '@/common/utils/UrlUtil';
 import type WatchHistoryVO from '@/common/types/WatchHistoryVO';
+import type { VideoComprehensionBadgeVO } from '@/common/types/contentCompass';
 import PathUtil from '@/common/utils/PathUtil';
 import MediaUtil from '@/common/utils/MediaUtil';
 import MusicCard from '@/frontend/features/file-browser/components/music-card';
@@ -26,10 +27,12 @@ const logger = getRendererLogger('ProjectListCard');
 const ProjectListCard = ({
     video,
     className,
+    comprehensionBadge,
     onSelected
 }: {
     video: WatchHistoryVO;
     className?: string;
+    comprehensionBadge?: VideoComprehensionBadgeVO;
     onSelected: () => void;
 }) => {
     // 1. 检测是否是 mp3
@@ -161,6 +164,43 @@ const ProjectListCard = ({
                                 <Film className="w-8 h-8 stroke-1" />
                             </div>
                         )}
+
+                        {!video.isFolder && comprehensionBadge && (() => {
+                            const percent = Math.round(comprehensionBadge.comprehension * 100);
+                            const badgeLabel = comprehensionBadge.isSweetSpot
+                                ? i18n.t('compass:badgeSweetSpot', {
+                                    percent,
+                                    defaultValue: `${percent}% · 黄金精听`,
+                                })
+                                : comprehensionBadge.comprehensionBand === 'high'
+                                    ? i18n.t('compass:badgeHigh', {
+                                        percent,
+                                        defaultValue: `${percent}% · 轻松`,
+                                    })
+                                    : comprehensionBadge.comprehensionBand === 'low'
+                                        ? i18n.t('compass:badgeLow', {
+                                            percent,
+                                            defaultValue: `${percent}% · 偏难`,
+                                        })
+                                        : i18n.t('compass:badgeMedium', {
+                                            percent,
+                                            defaultValue: `${percent}% · 刚好`,
+                                        });
+                            const badgeTitle = i18n.t('compass:badgeUnknownTooltip', {
+                                percent,
+                                count: comprehensionBadge.estimatedUnknownCount,
+                                defaultValue: `约 ${percent}% 熟悉 · 估算约 ${comprehensionBadge.estimatedUnknownCount} 个待学生词`,
+                            });
+                            return (
+                                <span
+                                    data-testid="video-comprehension-badge"
+                                    title={badgeTitle}
+                                    className="absolute bottom-2.5 left-2.5 z-10 rounded-lg bg-media-bg/75 px-2 py-0.5 text-metadata font-medium text-media-fg/95 backdrop-blur-md shadow-2xs"
+                                >
+                                    {badgeLabel}
+                                </span>
+                            );
+                        })()}
 
                         {(showDuration || video.isFolder) && (
                             <div className="absolute bottom-2.5 right-2.5 text-media-fg/95 bg-media-bg/75 backdrop-blur-md rounded-lg px-2 py-0.5 text-metadata font-medium flex items-center gap-1 shadow-2xs">

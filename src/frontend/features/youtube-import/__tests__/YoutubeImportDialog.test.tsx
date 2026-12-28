@@ -217,4 +217,45 @@ describe('YoutubeImportDialog 与 YoutubeImportTaskRow', () => {
             expect(screen.queryByRole('button', { name: /Check Proxy|检查代理/i })).toBeNull();
         },
     );
+
+    it('导入完成态携带 comprehensionPreview 时直接渲染 i+1 可理解度徽标与生词估算', () => {
+        const doneTask: DpTask = {
+            id: 51,
+            status: DpTaskState.DONE,
+            progress: null,
+            progressMeta: { code: 'done' },
+            result: JSON.stringify({
+                videoId: 'vid-yt-51',
+                fileName: 'Demo [dQw4w9WgXcQ].mp4',
+                attachedSrtFileName: 'Demo [dQw4w9WgXcQ].en.srt',
+                comprehensionPreview: {
+                    comprehension: 0.91,
+                    comprehensionBand: 'high',
+                    estimatedUnknownCount: 12,
+                    isSweetSpot: true,
+                },
+            }),
+            created_at: '',
+            updated_at: '',
+        };
+        useDpTaskCenter.setState({ tasks: new Map([[51, doneTask]]) });
+
+        render(
+            <MemoryRouter>
+                <YoutubeImportTaskRow
+                    entry={{
+                        taskId: 51,
+                        url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                        videoId: 'dQw4w9WgXcQ',
+                        mode: 'video',
+                        createdAt: Date.now(),
+                    }}
+                />
+            </MemoryRouter>,
+        );
+
+        const badge = screen.getByTestId('youtube-import-comprehension-badge');
+        expect(badge.textContent).toContain('91%');
+        expect(badge.textContent).toContain('12');
+    });
 });

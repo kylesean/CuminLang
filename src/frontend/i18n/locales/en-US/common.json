@@ -302,5 +302,24 @@
             "cancelled": "Cancelled",
             "failed": "Failed"
         }
+    },
+    "dailySession": {
+        "title": "Today's {{minutes}}-min study plan",
+        "subtitle": "Follow the sequence to jump straight in",
+        "startPrimary": "Start today's study",
+        "continueReaderCta": "Continue reading",
+        "stepReviewTitle": "Audio flashcard review",
+        "stepReviewDue": "{{words}} words · {{sentences}} lines due",
+        "stepReviewDueTotal": "{{count}} items due",
+        "stepReviewClear": "All caught up for today",
+        "stepContinueTitle": "Continue last video",
+        "stepContinueProgress": "{{percent}}% watched",
+        "stepContinueStart": "Start from beginning",
+        "stepContinueEmpty": "No recent video yet",
+        "stepStuckTitle": "Shadowing drill",
+        "stepStuckEmpty": "No stuck lines yet",
+        "reasonLowScore": "Last score {{score}}",
+        "reasonPronunciationTag": "Pronunciation focus",
+        "reasonFrequentReplay": "Replayed often"
     }
 }

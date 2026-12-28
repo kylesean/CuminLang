@@ -36,7 +36,12 @@
         "copyFailed": "复制失败，请手动复制。",
         "noSubtitle": "未找到字幕，可在播放页用 AI 字幕生成",
         "completed": "已完成",
-        "inProgress": "进行中"
+        "inProgress": "进行中",
+        "comprehensionSweetSpot": "{{percent}}% · 黄金精听",
+        "comprehensionHigh": "{{percent}}% · 轻松",
+        "comprehensionMedium": "{{percent}}% · 刚好",
+        "comprehensionLow": "{{percent}}% · 偏难",
+        "estimatedUnknownWords": "估算约 {{count}} 个生词"
     },
     "stages": {
         "queued": "等待其他下载完成…",

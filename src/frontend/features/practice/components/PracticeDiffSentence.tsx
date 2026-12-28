@@ -2,10 +2,16 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SentencePracticeResultVO, SentencePracticeWordResult } from '@/common/contracts/sentence-practice';
 import {
+    analyzeConnectedSpeech,
+    type ConnectedSpeechLink,
+    type WeakFormHint,
+} from '@/common/utils/practice/connectedSpeech';
+import {
     parsePracticePromptTokens,
     type PracticeWordSlot,
 } from '@/common/utils/practice/practicePromptTokens';
 import { normalizePracticeTokens } from '@/common/utils/practice/pronunciationScoring';
+import useSetting from '@/frontend/features/settings/settingsStore';
 import { cn } from '@/frontend/lib/utils';
 import Word from '@/frontend/features/player/components/translatable-line/word';
 import type { PracticeUnit } from '../practiceUnit';
@@ -54,8 +60,37 @@ function summarizeSlotAlignment(
  */
 export default function PracticeDiffSentence({ unit, result, className }: PracticeDiffSentenceProps) {
     const { t } = useTranslation('practice');
+    const connectedSpeechHints = useSetting(
+        (s) => (s.values.get('pronunciation.connectedSpeechHints') ?? 'true') === 'true',
+    );
 
     const tokens = useMemo(() => parsePracticePromptTokens(unit.text), [unit.text]);
+
+    const { linkAfterSlot, weakFormBySlot } = useMemo(() => {
+        if (!connectedSpeechHints) {
+            return {
+                linkAfterSlot: new Map<number, ConnectedSpeechLink>(),
+                weakFormBySlot: new Map<number, WeakFormHint>(),
+            };
+        }
+        const wordSlots = tokens.filter((tok): tok is PracticeWordSlot => tok.kind === 'word');
+        const rhythmWords = result?.rhythm?.words ?? [];
+        const analysis = analyzeConnectedSpeech(
+            wordSlots.map((slot, index) => ({
+                text: slot.text,
+                phonetic: rhythmWords[index]?.phonetic ?? undefined,
+            })),
+        );
+        const links = new Map<number, ConnectedSpeechLink>();
+        for (const link of analysis.links) {
+            links.set(link.fromIndex, link);
+        }
+        const weaks = new Map<number, WeakFormHint>();
+        for (const weak of analysis.weakForms) {
+            weaks.set(weak.wordIndex, weak);
+        }
+        return { linkAfterSlot: links, weakFormBySlot: weaks };
+    }, [connectedSpeechHints, result?.rhythm?.words, tokens]);
 
     const lemmaMap = useMemo(() => {
         const map = new Map<string, string>();
@@ -93,6 +128,39 @@ export default function PracticeDiffSentence({ unit, result, className }: Practi
             <div className="text-lg leading-relaxed font-medium text-primary select-text">
                 {tokens.map((token, idx) => {
                     if (token.kind === 'gap') {
+                        const prevToken = tokens[idx - 1];
+                        const nextToken = tokens[idx + 1];
+                        const link = connectedSpeechHints
+                            && prevToken?.kind === 'word'
+                            && nextToken?.kind === 'word'
+                            ? linkAfterSlot.get(prevToken.slotIndex)
+                            : undefined;
+                        if (link) {
+                            const tooltip = link.kind === 'assimilation'
+                                ? t('connectedSpeech.assimilation', {
+                                    ipa: link.hintIpa ?? '/tʃ/',
+                                    defaultValue: `腭化同化：相邻音自然融合（如 ${link.hintIpa ?? '/tʃ/'}）`,
+                                })
+                                : link.kind === 'elision'
+                                    ? t('connectedSpeech.elision', {
+                                        defaultValue: '同辅音叠合 / 失去爆破：保留口型轻停后只发一次音',
+                                    })
+                                    : t('connectedSpeech.linking', {
+                                        defaultValue: '辅元连读：前词尾辅音自然滑向后词首元音',
+                                    });
+                            return (
+                                <span
+                                    key={`gap-${idx}`}
+                                    data-testid="connected-speech-link"
+                                    data-link-kind={link.kind}
+                                    title={tooltip}
+                                    aria-label={tooltip}
+                                    className="mx-0.5 inline-block select-none text-sm font-normal text-accent/80"
+                                >
+                                    ‿
+                                </span>
+                            );
+                        }
                         return <span key={`gap-${idx}`}>{token.text}</span>;
                     }
                     if (token.kind === 'punctuation') {
@@ -107,9 +175,21 @@ export default function PracticeDiffSentence({ unit, result, className }: Practi
                     const status = alignment?.status ?? 'match';
                     const tokenKey = `${unit.key}:diff:${token.slotIndex}`;
                     const lemma = lemmaMap.get(token.normalized) ?? lemmaMap.get(token.text.toLowerCase());
+                    const weakForm = connectedSpeechHints ? weakFormBySlot.get(token.slotIndex) : undefined;
+                    const weakTooltip = weakForm
+                        ? t('connectedSpeech.weakForm', {
+                            ipa: weakForm.weakIpa,
+                            defaultValue: `弱读功能词：自然语流中常轻读为 ${weakForm.weakIpa}`,
+                        })
+                        : undefined;
 
                     return (
-                        <span key={tokenKey} className="inline-flex items-baseline gap-1">
+                        <span
+                            key={tokenKey}
+                            className="inline-flex items-baseline gap-1"
+                            title={weakTooltip}
+                            data-weak-form={weakForm?.weakIpa}
+                        >
                             <Word
                                 word={token.text}
                                 original={token.text}
@@ -123,7 +203,10 @@ export default function PracticeDiffSentence({ unit, result, className }: Practi
                                 classNames={{
                                     word: cn(
                                         'px-0.5 rounded transition-colors cursor-pointer',
-                                        status === 'match' && 'text-primary',
+                                        // 弱读视觉仅作用于未出错的匹配词，严格不影响错词/漏词高亮可读性
+                                        status === 'match' && (weakForm
+                                            ? 'text-secondary decoration-dotted underline decoration-border underline-offset-4'
+                                            : 'text-primary'),
                                         status === 'sub' && 'bg-warning-muted/70 text-warning-text underline decoration-warning/60 underline-offset-4',
                                         status === 'missing' && 'bg-error/10 text-error-text underline decoration-dashed decoration-error underline-offset-4',
                                     ),

@@ -12,6 +12,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
+import { cn } from '@/frontend/lib/utils';
 import { showNotification } from '@/frontend/components/shared/toasts/notification';
 import useDpTaskCenter from '@/frontend/app/stores/dpTaskStore';
 import { DpTaskState } from '@/common/contracts/dp-task';
@@ -279,10 +280,58 @@ const YoutubeImportTaskRow = ({ entry }: YoutubeImportTaskRowProps) => {
                     )}
 
                     {isDone && result && (
-                        <Text type="supporting" color="secondary" maxLines={1}>
-                            {result.fileName}
-                            {result.attachedSrtFileName ? '' : ` · ${t('dialog.noSubtitle')}`}
-                        </Text>
+                        <VStack gap={1}>
+                            <Text type="supporting" color="secondary" maxLines={1}>
+                                {result.fileName}
+                                {result.attachedSrtFileName ? '' : ` · ${t('dialog.noSubtitle')}`}
+                            </Text>
+                            {result.comprehensionPreview && (() => {
+                                const preview = result.comprehensionPreview;
+                                const percent = Math.round(preview.comprehension * 100);
+                                const badgeText = preview.isSweetSpot
+                                    ? t('dialog.comprehensionSweetSpot', {
+                                        percent,
+                                        defaultValue: `${percent}% · 黄金精听`,
+                                    })
+                                    : preview.comprehensionBand === 'high'
+                                        ? t('dialog.comprehensionHigh', {
+                                            percent,
+                                            defaultValue: `${percent}% · 轻松`,
+                                        })
+                                        : preview.comprehensionBand === 'low'
+                                            ? t('dialog.comprehensionLow', {
+                                                percent,
+                                                defaultValue: `${percent}% · 偏难`,
+                                            })
+                                            : t('dialog.comprehensionMedium', {
+                                                percent,
+                                                defaultValue: `${percent}% · 刚好`,
+                                            });
+                                const badgeClass = preview.isSweetSpot
+                                    ? 'bg-success/15 text-success-text'
+                                    : preview.comprehensionBand === 'high'
+                                        ? 'bg-muted text-secondary'
+                                        : preview.comprehensionBand === 'low'
+                                            ? 'bg-warning-muted text-warning-text'
+                                            : 'bg-accent-muted text-accent';
+                                return (
+                                    <div
+                                        data-testid="youtube-import-comprehension-badge"
+                                        className="flex flex-wrap items-center gap-2 text-metadata"
+                                    >
+                                        <span className={cn('rounded-md px-2 py-0.5 font-medium', badgeClass)}>
+                                            {badgeText}
+                                        </span>
+                                        <span className="text-secondary">
+                                            {t('dialog.estimatedUnknownWords', {
+                                                count: preview.estimatedUnknownCount,
+                                                defaultValue: `估算约 ${preview.estimatedUnknownCount} 个生词`,
+                                            })}
+                                        </span>
+                                    </div>
+                                );
+                            })()}
+                        </VStack>
                     )}
                 </VStack>
             </HStack>

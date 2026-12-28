@@ -25,8 +25,11 @@ import type { PracticeUnit } from '../practiceUnit';
 import usePracticePanel, { type ShadowingStyle } from '../practiceStore';
 import { resolveVadLimits, usePracticeRecorder, type RecordedAudioArtifact } from '../usePracticeRecorder';
 import { BeatShadowingView } from './BeatShadowingView';
+import PhonemeCoachCard from './PhonemeCoachCard';
 import PracticeDiffSentence from './PracticeDiffSentence';
 import { RhythmFeedback } from './RhythmFeedback';
+import useSetting from '@/frontend/features/settings/settingsStore';
+import { buildPhonemeCoachTips } from '@/common/utils/practice/phonemeCoach';
 
 export { RhythmFeedback } from './RhythmFeedback';
 
@@ -90,10 +93,11 @@ function RecordShadowingView({
     onStopExternalAudio,
     onRegisterStopAudio,
 }: Omit<ShadowingStudioProps, 'style'>) {
-    const { t } = useTranslation('practice');
+    const { t, i18n } = useTranslation('practice');
     const navigate = useNavigate();
     const autoRecordFlow = usePracticePanel((s) => s.autoRecordFlow);
     const setAutoRecordFlow = usePracticePanel((s) => s.setAutoRecordFlow);
+    const coachLevel = useSetting((s) => s.values.get('pronunciation.coachLevel') ?? 'phoneme');
 
     const [localRecording, setLocalRecording] = useState<LocalRecordingSnapshot | null>(null);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -681,7 +685,21 @@ function RecordShadowingView({
             )}
 
             {result && (() => {
-                // 只针对 ASR 已匹配到的目标词给出明显偏音（error）提示，避免把错词/漏词的强制对齐噪音展示成音素纠错
+                if (coachLevel === 'phoneme') {
+                    const tips = buildPhonemeCoachTips(result.words, i18n?.language, 4);
+                    if (tips.length === 0) return null;
+                    return (
+                        <PhonemeCoachCard
+                            tips={tips}
+                            canCompareAudio={Boolean(playableMineUrl)}
+                            isComparing={abPhase !== 'idle'}
+                            disabled={recorderBusy}
+                            onCompareAudio={triggerABContrast}
+                        />
+                    );
+                }
+
+                // 基础模式仅针对 ASR 已匹配到的目标词给出明显偏音（error）摘要芯片
                 const weakWords = result.words.filter(
                     (w) => w.status === 'match' && w.phonemes && w.phonemes.some((p) => p.status === 'error'),
                 );

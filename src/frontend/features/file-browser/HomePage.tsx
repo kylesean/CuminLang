@@ -32,10 +32,12 @@ import FileSelector, { FileAction } from '@/frontend/features/file-browser/compo
 import { getRendererLogger } from '@/frontend/log/simple-logger';
 import { fileBrowserApi } from '@/frontend/features/file-browser/fileBrowserApi';
 import YoutubeImportButton from '@/frontend/features/youtube-import/YoutubeImportButton';
-import { DailyStudyPulse } from '@/frontend/features/file-browser/components/DailyStudyPulse';
+import { DailyStudySessionCard } from '@/frontend/features/file-browser/components/DailyStudySessionCard';
 import YoutubeImportHero from '@/frontend/features/youtube-import/YoutubeImportHero';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
 import ContentCompassSection from '@/frontend/features/content-compass/ContentCompassSection';
+import { contentCompassApi } from '@/frontend/features/content-compass/contentCompassApi';
+import type { VideoComprehensionBadgeVO } from '@/common/types/contentCompass';
 import { useReviewDockStore } from '@/frontend/features/player/components/learning-toolbar/reviewDockStore';
 
 const logger = getRendererLogger('HomePage');
@@ -147,6 +149,21 @@ const HomePage = () => {
     const [num, setNum] = React.useState(4);
     // 从第四个开始截取num个
     const rest = vps?.slice(3, num + 3);
+    const visibleRecentVideoIds = React.useMemo(
+        () => (vps ?? []).slice(0, 3).filter((video) => !video.isFolder).map((video) => video.id),
+        [vps],
+    );
+    const visibleRecentKey = visibleRecentVideoIds.join(',');
+    const { data: comprehensionBadges } = useSWR<Record<string, VideoComprehensionBadgeVO>>(
+        visibleRecentKey ? ['content-compass/video-comprehension', visibleRecentKey] : null,
+        () => (typeof contentCompassApi?.getVideoComprehension === 'function'
+            ? contentCompassApi.getVideoComprehension(visibleRecentVideoIds)
+            : Promise.resolve<Record<string, VideoComprehensionBadgeVO>>({})),
+        {
+            revalidateOnFocus: false,
+            shouldRetryOnError: false,
+        },
+    );
 
     useEffect(() => {
         void fileBrowserApi.changeWindowSize('home').catch((error) => {
@@ -252,7 +269,11 @@ const HomePage = () => {
                                 </HStack>
                             </Card>
 
-                            <DailyStudyPulse />
+                            <DailyStudySessionCard
+                                latestVideo={vps?.[0]}
+                                onOpenVideo={(videoId) => { void handleClickById(videoId); }}
+                                onOpenFolder={handleOpenFolder}
+                            />
 
                             {/* 最近观看区 */}
                             <VStack gap={3} width="100%">
@@ -282,6 +303,7 @@ const HomePage = () => {
                                                 v.isFolder ? handleOpenFolder(v.basePath) : handleClickById(v.id)
                                             )}
                                             video={v}
+                                            comprehensionBadge={comprehensionBadges?.[v.id]}
                                         />
                                     ))}
                                 </Grid>
@@ -325,9 +347,13 @@ const HomePage = () => {
                             )}
                         </VStack>
                     ) : (
-                        /* 无播放历史时的专属初始场景：保留学习脉冲与 YouTube 优先动线，并提供零等待示范片段体验 */
+                        /* 无播放历史时的专属初始场景：保留学习主线与 YouTube 优先动线，并提供零等待示范片段体验 */
                         <VStack gap={4} width="100%" className="h-full">
-                            <DailyStudyPulse />
+                            <DailyStudySessionCard
+                                latestVideo={null}
+                                onOpenVideo={(videoId) => { void handleClickById(videoId); }}
+                                onOpenFolder={handleOpenFolder}
+                            />
                             <Center height="100%" minHeight={420}>
                                 <VStack gap={4} hAlign="center" width="100%" maxWidth={560}>
                                     <YoutubeImportHero />

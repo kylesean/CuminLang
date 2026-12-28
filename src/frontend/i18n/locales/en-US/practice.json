@@ -89,7 +89,17 @@
         "prosodyTitle": "Original DTW prosody match",
         "prosodyMetrics": "Match {{prosody}}% · Pauses {{pause}}% · Stress {{energy}}%",
         "phonemeIssuesTitle": "Phoneme focus",
-        "phonemeGopMissingNote": "Word-level scoring active; download the phoneme model for phoneme-level feedback"
+        "phonemeGopMissingNote": "Word-level scoring active; download the phoneme model for phoneme-level feedback",
+        "phonemeCoachTitle": "Pronunciation coach",
+        "coachCompareAction": "Compare A/B",
+        "phonemeStatusError": "Error",
+        "phonemeStatusWeak": "Weak"
+    },
+    "connectedSpeech": {
+        "linking": "C+V linking: glide the final consonant smoothly into the next vowel",
+        "elision": "Elision / gemination: hold the stop briefly and release once",
+        "assimilation": "Palatal assimilation: adjacent sounds blend naturally (like {{ipa}})",
+        "weakForm": "Weak form: commonly reduced to {{ipa}} in natural speech"
     },
     "rhythm": {
         "title": "Rhythm & stress",

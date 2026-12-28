@@ -11,5 +11,10 @@
     "reasonNext": "难度适中，适合现在接着看",
     "open": "打开 {{name}}",
     "dismiss": "不感兴趣",
-    "reviewDue": "复习这 {{count}} 个到期词"
+    "reviewDue": "复习这 {{count}} 个到期词",
+    "badgeSweetSpot": "{{percent}}% · 黄金精听",
+    "badgeHigh": "{{percent}}% · 轻松",
+    "badgeMedium": "{{percent}}% · 刚好",
+    "badgeLow": "{{percent}}% · 偏难",
+    "badgeUnknownTooltip": "约 {{percent}}% 熟悉 · 估算约 {{count}} 个待学生词"
 }

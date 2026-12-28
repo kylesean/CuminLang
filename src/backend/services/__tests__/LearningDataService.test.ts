@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 
 import LearningDataRepositoryImpl from '@/backend/infrastructure/db/repositories/LearningDataRepositoryImpl';
+import WatchHistoryRepositoryImpl from '@/backend/infrastructure/db/repositories/WatchHistoryRepositoryImpl';
 import WordsRepositoryImpl from '@/backend/infrastructure/db/repositories/WordsRepositoryImpl';
+import { WatchHistoryProjectType } from '@/backend/services/repositories/WatchHistoryRepository';
+import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
 import { productionPracticeRecord } from '@/backend/infrastructure/db/tables/productionPracticeRecord';
 import { recommendationEvent } from '@/backend/infrastructure/db/tables/recommendationEvent';
 import { reviewCard } from '@/backend/infrastructure/db/tables/reviewCard';
@@ -879,5 +882,172 @@ describe('LearningDataService 导出与清除', () => {
             rolePlayTurnsDeleted: 0,
             wordsReset: 0,
         });
+    });
+});
+
+describe('LearningDataService 每日学习主线', () => {
+    let memoryDb: MemoryDb | null = null;
+
+    afterEach(() => {
+        memoryDb?.close();
+        memoryDb = null;
+    });
+
+    it('聚合目标时长、到期词/金句、三级卡壳句回退与最新精读入口', async () => {
+        memoryDb = createMemoryDb();
+        const repository = new LearningDataRepositoryImpl(memoryDb.db);
+        const watchHistoryRepo = new WatchHistoryRepositoryImpl(memoryDb.db);
+        const settingsStore = {
+            get: (key: string) => (key === 'learning.dailyGoalMinutes' ? '15' : undefined),
+        } as unknown as SettingsStore;
+        const service = new LearningDataServiceImpl(
+            repository,
+            new FileSystemGatewayImpl(),
+            { invalidateVocabularyCache: vi.fn() } as never,
+            { invalidateVocabularyAnalysisCache: vi.fn() } as never,
+            { removeRecordings: vi.fn(async () => undefined) } as never,
+            settingsStore,
+            watchHistoryRepo,
+        );
+
+        const now = Date.now();
+        const past = new Date(now - HOUR_MS).toISOString();
+        const future = new Date(now + 3 * DAY_MS).toISOString();
+
+        await watchHistoryRepo.insert({
+            id: 'vid-1',
+            base_path: '/videos',
+            file_name: 'Stanford_Talk.mp4',
+            project_type: WatchHistoryProjectType.FILE,
+            current_position: 42,
+            srt_file: '/videos/Stanford_Talk.srt',
+            updated_at: past,
+        });
+
+        await seedWords(memoryDb, [
+            { word: 'resilient', translate: '有韧性的', status: 'learning', source: 'manual' },
+            { word: 'mastered', translate: '已掌握', status: 'known', source: 'manual' },
+        ]);
+        seedCards(memoryDb, [
+            { word: 'resilient', dueAt: past },
+            { word: 'mastered', dueAt: past },
+        ]);
+
+        // 2 条金句：1 条未排期（立即可练 + pronunciation 标签），1 条未到期
+        await memoryDb.db.insert(savedSentence).values([
+            {
+                sentence_key: 'hash-1:4',
+                video_id: 'vid-1',
+                video_title: 'Stanford Talk',
+                file_hash: 'hash-1',
+                sentence_index: 4,
+                text: 'Thoughtful habits compound over time.',
+                tag: 'pronunciation',
+                due_at: null,
+                created_at: past,
+                updated_at: past,
+            },
+            {
+                sentence_key: 'hash-1:9',
+                video_id: 'vid-1',
+                video_title: 'Stanford Talk',
+                file_hash: 'hash-1',
+                sentence_index: 9,
+                text: 'Not due yet.',
+                tag: 'general',
+                due_at: future,
+                created_at: past,
+                updated_at: past,
+            },
+        ]);
+
+        // 句子 2：近期低分 55（入选 low_score）；句子 3：先 50 后 88 已攻克（不应入选）
+        await memoryDb.db.insert(sentencePracticeRecord).values([
+            {
+                file_hash: 'hash-1',
+                sentence_index: 2,
+                mode: 'shadowing',
+                score: 55,
+                transcript: 'we need to keep going',
+                detail_json: JSON.stringify([
+                    { expected: 'We', heard: 'we', status: 'match' },
+                    { expected: 'need', heard: 'need', status: 'match' },
+                    { expected: 'to', heard: 'to', status: 'match' },
+                    { expected: 'keep', heard: 'keep', status: 'match' },
+                    { expected: 'going', heard: 'going', status: 'match' },
+                ]),
+                created_at: past,
+            },
+            {
+                file_hash: 'hash-1',
+                sentence_index: 3,
+                mode: 'shadowing',
+                score: 50,
+                transcript: 'old low score',
+                created_at: new Date(now - 2 * HOUR_MS).toISOString(),
+            },
+            {
+                file_hash: 'hash-1',
+                sentence_index: 3,
+                mode: 'shadowing',
+                score: 88,
+                transcript: 'already passed',
+                created_at: past,
+            },
+        ]);
+
+        // 句子 6：高频回放/查词（2 次，入选 frequent_replay）
+        await memoryDb.db.insert(wordEncounter).values([
+            {
+                word: 'subtle',
+                lemma: 'subtle',
+                action: 'replay',
+                video_id: 'vid-1',
+                file_hash: 'hash-1',
+                sentence_index: 6,
+                context: 'Notice the subtle shift in tone.',
+                created_at: past,
+            },
+            {
+                word: 'shift',
+                lemma: 'shift',
+                action: 'lookup',
+                video_id: 'vid-1',
+                file_hash: 'hash-1',
+                sentence_index: 6,
+                context: 'Notice the subtle shift in tone.',
+                created_at: past,
+            },
+        ]);
+
+        const plan = await service.getDailySessionPlan();
+        expect(plan.goalMinutes).toBe(15);
+        expect(plan.dueWordCount).toBe(1);
+        expect(plan.dueSentenceCount).toBe(1);
+        expect(plan.latestReader).toEqual({ videoId: 'vid-1', title: 'Stanford_Talk' });
+        expect(plan.stuckSentences).toEqual([
+            {
+                videoId: 'vid-1',
+                videoTitle: 'Stanford_Talk',
+                sentenceIndex: 2,
+                text: 'We need to keep going',
+                reason: 'low_score',
+                score: 55,
+            },
+            {
+                videoId: 'vid-1',
+                videoTitle: 'Stanford_Talk',
+                sentenceIndex: 4,
+                text: 'Thoughtful habits compound over time.',
+                reason: 'pronunciation_tag',
+            },
+            {
+                videoId: 'vid-1',
+                videoTitle: 'Stanford_Talk',
+                sentenceIndex: 6,
+                text: 'Notice the subtle shift in tone.',
+                reason: 'frequent_replay',
+            },
+        ]);
     });
 });

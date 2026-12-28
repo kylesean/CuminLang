@@ -52,6 +52,7 @@ import type {
     ContentCompassStatsParams,
     ContentCompassStatsVO,
     ContentCompassVO,
+    VideoComprehensionBadgeVO,
 } from '@/common/types/contentCompass';
 import type {
     ComprehensionDifficulty,
@@ -87,6 +88,10 @@ const YIELD_LINE_INTERVAL = 50;
 const MAX_REASON_WORDS = 4;
 const DEFAULT_STATS_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_VIDEO_COMPREHENSION_BATCH = 24;
+const USER_WORD_MAP_CACHE_TTL_MS = 5_000;
+const SWEET_SPOT_MIN = 0.75;
+const SWEET_SPOT_MAX = 0.95;
 const CLAUSE_PATTERN = /[,;:—–]|\b(?:because|although|though|while|whereas|unless|if|which|whose)\b/gi;
 
 function setLruEntry<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
@@ -152,6 +157,16 @@ export default interface ContentCompassService {
      * 只读本地事件与复习结果，不宣称因果，只给出可解释的断点位置。
      */
     getAttribution(params?: { days?: number }): Promise<AttributionVO>;
+
+    /**
+     * 批量轻量估算视频前置 i+1 可理解度徽标（30 句均匀抽样 + 缓存，单批最多 24 个）。
+     */
+    estimateVideosComprehension(videoIds: string[]): Promise<Record<string, VideoComprehensionBadgeVO>>;
+
+    /**
+     * 基于单个字幕文件做 30 句均匀抽样可理解度估算（供 YouTube 导入完成态零额外请求复用）。
+     */
+    estimateSubtitleComprehension(subtitlePath: string): Promise<VideoComprehensionBadgeVO | null>;
 }
 
 interface CandidateRecord {
@@ -171,6 +186,12 @@ interface SubtitleAnalysis {
     contentLemmas: Set<string>;
     normalizedFrequency: Map<string, number>;
     sentences: AnalyzedSentence[];
+}
+
+interface SampledSubtitleComprehension {
+    sentences: AnalyzedSentence[];
+    totalUsableLines: number;
+    totalContentLemmas?: number;
 }
 
 /**
@@ -201,6 +222,12 @@ export class ContentCompassServiceImpl implements ContentCompassService {
         mtimeMs: number;
         analysis: SubtitleAnalysis;
     }>();
+    private readonly sampleStatCache = new Map<string, {
+        size: number;
+        mtimeMs: number;
+        sample: SampledSubtitleComprehension;
+    }>();
+    private userWordMapCache: { map: Map<string, Word>; expiresAt: number } | null = null;
     private readonly dictionaryCache = new Map<string, ComprehensionDifficulty>();
     private readonly directorySubtitleCache = new Map<string, { paths: string[]; expiresAt: number }>();
     private readonly directorySubtitleInFlight = new Map<string, Promise<string[]>>();
@@ -412,6 +439,201 @@ export class ContentCompassServiceImpl implements ContentCompassService {
 
     public async getAttribution(params: { days?: number } = {}): Promise<AttributionVO> {
         return buildAttribution(await this.loadAttributionRecords(params.days));
+    }
+
+    public async estimateVideosComprehension(
+        videoIds: string[],
+    ): Promise<Record<string, VideoComprehensionBadgeVO>> {
+        const uniqueIds = Array.from(
+            new Set(videoIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+        ).slice(0, MAX_VIDEO_COMPREHENSION_BATCH);
+        if (uniqueIds.length === 0) {
+            return {};
+        }
+        const userWordMap = await this.getUserWordMap();
+        const entries = await mapWithConcurrency(
+            uniqueIds,
+            CANDIDATE_CONCURRENCY,
+            async (videoId): Promise<readonly [string, VideoComprehensionBadgeVO] | null> => {
+                try {
+                    const record = await this.watchHistoryRepository.findById(videoId);
+                    if (!record || !MediaUtil.isMedia(record.file_name)) {
+                        return null;
+                    }
+                    const videoPath = path.join(record.base_path, record.file_name);
+                    const subtitlePath = await this.resolveSubtitlePath(record, videoPath);
+                    if (!subtitlePath) {
+                        return null;
+                    }
+                    const sample = await this.analyzeSubtitleSample(subtitlePath);
+                    if (!sample || sample.sentences.length === 0) {
+                        return null;
+                    }
+                    return [videoId, this.buildComprehensionBadge(sample, userWordMap)] as const;
+                } catch (error) {
+                    this.logger.warn('video comprehension badge skipped', {
+                        videoId,
+                        error: this.errorMessage(error),
+                    });
+                    return null;
+                }
+            },
+        );
+        const result: Record<string, VideoComprehensionBadgeVO> = {};
+        for (const entry of entries) {
+            if (entry) {
+                result[entry[0]] = entry[1];
+            }
+        }
+        return result;
+    }
+
+    public async estimateSubtitleComprehension(
+        subtitlePath: string,
+    ): Promise<VideoComprehensionBadgeVO | null> {
+        if (!subtitlePath) {
+            return null;
+        }
+        const sample = await this.analyzeSubtitleSample(subtitlePath);
+        if (!sample || sample.sentences.length === 0) {
+            return null;
+        }
+        const userWordMap = await this.getUserWordMap();
+        return this.buildComprehensionBadge(sample, userWordMap);
+    }
+
+    private async getUserWordMap(): Promise<Map<string, Word>> {
+        const now = Date.now();
+        if (this.userWordMapCache && now < this.userWordMapCache.expiresAt) {
+            return this.userWordMapCache.map;
+        }
+        const userWords = await this.learningDataRepository.listUserWords();
+        const map = new Map(userWords.map((word) => [word.word.toLowerCase(), word]));
+        this.userWordMapCache = { map, expiresAt: now + USER_WORD_MAP_CACHE_TTL_MS };
+        return map;
+    }
+
+    /**
+     * 仅对均匀抽样的 30 句运行分词与词典难度估算，优先命中完整分析或抽样缓存。
+     */
+    private async analyzeSubtitleSample(subtitlePath: string): Promise<SampledSubtitleComprehension | null> {
+        const statMeta = await this.readSubtitleStat(subtitlePath);
+        if (statMeta) {
+            if (statMeta.size <= 0 || statMeta.size > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
+            const fullCached = this.statAnalysisCache.get(subtitlePath);
+            if (fullCached && fullCached.size === statMeta.size && fullCached.mtimeMs === statMeta.mtimeMs) {
+                setLruEntry(this.statAnalysisCache, subtitlePath, fullCached, MAX_ANALYSIS_CACHE_ENTRIES);
+                return {
+                    sentences: fullCached.analysis.sentences,
+                    totalUsableLines: fullCached.analysis.sentences.length,
+                    totalContentLemmas: fullCached.analysis.contentLemmas.size,
+                };
+            }
+            const sampleCached = this.sampleStatCache.get(subtitlePath);
+            if (sampleCached && sampleCached.size === statMeta.size && sampleCached.mtimeMs === statMeta.mtimeMs) {
+                setLruEntry(this.sampleStatCache, subtitlePath, sampleCached, MAX_ANALYSIS_CACHE_ENTRIES);
+                return sampleCached.sample;
+            }
+        } else {
+            const fileSize = await this.fileSystemGateway.getFileSize(subtitlePath);
+            if (fileSize <= 0 || fileSize > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
+        }
+
+        const content = await this.fileSystemGateway.readTextFile(subtitlePath);
+        const lines = MediaUtil.isAss(subtitlePath) ? parseAss(content) : parseSrt(content);
+        const usable = lines
+            .filter((line) => line.contentEn.trim().length > 0)
+            .slice(0, MAX_SCAN_LINES);
+        const sampledIndices = this.sampleLineIndices(usable.length);
+        if (sampledIndices.size === 0) {
+            return null;
+        }
+
+        const sentences: AnalyzedSentence[] = [];
+        for (const index of sampledIndices) {
+            const line = usable[index];
+            if (!line) continue;
+            const tokens = analyzeWords(line.contentEn);
+            const analyzed = this.analyzeSentence(line.contentEn, tokens);
+            if (analyzed.words.length > 0) {
+                sentences.push(analyzed);
+            }
+        }
+        if (sentences.length === 0) {
+            return null;
+        }
+
+        const sample: SampledSubtitleComprehension = {
+            sentences,
+            totalUsableLines: usable.length,
+        };
+        if (statMeta) {
+            setLruEntry(
+                this.sampleStatCache,
+                subtitlePath,
+                { size: statMeta.size, mtimeMs: statMeta.mtimeMs, sample },
+                MAX_ANALYSIS_CACHE_ENTRIES,
+            );
+        }
+        return sample;
+    }
+
+    private buildComprehensionBadge(
+        sample: SampledSubtitleComprehension,
+        userWordMap: Map<string, Word>,
+    ): VideoComprehensionBadgeVO {
+        const sampleUnknownLemmas = new Set<string>();
+        const sampleContentLemmas = new Set<string>();
+        let scoreSum = 0;
+
+        for (const sentence of sample.sentences) {
+            const wordInputs: ComprehensionWordInput[] = sentence.words.map((word) => {
+                sampleContentLemmas.add(word.lemma);
+                const userWord = userWordMap.get(word.lemma);
+                return {
+                    lemma: word.lemma,
+                    difficulty: word.difficulty,
+                    userStatus: userWord?.status,
+                    mastery: userWord?.mastery,
+                };
+            });
+            const estimate = estimateComprehension({
+                words: wordInputs,
+                wordCount: sentence.wordCount,
+                clauseCount: sentence.clauseCount,
+                longWordCount: sentence.longWordCount,
+            });
+            scoreSum += estimate.score;
+            for (const unknownWord of estimate.unknownWords) {
+                sampleUnknownLemmas.add(unknownWord);
+            }
+        }
+
+        const avgScore = sample.sentences.length === 0 ? 0 : scoreSum / sample.sentences.length;
+        const comprehension = Number(avgScore.toFixed(3));
+        let estimatedUnknownCount: number;
+        if (sample.totalContentLemmas !== undefined && sampleContentLemmas.size > 0) {
+            estimatedUnknownCount = Math.round(
+                (sampleUnknownLemmas.size / sampleContentLemmas.size) * sample.totalContentLemmas,
+            );
+        } else if (sample.totalUsableLines <= sample.sentences.length) {
+            estimatedUnknownCount = sampleUnknownLemmas.size;
+        } else {
+            // 长片词表按 Heaps 律次线性增长，避免简单线性放大高估生词数。
+            const scale = Math.pow(sample.totalUsableLines / Math.max(1, sample.sentences.length), 0.6);
+            estimatedUnknownCount = Math.round(sampleUnknownLemmas.size * scale);
+        }
+
+        return {
+            comprehension,
+            comprehensionBand: resolveComprehensionBand(comprehension),
+            estimatedUnknownCount: Math.max(0, estimatedUnknownCount),
+            isSweetSpot: comprehension >= SWEET_SPOT_MIN && comprehension <= SWEET_SPOT_MAX,
+        };
     }
 
     /**

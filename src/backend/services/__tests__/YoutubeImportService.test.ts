@@ -495,6 +495,50 @@ describe('YouTube 导入服务', () => {
             expect(ytDlpGateway.downloads[0].mode).toBe('video');
             expect(watchHistoryService.createdPaths[1]).toEqual([`${base}.mp4`]);
         });
+
+        it('拿到英语字幕时写入 comprehensionPreview；估算异常静默降级不阻塞导入完成', async () => {
+            const estimateSubtitleComprehension = vi.fn().mockResolvedValueOnce({
+                comprehension: 0.89,
+                comprehensionBand: 'high',
+                estimatedUnknownCount: 14,
+                isSweetSpot: true,
+            });
+            const settingsStore = {
+                get: (key: string) => settingsValues.get(key),
+                set: () => true,
+            } as unknown as SettingsStore;
+            const serviceWithCompass = new YoutubeImportServiceImpl(
+                dpTaskService as unknown as DpTaskService,
+                ytDlpGateway as unknown as YtDlpGateway,
+                new FakeStorageDirectoryProvider(fsGateway),
+                fsGateway,
+                settingsStore,
+                watchHistoryService as unknown as WatchHistoryService,
+                { fireAndForget: vi.fn() } as unknown as RendererGateway,
+                undefined,
+                { estimateSubtitleComprehension } as never,
+            );
+
+            const okImport = await serviceWithCompass.start(VIDEO_URL, 'video');
+            const okTask = await waitForTerminalTask(dpTaskService, okImport.taskId);
+            expect(okTask.status).toBe(DpTaskState.DONE);
+            expect(JSON.parse(okTask.result ?? '{}')).toMatchObject({
+                attachedSrtFileName: `${VIDEO_BASE_NAME}.en.srt`,
+                comprehensionPreview: {
+                    comprehension: 0.89,
+                    comprehensionBand: 'high',
+                    estimatedUnknownCount: 14,
+                    isSweetSpot: true,
+                },
+            });
+
+            // 估算抛错时静默降级为 undefined，导入仍成功
+            estimateSubtitleComprehension.mockRejectedValueOnce(new Error('nlp unavailable'));
+            const fallbackImport = await serviceWithCompass.start(VIDEO_URL, 'video');
+            const fallbackTask = await waitForTerminalTask(dpTaskService, fallbackImport.taskId);
+            expect(fallbackTask.status).toBe(DpTaskState.DONE);
+            expect(JSON.parse(fallbackTask.result ?? '{}').comprehensionPreview).toBeUndefined();
+        });
     });
 
     describe('设置读写', () => {
