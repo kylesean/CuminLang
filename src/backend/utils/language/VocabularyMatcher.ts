@@ -1,8 +1,5 @@
-import winkNLP from 'wink-nlp';
 import type { ItsFunction } from 'wink-nlp';
-import model from 'wink-eng-lite-web-model';
-
-const nlp = winkNLP(model);
+import { getWinkNlp } from '@/backend/utils/language/winkNlpSingleton';
 
 /** 词表匹配输入项。 */
 export interface VocabularyEntry<TPayload> { text: string; payload: TPayload; }
@@ -35,6 +32,7 @@ export function analyzeWords(text: string): AnalyzedToken[] {
     if (!text?.trim()) {
         return [];
     }
+    const nlp = getWinkNlp();
     const doc = nlp.readDoc(text);
     const values = doc.tokens().out(nlp.its.value as unknown as ItsFunction<string>) as string[];
     const lemmas = doc.tokens().out(nlp.its.lemma as unknown as ItsFunction<string>) as string[];
@@ -183,6 +181,7 @@ export function lemmatizeWord(text: string): string {
         return '';
     }
 
+    const nlp = getWinkNlp();
     const doc = nlp.readDoc(cleaned);
     const lemmas = doc.tokens().out(nlp.its.lemma as unknown as ItsFunction<string>) as string[];
     const types = doc.tokens().out(nlp.its.type as unknown as ItsFunction<string>) as string[];

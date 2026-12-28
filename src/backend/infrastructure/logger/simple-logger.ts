@@ -44,6 +44,8 @@ export interface MainLogger {
     info: (msg: string, data?: unknown) => void;
     warn: (msg: string, data?: unknown) => void;
     error: (msg: string, data?: unknown) => void;
+    /** 判断指定级别是否达到当前输出阈值；用于热路径按需跳过昂贵的调试载荷构造。 */
+    isLevelEnabled?: (level: SimpleLevel) => boolean;
 }
 
 const logPath = getAppStatePath(AppStateDirectoryType.LOGS);
@@ -51,6 +53,13 @@ const MAX_DATA_DEPTH = 5;
 const MAX_OBJECT_KEYS = 50;
 const MAX_ARRAY_ITEMS = 50;
 const MAX_STRING_LENGTH = 4000;
+
+/** 异步缓冲定时刷盘间隔（毫秒）。 */
+const FLUSH_INTERVAL_MS = 250;
+/** 缓冲达到该行数时立即触发异步刷盘。 */
+const FLUSH_BATCH_LINES = 64;
+/** 缓冲达到该字节数时立即触发异步刷盘。 */
+const FLUSH_BATCH_BYTES = 64 * 1024;
 
 /** 单个日志文件的上限，超过即归档为带序号文件。 */
 const LOG_FILE_MAX_BYTES = 4 * 1024 * 1024;
@@ -76,43 +85,121 @@ if (!fs.existsSync(logPath)) {
     fs.mkdirSync(logPath, { recursive: true });
 }
 
+/** 当天文件路径缓存区间（本地自然日起止毫秒），避免每行日志重算日期与拼接路径。 */
+let cachedDayStartMs = 0;
+let cachedDayEndMs = 0;
+let cachedDayFilePath = '';
+
 /**
- * 计算当天 JSON Lines 日志文件路径。
+ * 计算当天 JSON Lines 日志文件路径（按本地自然日缓存）。
  * @returns main-YYYY-MM-DD.jsonl 形式的绝对路径。
  */
 function todayFile(): string {
-    const date = new Date();
+    const now = Date.now();
+    if (cachedDayFilePath && now >= cachedDayStartMs && now < cachedDayEndMs) {
+        return cachedDayFilePath;
+    }
+    const date = new Date(now);
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    return path.join(logPath, `${LOG_FILE_PREFIX}-${day}.jsonl`);
+    cachedDayStartMs = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    cachedDayEndMs = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+    cachedDayFilePath = path.join(logPath, `${LOG_FILE_PREFIX}-${day}.jsonl`);
+    return cachedDayFilePath;
 }
 
 /** 当前正在写入的主文件路径；跨天时重算。 */
 let liveFilePath = '';
 /** 当前主文件的字节数，由写入路径内存维护，避免每行 stat。 */
 let liveBytes = 0;
+/** 内存待落盘行队列与累计字节数。 */
+let pendingLines: string[] = [];
+let pendingBytes = 0;
+/** 定时异步刷盘定时器（已 unref，不阻塞进程退出）。 */
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+/** 当前串行执行中的异步落盘 Promise；同一时刻至多一个异步刷盘在途，保证轮转与顺序安全。 */
+let asyncFlushInFlight: Promise<void> | null = null;
 /** 落盘路径自身最近一次失败，下一次成功写入时补记；只保留最新错误与累计次数。 */
 let pendingWriteFailure: { error: unknown; count: number } | null = null;
 /** 标记正在补记落盘失败，避免补记自身再次触发补记。 */
 let isFlushingWriteFailure = false;
 
 /**
- * 校准当前主文件路径与字节数；跨天时重新定位到新文件。
- *
- * 除跨天外还要处理「主文件被外部删掉」：用户清理磁盘、EDR 工具、或另一个进程
- * 移走文件时，路径没变但文件已经不在。此时必须把 liveBytes 复位为 0，
- * 否则后续每次写入都会认为需要轮转，而 rotateLiveFile 的 rename 对已删文件
- * 必然失败，日志会永久丢失到跨天为止。
+ * 读取指定文件当前字节数；文件不存在时返回 0。
  */
-function ensureLiveFile(): void {
+function getFileSizeIfExistsSync(filePath: string): number {
+    try {
+        return fs.statSync(filePath).size;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            return 0;
+        }
+        throw error;
+    }
+}
+
+/**
+ * 异步读取指定文件当前字节数；文件不存在时返回 0。
+ */
+async function getFileSizeIfExistsAsync(filePath: string): Promise<number> {
+    try {
+        return (await fs.promises.stat(filePath)).size;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            return 0;
+        }
+        throw error;
+    }
+}
+
+/**
+ * 判断路径是否已存在（异步）。
+ */
+async function pathExistsAsync(filePath: string): Promise<boolean> {
+    try {
+        await fs.promises.access(filePath);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 校准当前主文件路径与字节数（同步）；仅在首次写入或跨天时访问磁盘 stat。
+ */
+function ensureLiveFileSync(): void {
     const filePath = todayFile();
     if (filePath === liveFilePath) {
-        if (liveBytes > 0 && !fs.existsSync(filePath)) {
-            liveBytes = 0;
-        }
         return;
     }
     liveFilePath = filePath;
-    liveBytes = fs.existsSync(filePath) ? fs.statSync(filePath).size : 0;
+    liveBytes = getFileSizeIfExistsSync(filePath);
+}
+
+/**
+ * 校准当前主文件路径与字节数（异步）；仅在首次写入或跨天时访问磁盘 stat。
+ */
+async function ensureLiveFileAsync(): Promise<void> {
+    const filePath = todayFile();
+    if (filePath === liveFilePath) {
+        return;
+    }
+    liveFilePath = filePath;
+    liveBytes = await getFileSizeIfExistsAsync(filePath);
+}
+
+/**
+ * 轮转前核实磁盘真实体积：主文件若被外部删除或重建，同步复位 liveBytes，
+ * 避免对已不存在的文件执行 rename 失败导致持续丢日志。
+ */
+function refreshLiveFileSizeSync(): void {
+    liveBytes = getFileSizeIfExistsSync(liveFilePath);
+}
+
+/**
+ * 轮转前异步核实磁盘真实体积。
+ */
+async function refreshLiveFileSizeAsync(): Promise<void> {
+    liveBytes = await getFileSizeIfExistsAsync(liveFilePath);
 }
 
 /**
@@ -134,16 +221,10 @@ function loggerSelfRecord(level: SimpleLevel, msg: string, data: unknown): strin
 }
 
 /**
- * 归档达到大小上限的主文件：重命名为 `main-<day>.<seq>.jsonl`，seq 递增到第一个空位。
- *
- * 成功后主文件由后续 append 重建为空，并立刻补记一条归档事实；
- * rename 失败时异常抛给 `writeLineToFile`，该行被丢弃并进入落盘失败补记，
- * 后续每次写入都会重试归档（rename 幂等，目录恢复可写即自动恢复）。
+ * 归档达到大小上限的主文件（同步）：重命名为 `main-<day>.<seq>.jsonl`，seq 递增到第一个空位。
  * @throws 重命名失败时透传文件系统异常。
  */
-function rotateLiveFile(): void {
-    // 主文件可能已被外部删除（磁盘清理、EDR、用户手删）：此时没有可归档的内容，
-    // 直接复位计数，让后续写入在同一个路径上重建文件即可。
+function rotateLiveFileSync(): void {
     if (!fs.existsSync(liveFilePath)) {
         liveBytes = 0;
         return;
@@ -159,24 +240,59 @@ function rotateLiveFile(): void {
     const bytes = liveBytes;
     fs.renameSync(liveFilePath, archivedPath);
     liveBytes = 0;
-    fs.appendFileSync(liveFilePath, `${loggerSelfRecord('info', 'log archived', { archivedPath, bytes })}\n`);
+    const archivedLine = loggerSelfRecord('info', 'log archived', { archivedPath, bytes });
+    fs.appendFileSync(liveFilePath, `${archivedLine}\n`);
+    liveBytes += Buffer.byteLength(archivedLine, 'utf8') + 1;
+}
+
+/**
+ * 归档达到大小上限的主文件（异步）：重命名为 `main-<day>.<seq>.jsonl`，seq 递增到第一个空位。
+ * @throws 重命名失败时透传文件系统异常。
+ */
+async function rotateLiveFileAsync(): Promise<void> {
+    if (!(await pathExistsAsync(liveFilePath))) {
+        liveBytes = 0;
+        return;
+    }
+    const parsed = path.parse(liveFilePath);
+    let seq = 1;
+    let archivedPath = path.join(parsed.dir, `${parsed.name}.${seq}${parsed.ext}`);
+    while (await pathExistsAsync(archivedPath)) {
+        seq += 1;
+        archivedPath = path.join(parsed.dir, `${parsed.name}.${seq}${parsed.ext}`);
+    }
+
+    const bytes = liveBytes;
+    try {
+        await fs.promises.rename(liveFilePath, archivedPath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            liveBytes = 0;
+            return;
+        }
+        throw error;
+    }
+    liveBytes = 0;
+    const archivedLine = loggerSelfRecord('info', 'log archived', { archivedPath, bytes });
+    await fs.promises.appendFile(liveFilePath, `${archivedLine}\n`);
+    liveBytes += Buffer.byteLength(archivedLine, 'utf8') + 1;
 }
 
 /**
  * 把一次落盘/归档失败暂存为补记候选。
  * @param error 文件系统异常。
+ * @param failedLines 本次失败丢失的日志行数。
  */
-function recordWriteFailure(error: unknown): void {
+function recordWriteFailure(error: unknown, failedLines = 1): void {
     pendingWriteFailure = pendingWriteFailure
-        ? { error, count: pendingWriteFailure.count + 1 }
-        : { error, count: 1 };
+        ? { error, count: pendingWriteFailure.count + failedLines }
+        : { error, count: failedLines };
 }
 
 /**
- * 落盘恢复成功后补记此前累计的落盘失败，保证"日志系统自己出过问题"也有证据。
- * 补记再次失败时原样放回，等待下一次成功写入。
+ * 落盘恢复成功后补记此前累计的落盘失败（同步）。
  */
-function flushPendingWriteFailure(): void {
+function flushPendingWriteFailureSync(): void {
     if (isFlushingWriteFailure || !pendingWriteFailure) {
         return;
     }
@@ -198,23 +314,172 @@ function flushPendingWriteFailure(): void {
 }
 
 /**
- * 向日志文件追加一行；这里是轮转与磁盘预算的第一道执行点。
- * @param line 单行 JSON。
+ * 落盘恢复成功后补记此前累计的落盘失败（异步）。
  */
-function writeLineToFile(line: string): void {
-    try {
-        ensureLiveFile();
-        const bytes = Buffer.byteLength(line, 'utf8') + 1;
-        if (liveBytes + bytes > LOG_FILE_MAX_BYTES) {
-            rotateLiveFile();
-        }
-        fs.appendFileSync(liveFilePath, `${line}\n`);
-        liveBytes += bytes;
-    } catch (error) {
-        recordWriteFailure(error);
+async function flushPendingWriteFailureAsync(): Promise<void> {
+    if (isFlushingWriteFailure || !pendingWriteFailure) {
         return;
     }
-    flushPendingWriteFailure();
+    const failure = pendingWriteFailure;
+    pendingWriteFailure = null;
+    isFlushingWriteFailure = true;
+    try {
+        const line = loggerSelfRecord('error', 'log write failed', {
+            error: failure.error,
+            failedCount: failure.count,
+        });
+        await fs.promises.appendFile(liveFilePath, `${line}\n`);
+        liveBytes += Buffer.byteLength(line, 'utf8') + 1;
+    } catch {
+        pendingWriteFailure = failure;
+    } finally {
+        isFlushingWriteFailure = false;
+    }
+}
+
+/**
+ * 清理待执行的定时异步刷盘计时器。
+ */
+function clearFlushTimer(): void {
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+}
+
+/**
+ * 同步写入一批日志行到当前主文件。
+ */
+function writeBatchSync(lines: string[], batchBytes: number): void {
+    try {
+        ensureLiveFileSync();
+        if (liveBytes + batchBytes > LOG_FILE_MAX_BYTES) {
+            refreshLiveFileSizeSync();
+            if (liveBytes + batchBytes > LOG_FILE_MAX_BYTES) {
+                rotateLiveFileSync();
+            }
+        }
+        fs.appendFileSync(liveFilePath, `${lines.join('\n')}\n`);
+        liveBytes += batchBytes;
+    } catch (error) {
+        recordWriteFailure(error, lines.length);
+        return;
+    }
+    flushPendingWriteFailureSync();
+}
+
+/**
+ * 异步写入一批日志行到当前主文件。
+ */
+async function writeBatchAsync(lines: string[], batchBytes: number): Promise<void> {
+    try {
+        await ensureLiveFileAsync();
+        if (liveBytes + batchBytes > LOG_FILE_MAX_BYTES) {
+            await refreshLiveFileSizeAsync();
+            if (liveBytes + batchBytes > LOG_FILE_MAX_BYTES) {
+                await rotateLiveFileAsync();
+            }
+        }
+        await fs.promises.appendFile(liveFilePath, `${lines.join('\n')}\n`);
+        liveBytes += batchBytes;
+    } catch (error) {
+        recordWriteFailure(error, lines.length);
+        return;
+    }
+    await flushPendingWriteFailureAsync();
+}
+
+/**
+ * 预约一次定时异步刷盘。
+ */
+function scheduleFlush(): void {
+    if (flushTimer !== null || asyncFlushInFlight !== null || pendingLines.length === 0) {
+        return;
+    }
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        void triggerAsyncFlush();
+    }, FLUSH_INTERVAL_MS);
+    flushTimer.unref();
+}
+
+/**
+ * 立即启动一次串行异步刷盘；若已有刷盘在途则复用其 Promise。
+ */
+function triggerAsyncFlush(): Promise<void> {
+    if (asyncFlushInFlight !== null) {
+        return asyncFlushInFlight;
+    }
+    clearFlushTimer();
+    if (pendingLines.length === 0) {
+        return Promise.resolve();
+    }
+    const lines = pendingLines;
+    const batchBytes = pendingBytes;
+    pendingLines = [];
+    pendingBytes = 0;
+
+    asyncFlushInFlight = writeBatchAsync(lines, batchBytes).finally(() => {
+        asyncFlushInFlight = null;
+        if (pendingLines.length > 0) {
+            if (pendingLines.length >= FLUSH_BATCH_LINES || pendingBytes >= FLUSH_BATCH_BYTES) {
+                void triggerAsyncFlush();
+            } else {
+                scheduleFlush();
+            }
+        }
+    });
+    return asyncFlushInFlight;
+}
+
+/**
+ * 同步将当前内存缓冲队列全部刷出到磁盘。
+ *
+ * 用于 error 级别日志、未捕获异常兜底与 `before-quit` 退出收尾，确保关键证据不丢行。
+ */
+export function flushLogsSync(): void {
+    clearFlushTimer();
+    if (pendingLines.length === 0) {
+        return;
+    }
+    const lines = pendingLines;
+    const batchBytes = pendingBytes;
+    pendingLines = [];
+    pendingBytes = 0;
+    writeBatchSync(lines, batchBytes);
+}
+
+/**
+ * 异步刷出全部缓冲日志并等待在途异步写入完成。
+ */
+export async function flushLogs(): Promise<void> {
+    while (pendingLines.length > 0 || asyncFlushInFlight !== null) {
+        if (asyncFlushInFlight !== null) {
+            await asyncFlushInFlight;
+            continue;
+        }
+        await triggerAsyncFlush();
+    }
+}
+
+/**
+ * 将单行日志入队：error 级别同步落盘，其余级别走异步批量落盘。
+ * @param line 单行 JSON。
+ * @param immediateSync 是否需要立即同步落盘。
+ */
+function enqueueLineToFile(line: string, immediateSync: boolean): void {
+    pendingLines.push(line);
+    pendingBytes += Buffer.byteLength(line, 'utf8') + 1;
+
+    if (immediateSync) {
+        flushLogsSync();
+        return;
+    }
+    if (pendingLines.length >= FLUSH_BATCH_LINES || pendingBytes >= FLUSH_BATCH_BYTES) {
+        void triggerAsyncFlush();
+        return;
+    }
+    scheduleFlush();
 }
 
 // 终端管道关闭后不再发起新的输出写入。
@@ -289,7 +554,7 @@ if (isDevelopmentMode()) {
  * @param record 已规范化的日志记录。
  */
 function emitRecord(record: JsonLogRecord): void {
-    writeLineToFile(JSON.stringify(record));
+    enqueueLineToFile(JSON.stringify(record), record.level === 'error');
 
     const shouldPrint = isDevelopmentMode() || record.level === 'warn' || record.level === 'error';
     if (shouldPrint) {
@@ -497,6 +762,7 @@ function createLogger(moduleName: string): MainLogger {
         info: (msg, data) => logAt(moduleName, 'info', msg, data),
         warn: (msg, data) => logAt(moduleName, 'warn', msg, data),
         error: (msg, data) => logAt(moduleName, 'error', msg, data),
+        isLevelEnabled: (level) => shouldLog(level),
     };
 }
 
@@ -534,9 +800,11 @@ export function startUncaughtErrorLogging(): void {
     process.on('uncaughtException', (error) => {
         // 显式标注：进程被保留下来了，这个异常没有走 Node 的默认退出路径。
         getMainLogger('MainUncaught').error('main uncaught exception (process kept alive)', { error });
+        flushLogsSync();
     });
     process.on('unhandledRejection', (reason) => {
         getMainLogger('MainUncaught').error('main unhandled rejection (process kept alive)', { reason });
+        flushLogsSync();
     });
 }
 

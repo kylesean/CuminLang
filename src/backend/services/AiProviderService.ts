@@ -8,13 +8,50 @@ import {
 } from '@/common/utils/cloud-ai-providers';
 import StrUtil from '@/common/utils/str-util';
 import { inject, injectable } from 'inversify';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import type { LanguageModel } from 'ai';
 import type ModelRoutingService from '@/backend/services/ModelRoutingService';
 import TYPES from '@/backend/ioc/types';
+
+type LanguageModelV4 = Extract<LanguageModel, { specificationVersion: 'v4' }>;
+
+const PROVIDER_NAME_BY_FORMAT: Record<AiApiFormat, string> = {
+    'openai-responses': 'openai.responses',
+    anthropic: 'anthropic.messages',
+    gemini: 'google.generative-ai',
+    openai: 'openai.chat',
+};
+
+/**
+ * 包装按需动态加载的 LanguageModelV4，保持 `getModel` / `createModelById` 同步签名不变，
+ * 同时避免主进程启动阶段急加载全部四个 `@ai-sdk/*` provider 包。
+ */
+function createLazyLanguageModel(
+    apiFormat: AiApiFormat,
+    modelId: string,
+    loader: () => Promise<LanguageModelV4>,
+): LanguageModelV4 {
+    let modelPromise: Promise<LanguageModelV4> | null = null;
+    const resolveModel = (): Promise<LanguageModelV4> => {
+        if (!modelPromise) {
+            modelPromise = loader().catch((error) => {
+                modelPromise = null;
+                throw error;
+            });
+        }
+        return modelPromise;
+    };
+
+    return {
+        specificationVersion: 'v4',
+        provider: PROVIDER_NAME_BY_FORMAT[apiFormat],
+        modelId,
+        get supportedUrls() {
+            return resolveModel().then((model) => model.supportedUrls);
+        },
+        doGenerate: (options) => resolveModel().then((model) => model.doGenerate(options)),
+        doStream: (options) => resolveModel().then((model) => model.doStream(options)),
+    };
+}
 
 export type AiModelScene = 'sentenceLearning' | 'subtitleTranslation' | 'dictionary';
 
@@ -129,19 +166,30 @@ export class AiProviderServiceImpl implements AiProviderService {
     public createModelById(modelId: string, providerId?: string): LanguageModel {
         const { endpoint, apiKey, apiFormat } = this.resolveProviderConfig(modelId, providerId);
         if (apiFormat === 'openai-responses') {
-            return createOpenAI({ baseURL: endpoint, apiKey }).responses(modelId);
+            return createLazyLanguageModel(apiFormat, modelId, async () => {
+                const { createOpenAI } = await import('@ai-sdk/openai');
+                return createOpenAI({ baseURL: endpoint, apiKey }).responses(modelId);
+            });
         }
         if (apiFormat === 'anthropic') {
-            return createAnthropic({ baseURL: endpoint, apiKey })(modelId);
+            return createLazyLanguageModel(apiFormat, modelId, async () => {
+                const { createAnthropic } = await import('@ai-sdk/anthropic');
+                return createAnthropic({ baseURL: endpoint, apiKey })(modelId);
+            });
         }
         if (apiFormat === 'gemini') {
-            return createGoogleGenerativeAI({ baseURL: endpoint, apiKey })(modelId);
+            return createLazyLanguageModel(apiFormat, modelId, async () => {
+                const { createGoogleGenerativeAI } = await import('@ai-sdk/google');
+                return createGoogleGenerativeAI({ baseURL: endpoint, apiKey })(modelId);
+            });
         }
-        const provider = createOpenAICompatible({
-            name: 'openai',
-            baseURL: endpoint,
-            apiKey,
+        return createLazyLanguageModel(apiFormat, modelId, async () => {
+            const { createOpenAICompatible } = await import('@ai-sdk/openai-compatible');
+            return createOpenAICompatible({
+                name: 'openai',
+                baseURL: endpoint,
+                apiKey,
+            }).chatModel(modelId);
         });
-        return provider.chatModel(modelId);
     }
 }

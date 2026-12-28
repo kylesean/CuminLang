@@ -1,5 +1,4 @@
-import { Workbook } from 'exceljs';
-import type { Worksheet } from 'exceljs';
+import type { Workbook, Worksheet } from 'exceljs';
 import path from 'node:path';
 
 import { parseCsv } from '@/backend/utils/csv';
@@ -126,6 +125,20 @@ export const parseImportedWords = (rows: string[][]): ImportedWordRow[] => {
 };
 
 /**
+ * 懒加载 exceljs 并创建空工作簿，避免主进程冷启动及 CSV 路径提前加载重型表格依赖。
+ */
+export const createExcelWorkbook = async (): Promise<Workbook> => {
+    const exceljsModule = await import('exceljs') as typeof import('exceljs') & {
+        default?: { Workbook?: typeof import('exceljs').Workbook };
+    };
+    const WorkbookCtor = exceljsModule.Workbook ?? exceljsModule.default?.Workbook;
+    if (!WorkbookCtor) {
+        throw new Error('加载 exceljs 失败：未找到 Workbook 构造函数');
+    }
+    return new WorkbookCtor();
+};
+
+/**
  * 读取 xlsx 内容为二维字符串数组。
  *
  * 行为说明：
@@ -136,7 +149,7 @@ export const parseImportedWords = (rows: string[][]): ImportedWordRow[] => {
  * @returns 表格内容。
  */
 export const readXlsxRows = async (buffer: Buffer): Promise<string[][]> => {
-    const workbook = new Workbook();
+    const workbook = await createExcelWorkbook();
     // exceljs 的类型声明里用的是它自己定义的 Buffer 接口，与 Node 的 Buffer 不兼容；
     // 运行时它要的其实就是字节数组，这里集中转换一次。
     await workbook.xlsx.load(buffer as unknown as ExcelJsBuffer);

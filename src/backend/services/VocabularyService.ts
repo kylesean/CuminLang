@@ -1,4 +1,3 @@
-import { Workbook } from 'exceljs';
 import { generateText, Output } from 'ai';
 import { inject, injectable, optional } from 'inversify';
 import { z } from 'zod';
@@ -22,6 +21,7 @@ import { runCloudLlmRequest } from '@/backend/infrastructure/ai/runCloudLlmReque
 import { assertVocabularyPath } from '@/backend/utils/file-path-guard';
 import {
     addDefaultVocabularyRestoreNote,
+    createExcelWorkbook,
     createVocabularyWorksheet,
     readSpreadsheetRows,
     parseImportedWords,
@@ -321,7 +321,7 @@ export class VocabularyServiceImpl implements VocabularyService {
                 释义: word.translate || ''
             }));
 
-            const wb = new Workbook();
+            const wb = await createExcelWorkbook();
             createVocabularyWorksheet(wb, '单词管理', currentVocabularyRows);
             const defaultWorksheet = createVocabularyWorksheet(wb, '默认词表', defaultVocabularyRows);
             addDefaultVocabularyRestoreNote(defaultWorksheet);

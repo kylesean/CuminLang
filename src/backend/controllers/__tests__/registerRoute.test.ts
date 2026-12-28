@@ -4,7 +4,13 @@ import { z } from 'zod';
 // registerRoute 的 IPC 边界语义测试：handler 经 routeRegistry 的记录型落点捕获后
 // 直接调用，等价于 ipcMain.handle 收到一次真实调用。
 const { ipcLogger, containerGet } = vi.hoisted(() => ({
-    ipcLogger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    ipcLogger: {
+        info: vi.fn(),
+        debug: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        isLevelEnabled: vi.fn((level: string) => level !== 'debug'),
+    },
     containerGet: vi.fn(),
 }));
 
@@ -50,9 +56,21 @@ describe('registerRoute IPC 边界语义', () => {
         captured = new Map();
         setRouteTransport((path, handler) => captured.set(path, handler));
         containerGet.mockReturnValue({ error: rendererError });
+        ipcLogger.isLevelEnabled.mockImplementation((level: string) => level !== 'debug');
     });
 
-    it('无参路由：param 原样透传，成功结果按 info 级记录', async () => {
+    it('无参路由：info 级仅记录 path 与 durationMs，不携带 param/result 载荷', async () => {
+        registerRoute('system/app-version', async () => '1.2.3');
+
+        const result = await captured.get('system/app-version')!({}, undefined);
+
+        expect(result).toBe('1.2.3');
+        expect(ipcLogger.info).toHaveBeenCalledWith('ipc request started', { path: 'system/app-version' });
+        expect(ipcLogger.info).toHaveBeenCalledWith('ipc request completed', { path: 'system/app-version', durationMs: expect.any(Number) });
+    });
+
+    it('开启 debug 级别时记录详细 param 与 result', async () => {
+        ipcLogger.isLevelEnabled.mockReturnValue(true);
         registerRoute('system/app-version', async () => '1.2.3');
 
         const result = await captured.get('system/app-version')!({}, undefined);
@@ -148,9 +166,16 @@ describe('registerRoute IPC 边界语义', () => {
             .rejects.toThrow(new RegExp(`未声明字段.*${protoKey}`));
     });
 
-    it('命中 QUIET 策略的路径降为 debug，且按策略跳过 result', async () => {
+    it('命中 QUIET 策略的路径在 debug 级记录并按策略跳过 result，info 级不产生噪音日志', async () => {
         registerRoute('dp-task/detail', async () => ({ secret: 'payload' } as unknown as DpTask), { schema: positiveIntSchema });
 
+        // info 级：跳过 debug 日志
+        await captured.get('dp-task/detail')!({}, 1);
+        expect(ipcLogger.info).not.toHaveBeenCalled();
+        expect(ipcLogger.debug).not.toHaveBeenCalled();
+
+        // debug 级：按策略记录 param、跳过 result
+        ipcLogger.isLevelEnabled.mockReturnValue(true);
         await captured.get('dp-task/detail')!({}, 1);
 
         expect(ipcLogger.info).not.toHaveBeenCalled();

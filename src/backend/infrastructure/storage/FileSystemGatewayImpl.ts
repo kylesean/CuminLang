@@ -1,7 +1,5 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { detect as jschardetDetect } from 'jschardet';
-import iconv from 'iconv-lite';
 import { injectable } from 'inversify';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 
@@ -83,7 +81,14 @@ export default class FileSystemGatewayImpl implements FileSystemGateway {
                 // 非合法 UTF-8 字节序列（如 GBK / Big5 / Windows-1252），继续走编码探测。
             }
         }
-        const detected = jschardetDetect(buffer);
+        const [jschardetModule, iconvModule] = await Promise.all([
+            import('jschardet'),
+            import('iconv-lite'),
+        ]);
+        const jschardetFallback = (jschardetModule as { default?: { detect?: typeof jschardetModule.detect } }).default;
+        const detect = jschardetModule.detect ?? jschardetFallback?.detect;
+        const iconv = iconvModule.default ?? iconvModule;
+        const detected = detect ? detect(buffer) : { encoding: 'utf-8' };
         const candidate = detected.encoding || 'utf-8';
         const encoding = iconv.encodingExists(candidate) ? candidate : 'utf-8';
         return iconv.decode(buffer, encoding);

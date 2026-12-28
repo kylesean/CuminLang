@@ -7,7 +7,6 @@ import { app, BrowserWindow, protocol, type Session } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import fs from 'fs';
 import path from 'path';
-import { installExtension, REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
 import {
     armForceExitWatchdog,
     QUIT_FORCE_EXIT_TIMEOUT_MS,
@@ -23,6 +22,7 @@ import container from '@/backend/ioc/inversify.config';
 import TYPES from '@/backend/ioc/types';
 import type { VideoLearningService } from '@/backend/services/VideoLearningService';
 import { getMainLogger } from '@/backend/infrastructure/logger';
+import { flushLogsSync } from '@/backend/infrastructure/logger/simple-logger';
 import { initProcessWatchdog } from '@/backend/startup/initProcessWatchdog';
 import { initLogMaintenance } from '@/backend/startup/initLogMaintenance';
 import { terminateAllActiveChildProcesses } from '@/backend/infrastructure/system/ActiveChildProcessRegistry';
@@ -38,6 +38,9 @@ import {
 import { storeGet } from '@/backend/infrastructure/settings/store';
 import { closeMainDatabase } from '@/backend/infrastructure/db';
 import type MobileAccessService from '@/backend/services/MobileAccessService';
+import type BuiltinDictionaryStore from '@/backend/services/gateways/translate/BuiltinDictionaryStore';
+import type EnglishDictionaryService from '@/backend/services/EnglishDictionaryService';
+import type ImportedDictionaryService from '@/backend/services/ImportedDictionaryService';
 import type RendererEvents from '@/backend/services/gateways/renderer/RendererEvents';
 import { MEDIA_PROTOCOL_SCHEME, registerMediaProtocol } from '@/backend/infrastructure/media/MediaProtocol';
 import { installRendererSecurityGuards } from '@/backend/infrastructure/system/RendererSecurityGuard';
@@ -155,6 +158,7 @@ if (squirrelStartup) {
     // Squirrel 安装/更新/卸载钩子只需退出，不拉起主流程。
 } else if (!hasSingleInstanceLock) {
     logger.info('another instance is already running, quit current one');
+    flushLogsSync();
     app.quit();
 } else {
     // 第二个实例启动时把已有实例的窗口带到前台，避免用户以为应用没反应。
@@ -194,8 +198,10 @@ const runResyncAfterResetDbIfNeeded = async (): Promise<void> => {
     }
 };
 
-const installReactDevToolsFromChromeProfile = async (targetSession: Session): Promise<boolean> => {
-    const extensionId = REACT_DEVELOPER_TOOLS.id;
+const installReactDevToolsFromChromeProfile = async (
+    targetSession: Session,
+    extensionId: string,
+): Promise<boolean> => {
     const home = app.getPath('home');
     const candidates: string[] = [];
 
@@ -247,18 +253,22 @@ const installReactDevToolsFromChromeProfile = async (targetSession: Session): Pr
 };
 
 const installReactDevTools = async (targetSession: Session): Promise<void> => {
+    const { installExtension, REACT_DEVELOPER_TOOLS } = await import('electron-devtools-installer');
     try {
         await installExtension(REACT_DEVELOPER_TOOLS, { forceDownload: false, session: targetSession });
         devtoolsLogger.info('React DevTools installed via electron-devtools-installer');
-        return;
     } catch (error) {
         devtoolsLogger.warn('Failed to install React DevTools via downloader', { error });
+        const loaded = await installReactDevToolsFromChromeProfile(targetSession, REACT_DEVELOPER_TOOLS.id);
+        if (!loaded) {
+            devtoolsLogger.warn('React DevTools not installed (no downloader access and no local Chrome/Edge extension found)');
+        }
     }
 
-    const loaded = await installReactDevToolsFromChromeProfile(targetSession);
-    if (!loaded) {
-        devtoolsLogger.warn('React DevTools not installed (no downloader access and no local Chrome/Edge extension found)');
-    }
+    const installed = targetSession.extensions
+        .getAllExtensions()
+        .some((ext) => ext.id === REACT_DEVELOPER_TOOLS.id);
+    devtoolsLogger.info('React DevTools extension present', { installed });
 };
 
 /**
@@ -366,12 +376,7 @@ const createWindow = () => {
     });
     // and load the index.html of the app.
     if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-        void installReactDevTools(mainWindow.webContents.session).then(() => {
-            const installed = mainWindow.webContents.session.extensions
-                .getAllExtensions()
-                .some((ext) => ext.id === REACT_DEVELOPER_TOOLS.id);
-            devtoolsLogger.info('React DevTools extension present', { installed });
-        });
+        void installReactDevTools(mainWindow.webContents.session);
         mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
         // Open the DevTools.
         mainWindow.webContents.openDevTools();
@@ -444,22 +449,19 @@ app.on('ready', async () => {
     await runStartupStep('recover tasks', () => (
         container.get<DpTaskService>(TYPES.DpTaskService).recoverInterruptedTasks()
     ));
-    // 清理超过保留期的终态任务：遗留的活动任务刚被标记为取消，同时清掉更早的历史行。
-    await runStartupStep('cleanup tasks', () => (
-        container.get<DpTaskService>(TYPES.DpTaskService).cleanupExpiredTasks()
-    ));
-    logStartupPhase('background recovery');
     await runStartupStep('resync after reset', () => runResyncAfterResetDbIfNeeded());
-    await runStartupStep('proxy', () => initProxyFeature());
-    logStartupPhase('proxy');
-    // 手机访问：设置里开启过就恢复监听；端口占用等失败只记日志并留给设置页提示。
-    await runStartupStep('mobile access', () => (
-        container.get<MobileAccessService>(TYPES.MobileAccessService).startFromSettings()
-    ));
     if (isAppQuitting()) {
         return;
     }
-    logStartupPhase('mobile access');
+    const lyricsWindow = container.get<DesktopLyricsWindowManager>(TYPES.DesktopLyricsWindow);
+    const rendererDirectory = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
+    lyricsWindow.configure({
+        devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL,
+        htmlPath: path.join(rendererDirectory, 'index.html'),
+        rendererDirectory,
+        onStateChanged: (state) => refreshAppTrayMenu(state),
+        onFocusMain: showOrCreateMainWindow,
+    });
     // 生命周期标记：会话何时开始、以什么配置运行，便于回溯“有活动却无日志”的问题。
     logger.info('app ready', {
         version: app.getVersion(),
@@ -473,27 +475,36 @@ app.on('ready', async () => {
         mode: isDevelopmentMode() ? 'development' : 'production',
         proxyMode: storeGet('proxy.mode'),
     });
-    const lyricsWindow = container.get<DesktopLyricsWindowManager>(TYPES.DesktopLyricsWindow);
-    const rendererDirectory = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
-    lyricsWindow.configure({
-        devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL,
-        htmlPath: path.join(rendererDirectory, 'index.html'),
-        rendererDirectory,
-        onStateChanged: (state) => refreshAppTrayMenu(state),
-        onFocusMain: showOrCreateMainWindow,
-    });
-    initAppTray({
-        onShowWindow: showOrCreateMainWindow,
-        onQuitApp: () => app.quit(),
-        onToggleDesktopLyrics: () => lyricsWindow.toggle(),
-        onToggleDesktopLyricsLock: (locked) => lyricsWindow.setLocked(locked),
-    });
     appPhase = 'running';
     createWindow();
     if (pendingFocusRequested && mainWindowRef.current && !mainWindowRef.current.isDestroyed()) {
         pendingFocusRequested = false;
         showAndFocusWindow(mainWindowRef.current);
     }
+    // 不阻塞首屏本地页面渲染的后台初始化移至建窗后并行执行，缩短主窗口首帧出现延迟。
+    void Promise.allSettled([
+        // 清理超过保留期的终态任务：遗留的活动任务刚被标记为取消，同时清掉更早的历史行。
+        runStartupStep('cleanup tasks', () => (
+            container.get<DpTaskService>(TYPES.DpTaskService).cleanupExpiredTasks()
+        )),
+        runStartupStep('proxy', () => initProxyFeature()),
+        // 手机访问：设置里开启过就恢复监听；端口占用等失败只记日志并留给设置页提示。
+        runStartupStep('mobile access', () => (
+            container.get<MobileAccessService>(TYPES.MobileAccessService).startFromSettings()
+        )),
+        runStartupStep('app tray', () => {
+            initAppTray({
+                onShowWindow: showOrCreateMainWindow,
+                onQuitApp: () => app.quit(),
+                onToggleDesktopLyrics: () => lyricsWindow.toggle(),
+                onToggleDesktopLyricsLock: (locked) => lyricsWindow.setLocked(locked),
+            });
+        }),
+    ]).then(() => {
+        if (!isAppQuitting()) {
+            logStartupPhase('background init');
+        }
+    });
 });
 
 // Quit when all windows are closed, except on macOS. There, it's common
@@ -516,16 +527,19 @@ app.on('window-all-closed', () => {
  */
 app.on('before-quit', (event) => {
     if (appPhase === 'ready_to_quit') {
+        flushLogsSync();
         return;
     }
     // 没拿到单实例锁的进程从未启动任何服务，直接放行退出。
     if (!hasSingleInstanceLock) {
         appPhase = 'ready_to_quit';
+        flushLogsSync();
         return;
     }
     event.preventDefault();
     if (appPhase === 'stopping') {
         logger.info('app quit requested while shutting down');
+        flushLogsSync();
         return;
     }
     const previousPhase = appPhase;
@@ -551,6 +565,7 @@ app.on('before-quit', (event) => {
             } catch (dbError) {
                 logger.error('main database close failed', { error: dbError });
             }
+            flushLogsSync();
             appPhase = 'ready_to_quit';
             app.quit();
             return;
@@ -580,10 +595,18 @@ app.on('before-quit', (event) => {
             mobileAccessShutdown,
         ]).finally(() => {
             try {
+                container.get<BuiltinDictionaryStore>(TYPES.BuiltinDictionaryStore).close?.();
+                container.get<EnglishDictionaryService>(TYPES.EnglishDictionaryService).close();
+                container.get<ImportedDictionaryService>(TYPES.ImportedDictionaryService).closeAll();
+            } catch (dictError) {
+                logger.error('dictionary database close failed', { error: dictError });
+            }
+            try {
                 closeMainDatabase();
             } catch (dbError) {
                 logger.error('main database close failed', { error: dbError });
             }
+            flushLogsSync();
             appPhase = 'ready_to_quit';
             app.quit();
         });
@@ -595,9 +618,13 @@ app.on('before-quit', (event) => {
         } catch {
             // 忽略数据库关闭异常
         }
+        flushLogsSync();
         appPhase = 'ready_to_quit';
         app.quit();
     }
+});
+app.on('will-quit', () => {
+    flushLogsSync();
 });
 app.on('activate', () => {
     // On OS X it's common to re-create a window in the app when the

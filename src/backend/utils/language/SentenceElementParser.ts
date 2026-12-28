@@ -1,8 +1,5 @@
-import winkNLP from 'wink-nlp';
 import type { ItsFunction } from 'wink-nlp';
-import model from 'wink-eng-lite-web-model';
-
-const nlp = winkNLP(model);
+import { getWinkNlp } from '@/backend/utils/language/winkNlpSingleton';
 
 /**
  * 缩读语素：wink 会把它切成独立 token（如 it's → it + 's、don't → do + n't），
@@ -59,6 +56,7 @@ export class WinkSentenceElementParser implements SentenceElementParser {
      */
     parse(text: string): SentenceElement[] {
         if (!text) return [];
+        const nlp = getWinkNlp();
         const doc = nlp.readDoc(text);
         const values = doc.tokens().out(nlp.its.value as unknown as ItsFunction<string>) as string[];
         const lemmas = doc.tokens().out(nlp.its.lemma as unknown as ItsFunction<string>) as string[];

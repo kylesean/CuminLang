@@ -182,7 +182,7 @@ export default function registerRoute<K extends keyof ApiMap>(
  * 行为说明：
  * - renderer 提供合法 trace ID 时沿用，否则在 main 边界生成；
  * - 有参路由必须提供 schema，校验失败直接在 IPC 边界抛错，不静默回退；
- * - 普通路径在 info 级记录 param/result，统一日志出口负责脱敏与裁剪；
+ * - 普通路径在 info 级仅记录 path 与 durationMs，跳过 param/result 序列化开销；仅在 debug 级记录完整 param/result，统一日志出口负责脱敏与裁剪；
  * - 命中 QUIET_PATH_POLICIES 的高频/敏感路径降为 debug，并按策略跳过 param/result，避免噪音与密钥落盘；
  * - 异常统一记 error，并转发给渲染端事件总线。
  *
@@ -206,26 +206,38 @@ export default function registerRoute<K extends keyof ApiMap>(
         return runWithTrace(traceId, async () => {
             const start = Date.now();
             const policy = QUIET_PATH_POLICIES[path];
-            const requestData = policy?.logParam === false
-                ? { path: String(path) }
-                : { path: String(path), param };
+            const pathText = String(path);
+            const debugEnabled = logger.isLevelEnabled?.('debug') ?? false;
 
             if (policy) {
-                logger.debug('ipc request started', requestData);
+                // 生产 info 级高频轮询跳过调试对象分配；未实现 isLevelEnabled 的测试桩保持原 debug 调用契约。
+                if (!logger.isLevelEnabled || debugEnabled) {
+                    const requestData = policy.logParam === false
+                        ? { path: pathText }
+                        : { path: pathText, param };
+                    logger.debug('ipc request started', requestData);
+                }
+            } else if (debugEnabled) {
+                logger.info('ipc request started', { path: pathText, param });
             } else {
-                logger.info('ipc request started', requestData);
+                logger.info('ipc request started', { path: pathText });
             }
 
             try {
                 const validatedParam = parseRouteParam(path, param, options?.schema);
                 const result = await func(validatedParam);
-                const responseData = policy?.logResult === false
-                    ? { path: String(path), durationMs: Date.now() - start }
-                    : { path: String(path), durationMs: Date.now() - start, result };
+                const durationMs = Date.now() - start;
                 if (policy) {
-                    logger.debug('ipc request completed', responseData);
+                    if (!logger.isLevelEnabled || debugEnabled) {
+                        const responseData = policy.logResult === false
+                            ? { path: pathText, durationMs }
+                            : { path: pathText, durationMs, result };
+                        logger.debug('ipc request completed', responseData);
+                    }
+                } else if (debugEnabled) {
+                    logger.info('ipc request completed', { path: pathText, durationMs, result });
                 } else {
-                    logger.info('ipc request completed', responseData);
+                    logger.info('ipc request completed', { path: pathText, durationMs });
                 }
                 return result;
             } catch (error) {
