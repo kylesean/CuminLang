@@ -167,11 +167,15 @@ const FolderPage = () => {
                             ) : (
                                 <VStack gap={1} width="100%">
                                     {(videos ?? []).map((video) => (
-                                        <ProjectListItem
+                                        <div
                                             key={video.id}
-                                            video={video}
-                                            onSelected={() => { void openVideo(video.id); }}
-                                        />
+                                            className="w-full [content-visibility:auto] [contain-intrinsic-size:auto_72px]"
+                                        >
+                                            <ProjectListItem
+                                                video={video}
+                                                onSelected={() => { void openVideo(video.id); }}
+                                            />
+                                        </div>
                                     ))}
                                 </VStack>
                             )}

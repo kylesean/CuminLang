@@ -1,11 +1,10 @@
-import {cn} from "@/frontend/lib/utils";
+import { cn } from '@/frontend/lib/utils';
 import { SplitHandle, SplitLayout, SplitPane } from '@/frontend/components/layout/SplitLayout';
 import PlaybackStage from './Stage';
-import PodcastViewer from '@/frontend/features/player/components/subtitles/PodcastViewer';
 import MainSubtitle from './MainSubtitle';
 import Subtitle from './components/Subtitle';
 import LearningToolbar from '@/frontend/features/player/components/learning-toolbar/LearningToolbar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { GroupImperativeHandle } from 'react-resizable-panels';
 import { BookOpen, EyeOff, PanelBottomOpen } from 'lucide-react';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -21,10 +20,8 @@ import { useRecapPromptStore } from '@/frontend/features/player/components/learn
 import RecapEndedPrompt from '@/frontend/features/player/components/learning-toolbar/RecapEndedPrompt';
 import { useNavigate } from 'react-router-dom';
 import PlaybackEmptyState from './EmptyState';
-import LearningPage from '@/frontend/features/chat/LearningPage';
 import useChatPanel from '@/frontend/features/chat/chatStore';
 import { subscribeMiniStageTarget } from '@/frontend/features/chat/miniStageTarget';
-import PracticePanel from '@/frontend/features/practice/PracticePanel';
 import usePracticePanel from '@/frontend/features/practice/practiceStore';
 import SubtitleGenerationPanel from './SubtitleGenerationPanel';
 import { usePlayer } from '@/frontend/features/player/playerStore';
@@ -38,6 +35,11 @@ import {
     DEFAULT_OUTER_VIDEO_SIZE,
     getDefaultInnerSplit,
 } from './splitLayoutDefaults';
+
+// 播客、AI 精读与练习工作台均属于按需进入的重量级子面板，常规视频播放时延迟拆包加载
+const PodcastViewer = lazy(() => import('@/frontend/features/player/components/subtitles/PodcastViewer'));
+const LearningPage = lazy(() => import('@/frontend/features/chat/LearningPage'));
+const PracticePanel = lazy(() => import('@/frontend/features/practice/PracticePanel'));
 
 const logger = getRendererLogger('PlaybackLayout');
 
@@ -333,7 +335,7 @@ const PlaybackLayout = () => {
                             </SplitHandle>
                             <SplitPane
                                 id="inner-subtitle"
-                                className={cn('overflow-hidden bg-surface/70 backdrop-blur-2xl')}
+                                className="overflow-hidden bg-surface"
                                 minSize="0%"
                                 defaultSize={`${sizeIb}%`}
                                 onResize={(size) => {
@@ -344,7 +346,9 @@ const PlaybackLayout = () => {
                                 }}
                             >
                                 {practiceVisible ? (
-                                    <PracticePanel />
+                                    <Suspense fallback={null}>
+                                        <PracticePanel />
+                                    </Suspense>
                                 ) : (
                                     <div className="group/subtitles relative flex h-full w-full flex-col">
                                         <div className="min-h-0 flex-1">
@@ -378,13 +382,17 @@ const PlaybackLayout = () => {
 
                 {/* 播客模式：作为顶层全屏覆盖层呈现，保留底部的 PlaybackStage 与 Panel 结构完整稳定 */}
                 {podcastMode && (
-                    <PodcastViewer className="absolute inset-0 z-30" />
+                    <Suspense fallback={null}>
+                        <PodcastViewer className="absolute inset-0 z-30" />
+                    </Suspense>
                 )}
 
                 {/* 整句学习页：全窗级双栏精读工作台 */}
                 {learningMounted && (
                     <div className={cn('absolute inset-0 z-20', !learningVisible && 'invisible pointer-events-none')}>
-                        <LearningPage/>
+                        <Suspense fallback={null}>
+                            <LearningPage />
+                        </Suspense>
                     </div>
                 )}
             </div>
@@ -396,11 +404,9 @@ const PlaybackLayout = () => {
             id="subtitle-script"
             key="subtitle-script-panel"
             className={cn(
-                'relative overflow-hidden backdrop-blur-2xl transition-colors duration-300',
+                'relative overflow-hidden transition-colors duration-300',
                 isLeftTranscript ? 'border-r border-border/40' : 'border-l border-border/40',
-                learningVisible
-                    ? 'bg-surface/90'
-                    : 'bg-body/60 dark:bg-body/40'
+                learningVisible ? 'bg-surface' : 'bg-body'
             )}
             defaultSize={`${sizeOb}%`}
             onResize={(size) => {

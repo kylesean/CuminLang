@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Sentence } from '@/common/types/SentenceC';
 import useTranslation, { EMPTY_TRANSLATIONS } from '@/frontend/features/player/translationStore';
 
@@ -53,6 +53,7 @@ export function useTranscriptSearch({
     const isSameVideo = state.videoId === activeVideoId;
     const isSearchOpen = isSameVideo ? state.isOpen : false;
     const searchQuery = isSameVideo ? state.query : '';
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const pinnedMatch = useMemo(
         () => (isSameVideo ? state.pinned : { query: '', index: -1 }),
         [isSameVideo, state.pinned],
@@ -62,13 +63,13 @@ export function useTranscriptSearch({
 
     // 搜索进行中才订阅整张译文表（全文匹配需要）；未搜索时退化为稳定空引用，
     // 避免流式翻译的每一批译文到达都触发宿主组件与全部可见行重渲染。
-    const searchActive = isSearchOpen && searchQuery.trim() !== '';
+    const searchActive = isSearchOpen && deferredSearchQuery.trim() !== '';
     const translations = useTranslation((s) =>
         searchActive ? s.translations : EMPTY_TRANSLATIONS,
     );
 
     const matchedSentenceIndices = useMemo(() => {
-        const q = searchQuery.trim().toLowerCase();
+        const q = deferredSearchQuery.trim().toLowerCase();
         if (!q) return [];
         const res: number[] = [];
         for (let i = 0; i < displaySentences.length; i++) {
@@ -82,7 +83,7 @@ export function useTranscriptSearch({
             }
         }
         return res;
-    }, [displaySentences, searchQuery, translations]);
+    }, [displaySentences, deferredSearchQuery, translations]);
 
     // 未被显式导航时，默认选中距离当前播放位置最近的匹配项。
     const autoMatchIndex = useMemo(() => {
@@ -93,12 +94,12 @@ export function useTranscriptSearch({
 
     const safeMatchIndex = useMemo(() => {
         if (matchedSentenceIndices.length === 0) return -1;
-        const pinned = pinnedMatch.query === searchQuery ? pinnedMatch.index : autoMatchIndex;
+        const pinned = pinnedMatch.query === deferredSearchQuery ? pinnedMatch.index : autoMatchIndex;
         if (pinned >= 0 && pinned < matchedSentenceIndices.length) {
             return pinned;
         }
         return 0;
-    }, [pinnedMatch, searchQuery, autoMatchIndex, matchedSentenceIndices]);
+    }, [pinnedMatch, deferredSearchQuery, autoMatchIndex, matchedSentenceIndices]);
 
     const activeMatchedSentenceIndex = useMemo(() => {
         if (safeMatchIndex >= 0 && safeMatchIndex < matchedSentenceIndices.length) {
@@ -109,7 +110,7 @@ export function useTranscriptSearch({
 
     const lastSearchQueryRef = useRef('');
     useEffect(() => {
-        const q = searchQuery.trim().toLowerCase();
+        const q = deferredSearchQuery.trim().toLowerCase();
         if (!q) {
             lastSearchQueryRef.current = '';
             return;
@@ -122,7 +123,7 @@ export function useTranscriptSearch({
             return;
         }
         onScrollToMatch(matchedSentenceIndices[safeMatchIndex], false);
-    }, [searchQuery, matchedSentenceIndices, safeMatchIndex, onScrollToMatch]);
+    }, [deferredSearchQuery, matchedSentenceIndices, safeMatchIndex, onScrollToMatch]);
 
     const handleSearchChange = useCallback((val: string) => {
         setState((prev) => ({
@@ -141,10 +142,10 @@ export function useTranscriptSearch({
             videoId: activeVideoId,
             isOpen: prev.videoId === activeVideoId ? prev.isOpen : true,
             query: prev.videoId === activeVideoId ? prev.query : searchQuery,
-            pinned: { query: searchQuery, index: nextIdx },
+            pinned: { query: deferredSearchQuery, index: nextIdx },
         }));
         onScrollToMatch(matchedSentenceIndices[nextIdx], true);
-    }, [activeVideoId, matchedSentenceIndices, safeMatchIndex, searchQuery, onScrollToMatch]);
+    }, [activeVideoId, deferredSearchQuery, matchedSentenceIndices, safeMatchIndex, searchQuery, onScrollToMatch]);
 
     const handlePrevMatch = useCallback(() => {
         if (matchedSentenceIndices.length === 0) return;
@@ -154,10 +155,10 @@ export function useTranscriptSearch({
             videoId: activeVideoId,
             isOpen: prev.videoId === activeVideoId ? prev.isOpen : true,
             query: prev.videoId === activeVideoId ? prev.query : searchQuery,
-            pinned: { query: searchQuery, index: prevIdx },
+            pinned: { query: deferredSearchQuery, index: prevIdx },
         }));
         onScrollToMatch(matchedSentenceIndices[prevIdx], true);
-    }, [activeVideoId, matchedSentenceIndices, safeMatchIndex, searchQuery, onScrollToMatch]);
+    }, [activeVideoId, deferredSearchQuery, matchedSentenceIndices, safeMatchIndex, searchQuery, onScrollToMatch]);
 
     const handleCloseSearch = useCallback(() => {
         setState({

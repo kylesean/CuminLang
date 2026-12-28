@@ -299,6 +299,8 @@ function TopicCover({
                 <img
                     src={UrlUtil.toUrl(thumbUrl)}
                     alt={label}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                     onError={() => setImgFailed(true)}
                 />

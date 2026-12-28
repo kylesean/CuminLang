@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import useLayout from '@/frontend/app/stores/layoutStore';
+import { usePlayer } from '@/frontend/features/player/playerStore';
 import SideSentence from '../SideSentence';
 import ArticleBlock from '../components/ArticleBlock';
 import type { Sentence } from '@/common/types/SentenceC';
@@ -180,6 +181,40 @@ describe('SideSentence - Single repeat shadowing loop & search highlight', () =>
         expect(row.querySelector('button, a, input, select, textarea')).toBeNull();
         // 操作按钮仍然存在，只是作为行的兄弟节点。
         expect(container.querySelectorAll('button').length).toBeGreaterThan(0);
+    });
+
+    it('exposes native title and aria-label on action buttons and subscribes to currentSentence when isCurrent is omitted', () => {
+        usePlayer.setState({ currentSentence: null, playing: false });
+
+        const { container } = render(
+            <SideSentence
+                sentence={mockSentence}
+                onClick={vi.fn()}
+                isRepeat={false}
+                onStartEdit={vi.fn()}
+                onToggleSingleRepeat={vi.fn()}
+            />,
+        );
+
+        const buttons = Array.from(container.querySelectorAll('button'));
+        expect(buttons.length).toBeGreaterThanOrEqual(4);
+        for (const button of buttons) {
+            expect(button.getAttribute('title')).toBeTruthy();
+            expect(button.getAttribute('aria-label')).toBeTruthy();
+        }
+
+        // 未传入 isCurrent 时，内部精细 selector 响应 playerStore.currentSentence 与播放态
+        expect(container.querySelector('[aria-label="正在播放"], [aria-label="Playing"]')).toBeNull();
+        act(() => {
+            usePlayer.setState({ currentSentence: mockSentence, playing: true });
+        });
+        expect(
+            container.querySelector('[title="正在播放"], [title="Playing"], [title="sideSentence.playing"]'),
+        ).not.toBeNull();
+
+        act(() => {
+            usePlayer.setState({ currentSentence: null, playing: false });
+        });
     });
 });
 

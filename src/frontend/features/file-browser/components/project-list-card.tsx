@@ -141,6 +141,8 @@ const ProjectListCard = ({
                         ) : url ? (
                             <img
                                 src={UrlUtil.toUrl(url)}
+                                loading="lazy"
+                                decoding="async"
                                 style={{
                                     aspectRatio: '16/9'
                                 }}

@@ -1,7 +1,5 @@
 import React, { forwardRef, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useShallow } from 'zustand/react/shallow';
 import { Bookmark, Check, History, Pencil, Play, Repeat1, Scissors, X } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 
@@ -27,8 +25,8 @@ export interface SideSentenceProps {
     onClick: (sentence: Sentence) => void;
     /** 点击「从头重播此句」按钮的回调；缺省时退化为普通跳转。 */
     onReplay?: (sentence: Sentence) => void;
-    /** 是否为当前正在播放的活跃句子。 */
-    isCurrent: boolean;
+    /** 是否为当前正在播放的活跃句子；未传入时由组件内部按句精细订阅 playerStore。 */
+    isCurrent?: boolean;
     /** 是否开启单句循环模式。 */
     isRepeat: boolean;
     /** 选区多句连续合并循环状态。 */
@@ -69,18 +67,6 @@ export interface SideSentenceProps {
     /** 将本句与下一句合并为一句。 */
     onMergeNext?: (sentence: Sentence, draftText: string) => void;
 }
-
-/**
- * 图标提示辅助封装组件。
- */
-const IconTip = ({ tip, children }: { tip: string; children: React.ReactNode }) => {
-    const { t } = useI18nTranslation('player');
-    return (
-        <Tooltip content={t(tip)} placement="above">
-            {children}
-        </Tooltip>
-    );
-};
 
 interface SideSentenceInlineEditorProps {
     sentence: Sentence;
@@ -159,20 +145,19 @@ const SideSentenceInlineEditor = ({
                             {timeStr}
                         </span>
                     )}
-                    <Tooltip content={t('sideSentence.replaySentence')} placement="above">
-                        <button
-                            type="button"
-                            onMouseDown={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                            }}
-                            onClick={onReplayClick}
-                            aria-label={t('sideSentence.replaySentence')}
-                            className="p-0.5 rounded text-secondary hover:text-primary hover:bg-muted/60 transition-colors cursor-pointer"
-                        >
-                            <Play className="w-3 h-3 fill-current" />
-                        </button>
-                    </Tooltip>
+                    <button
+                        type="button"
+                        onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }}
+                        onClick={onReplayClick}
+                        title={t('sideSentence.replaySentence')}
+                        aria-label={t('sideSentence.replaySentence')}
+                        className="p-0.5 rounded text-secondary hover:text-primary hover:bg-muted/60 transition-colors cursor-pointer"
+                    >
+                        <Play className="w-3 h-3 fill-current" />
+                    </button>
                 </div>
             </div>
 
@@ -295,26 +280,54 @@ const SideSentenceInlineEditor = ({
 /**
  * 播放中跳动的声波律动微动效。
  */
-const PlayingAudioWave = () => (
-    <IconTip tip="sideSentence.playing">
-        <div className="flex items-end justify-center gap-[2px] w-3.5 h-3.5 text-accent shrink-0">
+const PlayingAudioWave = () => {
+    const { t } = useI18nTranslation('player');
+    const label = t('sideSentence.playing');
+    return (
+        <div
+            title={label}
+            aria-label={label}
+            className="flex items-end justify-center gap-[2px] w-3.5 h-3.5 text-accent shrink-0"
+        >
             <span className="w-[2px] h-3 bg-current rounded-full animate-[pulse_0.8s_ease-in-out_infinite]" />
             <span className="w-[2px] h-1.5 bg-current rounded-full animate-[pulse_0.6s_ease-in-out_0.2s_infinite]" />
             <span className="w-[2px] h-3.5 bg-current rounded-full animate-[pulse_0.9s_ease-in-out_0.4s_infinite]" />
         </div>
-    </IconTip>
-);
+    );
+};
 
 /**
  * 单句循环状态图标。
  */
-const RepeatAudioWave = () => (
-    <IconTip tip="sideSentence.singleLoop">
-        <div className="flex items-center justify-center w-3.5 h-3.5 text-accent shrink-0">
+const RepeatAudioWave = () => {
+    const { t } = useI18nTranslation('player');
+    const label = t('sideSentence.singleLoop');
+    return (
+        <div
+            title={label}
+            aria-label={label}
+            className="flex items-center justify-center w-3.5 h-3.5 text-accent shrink-0"
+        >
             <Repeat1 className="w-3.5 h-3.5" />
         </div>
-    </IconTip>
-);
+    );
+};
+
+/**
+ * 仅挂载于当前活跃行的播放态指示器：将 `playing` 订阅隔离在唯一当前行内，
+ * 避免播放/暂停切换触发非当前行重绘。
+ */
+const CurrentSentencePlayIndicator = memo(function CurrentSentencePlayIndicator({
+    isRepeat,
+}: {
+    isRepeat: boolean;
+}) {
+    const playing = usePlayer((state) => state.playing);
+    if (!playing) {
+        return <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent-bg shrink-0" />;
+    }
+    return isRepeat ? <RepeatAudioWave /> : <PlayingAudioWave />;
+});
 
 /**
  * 伴读剧本流单句行组件（Synchronized Script Row）。
@@ -331,7 +344,7 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
             sentence,
             onClick,
             onReplay,
-            isCurrent,
+            isCurrent: isCurrentProp,
             isRepeat,
             selectionState,
             searchQuery = '',
@@ -351,16 +364,16 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
         ref
     ) => {
         const { t } = useI18nTranslation('player');
-        const playing = usePlayer((state) => state.playing);
-        const videoId = usePlaybackSession((state) => state.videoId);
+        const subscribedIsCurrent = usePlayer((state) => {
+            if (isCurrentProp !== undefined) return false;
+            const curr = state.currentSentence;
+            return !!curr && curr.index === sentence.index && curr.fileHash === sentence.fileHash;
+        });
+        const isCurrent = isCurrentProp ?? subscribedIsCurrent;
         const sentenceKey = `${sentence.fileHash}:${sentence.index}`;
         const isSaved = useSavedSentences((state) => state.savedKeys.has(sentenceKey));
         const toggleSavedSentence = useSavedSentences((state) => state.toggleSentence);
-        const { showSideTranslation } = usePlayerUiState(
-            useShallow((s) => ({
-                showSideTranslation: s.showSideTranslation,
-            })),
-        );
+        const showSideTranslation = usePlayerUiState((s) => s.showSideTranslation);
 
         const translationKey = sentence?.translationKey || '';
         const newTranslation =
@@ -480,12 +493,8 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
                 */}
                 <div className="w-full flex items-center justify-between gap-1.5 mb-1 pr-14">
                     <div className="flex items-center gap-1.5">
-                        {/* 活跃态声波动效 */}
-                        {isCurrent && (
-                            playing ? (isRepeat ? <RepeatAudioWave /> : <PlayingAudioWave />) : (
-                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent-bg shrink-0" />
-                            )
-                        )}
+                        {/* 活跃态声波动效：仅当前行挂载，避免非当前行订阅 playing */}
+                        {isCurrent && <CurrentSentencePlayIndicator isRepeat={isRepeat} />}
                         {/* 紧凑时间戳 */}
                         {timeStr && (
                             <span
@@ -539,7 +548,8 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
                 </div>
                 )}
 
-                {/* 悬停微动作栏：编辑 / 收藏 / 单句循环 / 重播。浮在行尾，不参与整行点击区。 */}
+                {/* 悬停微动作栏：编辑 / 收藏 / 单句循环 / 重播。浮在行尾，不参与整行点击区。
+                    列表每行使用原生 title + aria-label 而非常驻 Floating UI Tooltip，避免 20 行挂载近百棵弹层 hook 树。 */}
                 {!isEditing && (
                 <div
                     className={cn(
@@ -548,134 +558,113 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
                     )}
                 >
                     {onStartEdit && (
-                        <Tooltip content={t('sideSentence.editSentence')} placement="above">
-                            <button
-                                type="button"
-                                data-testid="side-sentence-edit"
-                                onClick={() => onStartEdit(sentence)}
-                                className="p-1 rounded text-secondary hover:text-primary hover:bg-surface/80 transition-colors cursor-pointer"
-                                title={t('sideSentence.editSentence')}
-                                aria-label={t('sideSentence.editSentence')}
-                            >
-                                <Pencil className="w-2.5 h-2.5" />
-                            </button>
-                        </Tooltip>
+                        <button
+                            type="button"
+                            data-testid="side-sentence-edit"
+                            onClick={() => onStartEdit(sentence)}
+                            className="p-1 rounded text-secondary hover:text-primary hover:bg-surface/80 transition-colors cursor-pointer"
+                            title={t('sideSentence.editSentence')}
+                            aria-label={t('sideSentence.editSentence')}
+                        >
+                            <Pencil className="w-2.5 h-2.5" />
+                        </button>
                     )}
-                    <Tooltip
-                        content={
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const videoId = usePlaybackSession.getState().videoId || '';
+                            void toggleSavedSentence({
+                                sentenceKey,
+                                videoId,
+                                fileHash: sentence.fileHash,
+                                sentenceIndex: sentence.index,
+                                startTime: sentence.adjustedStart ?? sentence.start,
+                                endTime: sentence.adjustedEnd ?? sentence.end,
+                                text: primaryText,
+                                textZh: sentence.textZH || newTranslation || '',
+                            }).then((saved) => {
+                                toast.success(
+                                    saved
+                                        ? t('sideSentence.sentenceSaved', { defaultValue: '已收藏至语境工坊' })
+                                        : t('sideSentence.sentenceUnsaved', { defaultValue: '已取消金句收藏' }),
+                                );
+                            }).catch(() => {
+                                toast.error(t('sideSentence.sentenceSaveFailed', { defaultValue: '收藏操作失败' }));
+                            });
+                        }}
+                        className={cn(
+                            'p-1 rounded transition-colors cursor-pointer',
+                            isSaved
+                                ? 'text-accent bg-accent-bg/15 hover:bg-accent-bg/25'
+                                : 'text-secondary hover:text-primary hover:bg-surface/80',
+                        )}
+                        title={
                             isSaved
                                 ? t('sideSentence.unsaveSentence', { defaultValue: '从语境工坊移除金句' })
                                 : t('sideSentence.saveSentence', { defaultValue: '收藏为金句到语境工坊' })
                         }
-                        placement="above"
+                        aria-label={
+                            isSaved
+                                ? t('sideSentence.unsaveSentence', { defaultValue: '从语境工坊移除金句' })
+                                : t('sideSentence.saveSentence', { defaultValue: '收藏为金句到语境工坊' })
+                        }
                     >
-                        <button
-                            type="button"
-                            onClick={() => {
-                                void toggleSavedSentence({
-                                    sentenceKey,
-                                    videoId: videoId || '',
-                                    fileHash: sentence.fileHash,
-                                    sentenceIndex: sentence.index,
-                                    startTime: sentence.adjustedStart ?? sentence.start,
-                                    endTime: sentence.adjustedEnd ?? sentence.end,
-                                    text: primaryText,
-                                    textZh: sentence.textZH || newTranslation || '',
-                                }).then((saved) => {
-                                    toast.success(
-                                        saved
-                                            ? t('sideSentence.sentenceSaved', { defaultValue: '已收藏至语境工坊' })
-                                            : t('sideSentence.sentenceUnsaved', { defaultValue: '已取消金句收藏' }),
-                                    );
-                                }).catch(() => {
-                                    toast.error(t('sideSentence.sentenceSaveFailed', { defaultValue: '收藏操作失败' }));
-                                });
-                            }}
-                            className={cn(
-                                'p-1 rounded transition-colors cursor-pointer',
-                                isSaved
-                                    ? 'text-accent bg-accent-bg/15 hover:bg-accent-bg/25'
-                                    : 'text-secondary hover:text-primary hover:bg-surface/80',
-                            )}
-                            aria-label={
-                                isSaved
-                                    ? t('sideSentence.unsaveSentence', { defaultValue: '从语境工坊移除金句' })
-                                    : t('sideSentence.saveSentence', { defaultValue: '收藏为金句到语境工坊' })
+                        <Bookmark className={cn('w-2.5 h-2.5', isSaved && 'fill-current')} />
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (onToggleSingleRepeat) {
+                                onToggleSingleRepeat(sentence);
+                            } else if (isCurrent) {
+                                usePlayer.getState().setSingleRepeat(!isRepeat);
+                            } else {
+                                usePlayer.getState().gotoSentence(sentence);
+                                usePlayer.getState().setSingleRepeat(true);
                             }
-                        >
-                            <Bookmark className={cn('w-2.5 h-2.5', isSaved && 'fill-current')} />
-                        </button>
-                    </Tooltip>
-                    <Tooltip
-                        content={
+                        }}
+                        className={cn(
+                            'p-1 rounded transition-colors cursor-pointer',
+                            isCurrent && isRepeat
+                                ? 'text-accent bg-accent-bg/20 hover:bg-accent-bg/30'
+                                : 'text-secondary hover:text-primary hover:bg-surface/80',
+                        )}
+                        title={
                             isCurrent && isRepeat
                                 ? t('sideSentence.cancelSingleLoop', { defaultValue: '关闭单句循环' })
                                 : t('sideSentence.loopSentence', { defaultValue: '开启单句循环' })
                         }
-                        placement="above"
+                        aria-label={
+                            isCurrent && isRepeat
+                                ? t('sideSentence.cancelSingleLoop', { defaultValue: '关闭单句循环' })
+                                : t('sideSentence.loopSentence', { defaultValue: '开启单句循环' })
+                        }
                     >
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (onToggleSingleRepeat) {
-                                    onToggleSingleRepeat(sentence);
-                                } else if (isCurrent) {
-                                    usePlayer.getState().setSingleRepeat(!isRepeat);
-                                } else {
-                                    usePlayer.getState().gotoSentence(sentence);
-                                    usePlayer.getState().setSingleRepeat(true);
-                                }
-                            }}
-                            className={cn(
-                                'p-1 rounded transition-colors cursor-pointer',
-                                isCurrent && isRepeat
-                                    ? 'text-accent bg-accent-bg/20 hover:bg-accent-bg/30'
-                                    : 'text-secondary hover:text-primary hover:bg-surface/80',
-                            )}
-                            title={
-                                isCurrent && isRepeat
-                                    ? t('sideSentence.cancelSingleLoop', { defaultValue: '关闭单句循环' })
-                                    : t('sideSentence.loopSentence', { defaultValue: '开启单句循环' })
-                            }
-                            aria-label={
-                                isCurrent && isRepeat
-                                    ? t('sideSentence.cancelSingleLoop', { defaultValue: '关闭单句循环' })
-                                    : t('sideSentence.loopSentence', { defaultValue: '开启单句循环' })
-                            }
-                        >
-                            <Repeat1 className="w-2.5 h-2.5" />
-                        </button>
-                    </Tooltip>
+                        <Repeat1 className="w-2.5 h-2.5" />
+                    </button>
 
                     {isTimeAdjusted && onResetTime && (
-                        <Tooltip
-                            content={t('subtitle.resetTimingTooltip', { defaultValue: '点击重置当前句子时间戳' })}
-                            placement="above"
-                        >
-                            <button
-                                type="button"
-                                data-testid="side-sentence-reset-time"
-                                onClick={() => onResetTime(sentence)}
-                                className="p-1 rounded text-warning-text hover:bg-warning-muted transition-colors cursor-pointer"
-                                title={t('subtitle.resetTimingTooltip', { defaultValue: '点击重置当前句子时间戳' })}
-                                aria-label={t('subtitle.resetTimingTooltip', { defaultValue: '点击重置当前句子时间戳' })}
-                            >
-                                <History className="w-2.5 h-2.5" />
-                            </button>
-                        </Tooltip>
-                    )}
-
-                    <Tooltip content={t('sideSentence.replaySentence', { defaultValue: '从头重播此句' })} placement="above">
                         <button
                             type="button"
-                            onClick={() => (onReplay ?? onClick)(sentence)}
-                            className="p-1 rounded text-secondary hover:text-primary hover:bg-surface/80 transition-colors cursor-pointer"
-                            title={t('sideSentence.replaySentence', { defaultValue: '从头重播此句' })}
-                            aria-label={t('sideSentence.replaySentence', { defaultValue: '从头重播此句' })}
+                            data-testid="side-sentence-reset-time"
+                            onClick={() => onResetTime(sentence)}
+                            className="p-1 rounded text-warning-text hover:bg-warning-muted transition-colors cursor-pointer"
+                            title={t('subtitle.resetTimingTooltip', { defaultValue: '点击重置当前句子时间戳' })}
+                            aria-label={t('subtitle.resetTimingTooltip', { defaultValue: '点击重置当前句子时间戳' })}
                         >
-                            <Play className="w-2.5 h-2.5 fill-current" />
+                            <History className="w-2.5 h-2.5" />
                         </button>
-                    </Tooltip>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={() => (onReplay ?? onClick)(sentence)}
+                        className="p-1 rounded text-secondary hover:text-primary hover:bg-surface/80 transition-colors cursor-pointer"
+                        title={t('sideSentence.replaySentence', { defaultValue: '从头重播此句' })}
+                        aria-label={t('sideSentence.replaySentence', { defaultValue: '从头重播此句' })}
+                    >
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                    </button>
                 </div>
                 )}
             </div>

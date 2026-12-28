@@ -1,6 +1,5 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useShallow } from 'zustand/react/shallow';
 
 import { playWord, getTtsUrl, playAudioUrl } from '@/frontend/infrastructure/audio/AudioPlayer';
 import { cn } from '@/frontend/lib/utils';
@@ -114,18 +113,23 @@ function WordBase({
 
     const cleanWord = buildCleanWord(lemma, word);
     const lookupKey = lemma || original || word;
+    const normalizedLookupKey = lookupKey.toLowerCase().trim();
     const resolvedPopKey = popKey ?? `${sentenceHash ?? ''}:${sentenceIndex ?? ''}:${original}:${cleanWord}`;
 
-    const isActiveTarget = useWordPopoverStore(
-        (s) => s.open && s.target?.popKey === resolvedPopKey,
-    );
+    const isActiveTarget = useWordPopoverStore((s) => (
+        pop === false ? false : (s.open && s.target?.popKey === resolvedPopKey)
+    ));
     const isOpen = pop !== undefined ? (pop && isActiveTarget) : isActiveTarget;
 
     const rawWordStatus = useVocabularyState(
-        useShallow((s) => (cleanWord ? s.getWordStatus(lookupKey) : undefined)),
+        (s) => (cleanWord && normalizedLookupKey ? s.wordStatuses[normalizedLookupKey] : undefined),
     );
-    const guidanceRaw = useSetting((state) => state.values.get('player.vocabularyGuidance'));
-    const pauseOnWordHover = useSetting((state) => state.values.get('player.pauseOnWordHover')) === 'true';
+    const needsGuidance = rawWordStatus === 'learning'
+        || (rawWordStatus === 'familiar' && surface === 'transcript');
+    // 仅带标注候选的词（learning / 文稿层 familiar）响应引导档位变化，其余 ~95% 普通词零重绘
+    const guidanceRaw = useSetting((state) => (
+        needsGuidance ? state.values.get('player.vocabularyGuidance') : undefined
+    ));
 
     const vocabularyGuidance: VocabularyGuidance = VOCABULARY_GUIDANCE_LEVELS.includes(guidanceRaw as VocabularyGuidance)
         ? (guidanceRaw as VocabularyGuidance)
@@ -199,6 +203,8 @@ function WordBase({
             tabIndex={0}
             title={annotationKind === 'familiar' ? t('wordStatusFamiliar') : undefined}
             onMouseEnter={(e) => {
+                // 仅在悬停事件触发时按需读取设置，避免每个 <Word> 节点在渲染期订阅该配置项
+                const pauseOnWordHover = useSetting.getState().values.get('player.pauseOnWordHover') === 'true';
                 if (pauseOnWordHover || e.altKey) {
                     usePlayer.getState().pause();
                 }

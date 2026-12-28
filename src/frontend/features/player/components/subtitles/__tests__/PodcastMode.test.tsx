@@ -268,6 +268,36 @@ describe('Podcast mode behavior contracts', () => {
         expect(gotoSentenceSpy).toHaveBeenCalledWith(secondSentence);
     });
 
+    it('PodcastViewer slices long playlists into a bounded window around currentSentence with padding instead of mounting all rows', () => {
+        const longList = Array.from({ length: 60 }, (_, idx) => ({
+            key: `${idx}:file-long`,
+            index: idx,
+            text: `Podcast line ${idx + 1}.`,
+            textZH: '',
+            start: idx * 3,
+            end: (idx + 1) * 3,
+            adjustedStart: null,
+            adjustedEnd: null,
+            fileHash: 'file-long',
+            translationKey: `tk-long-${idx}`,
+        }));
+
+        usePlayer.setState({
+            currentSentence: longList[30] as never,
+            sentences: longList as never,
+            srtTender: { clear: vi.fn(), adjusted: vi.fn(() => false) } as never,
+        });
+
+        render(<PodcastViewer />);
+
+        // 仅渲染当前句前后 12 句窗口（共 25 句），不挂载窗口外空占位 div
+        expect(screen.getAllByTestId('mock-podcast-line')).toHaveLength(25);
+        expect(screen.getByTestId('podcast-sentence-counter').textContent).toBe('31 / 60');
+        expect(screen.getByText('Podcast line 31.')).toBeDefined();
+        expect(screen.queryByText('Podcast line 1.')).toBeNull();
+        expect(screen.queryByText('Podcast line 60.')).toBeNull();
+    });
+
     it('PlaybackStage hides FullscreenSubtitleOverlay while podcastMode is active', () => {
         useLayout.setState({ podcastMode: true, fullScreen: true });
 

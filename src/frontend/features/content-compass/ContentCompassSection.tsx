@@ -257,6 +257,8 @@ function CompassCard({
                         <img
                             src={UrlUtil.toUrl(thumbnail)}
                             alt=""
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                         />
                     ) : (

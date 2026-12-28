@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useSWRConfig } from 'swr';
 import { useShallow } from 'zustand/react/shallow';
@@ -50,6 +50,258 @@ const VIRTUOSO_COMPONENTS = {
     Header: () => <div className="h-1" />,
 };
 
+const formatSceneTime = (sec: number): string => {
+    const total = Math.max(0, Math.floor(sec));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+interface SubtitleRowProps {
+    item: Sentence;
+    listPosition: number;
+    sceneDivider?: SceneBoundary;
+    isTimeAdjusted: boolean;
+    isRepeat: boolean;
+    searchQuery: string;
+    isActiveSearchMatch: boolean;
+    isEditing: boolean;
+    isSavingEdit: boolean;
+    canMergeNext: boolean;
+    isSelected: boolean;
+    isGroupStart: boolean;
+    isGroupEnd: boolean;
+    onMouseDownItem: (sentence: Sentence, listPosition: number, event: React.MouseEvent) => void;
+    onMouseEnterItem: (sentence: Sentence, listPosition: number) => void;
+    onMouseUpItem: () => void;
+    onResetTime: (sentence: Sentence) => void;
+    onClick: (sentence: Sentence) => void;
+    onReplay: (sentence: Sentence) => void;
+    onToggleSingleRepeat: (sentence: Sentence) => void;
+    onStartEdit: (sentence: Sentence) => void;
+    onCancelEdit: () => void;
+    onCommitEdit: (sentence: Sentence, nextText: string) => void;
+    onSplitAtCursor: (sentence: Sentence, draftText: string, cursorOffset: number) => void;
+    onMergeNext: (sentence: Sentence, draftText: string) => void;
+    updateCurrentRef: (el: HTMLDivElement | null, listPosition: number) => void;
+}
+
+/**
+ * 虚拟列表单句行包装器：在行内用精细 Zustand selector 订阅当前句布尔值，
+ * 避免父组件切句时击穿 `memo(SideSentence)` 导致全部可见行整窗重绘。
+ */
+const SubtitleRow = memo(function SubtitleRow({
+    item,
+    listPosition,
+    sceneDivider,
+    isTimeAdjusted,
+    isRepeat,
+    searchQuery,
+    isActiveSearchMatch,
+    isEditing,
+    isSavingEdit,
+    canMergeNext,
+    isSelected,
+    isGroupStart,
+    isGroupEnd,
+    onMouseDownItem,
+    onMouseEnterItem,
+    onMouseUpItem,
+    onResetTime,
+    onClick,
+    onReplay,
+    onToggleSingleRepeat,
+    onStartEdit,
+    onCancelEdit,
+    onCommitEdit,
+    onSplitAtCursor,
+    onMergeNext,
+    updateCurrentRef,
+}: SubtitleRowProps) {
+    const { t } = useI18nTranslation('player');
+    const isCurrent = usePlayer((s) => {
+        const curr = s.currentSentence;
+        return !!curr && curr.index === item.index && curr.fileHash === item.fileHash;
+    });
+    const rowElRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (isCurrent) {
+            updateCurrentRef(rowElRef.current, listPosition);
+        }
+    }, [isCurrent, listPosition, updateCurrentRef]);
+
+    const handleRowRef = useCallback((el: HTMLDivElement | null) => {
+        rowElRef.current = el;
+        if (isCurrent) {
+            updateCurrentRef(el, listPosition);
+        }
+    }, [isCurrent, listPosition, updateCurrentRef]);
+
+    const selectionState = useMemo(
+        () => (
+            isSelected
+                ? {
+                    isMember: true,
+                    isGroupStart,
+                    isGroupEnd,
+                }
+                : undefined
+        ),
+        [isSelected, isGroupStart, isGroupEnd],
+    );
+
+    return (
+        // 拖拽选区容器：鼠标按下/进入/抬起用于区间选择，不承担点击交互
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+        <div
+            onMouseDown={(event) => onMouseDownItem(item, listPosition, event)}
+            onMouseEnter={() => onMouseEnterItem(item, listPosition)}
+            onMouseUp={onMouseUpItem}
+            data-testid={SENTENCE_CARD_TESTID}
+            data-index={item.index}
+            data-current={isCurrent ? 'true' : 'false'}
+        >
+            {sceneDivider && (
+                <div
+                    data-testid="scene-divider"
+                    className="my-1.5 flex items-center gap-2 px-2"
+                >
+                    <div className="h-px flex-1 bg-border/50" />
+                    <button
+                        type="button"
+                        title={t('sceneCue.jumpToScene')}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onClick(item);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-metadata font-medium text-secondary transition-colors hover:bg-muted/70 hover:text-primary"
+                    >
+                        <Play className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                            {sceneDivider.kinds.includes('topic-shift')
+                                ? t('sceneCue.topicShiftLabel')
+                                : t('sceneCue.newScene')}
+                            {' · '}
+                            {formatSceneTime(item.start)}
+                        </span>
+                    </button>
+                    <div className="h-px flex-1 bg-border/50" />
+                </div>
+            )}
+            <SideSentence
+                sentence={item}
+                isTimeAdjusted={isTimeAdjusted}
+                onResetTime={onResetTime}
+                onClick={onClick}
+                onReplay={onReplay}
+                isCurrent={isCurrent}
+                isRepeat={isRepeat}
+                searchQuery={searchQuery}
+                isActiveSearchMatch={isActiveSearchMatch}
+                onToggleSingleRepeat={onToggleSingleRepeat}
+                isEditing={isEditing}
+                isSavingEdit={isSavingEdit}
+                canMergeNext={canMergeNext}
+                onStartEdit={onStartEdit}
+                onCancelEdit={onCancelEdit}
+                onCommitEdit={onCommitEdit}
+                onSplitAtCursor={onSplitAtCursor}
+                onMergeNext={onMergeNext}
+                selectionState={selectionState}
+                ref={handleRowRef}
+            />
+        </div>
+    );
+});
+
+interface SubtitleArticleRowProps {
+    block: SentenceBlock;
+    searchQuery: string;
+    activeMatchedSentenceIndex: number;
+    showSideTranslation: boolean;
+    fontSize?: string;
+    onSentenceClick: (sentence: Sentence) => void;
+    onToggleSingleRepeat: (sentence: Sentence) => void;
+    isRepeat: boolean;
+    editingSentenceKey: string | null;
+    isSavingEdit: boolean;
+    onStartEdit: (sentence: Sentence) => void;
+    onCancelEdit: () => void;
+    onCommitEdit: (sentence: Sentence, nextText: string) => void;
+    onRegisterActiveBlock: (el: HTMLDivElement | null) => void;
+}
+
+/**
+ * 连贯讲稿模式段落行包装器：仅在当前句落在本段落内时才向 ArticleBlock 传入该句，
+ * 切句时非活跃段落 selector 恒返回 null，零重绘。
+ */
+const SubtitleArticleRow = memo(function SubtitleArticleRow({
+    block,
+    searchQuery,
+    activeMatchedSentenceIndex,
+    showSideTranslation,
+    fontSize,
+    onSentenceClick,
+    onToggleSingleRepeat,
+    isRepeat,
+    editingSentenceKey,
+    isSavingEdit,
+    onStartEdit,
+    onCancelEdit,
+    onCommitEdit,
+    onRegisterActiveBlock,
+}: SubtitleArticleRowProps) {
+    const activeSentenceInBlock = usePlayer((s) => {
+        const curr = s.currentSentence;
+        if (!curr) return null;
+        return block.sentences.some(
+            (item) => item.index === curr.index && item.fileHash === curr.fileHash,
+        )
+            ? curr
+            : null;
+    });
+    const blockElRef = useRef<HTMLDivElement | null>(null);
+    const hasActiveCurrent = activeSentenceInBlock !== null;
+
+    useEffect(() => {
+        if (hasActiveCurrent) {
+            onRegisterActiveBlock(blockElRef.current);
+        }
+    }, [hasActiveCurrent, onRegisterActiveBlock]);
+
+    const handleBlockRef = useCallback((el: HTMLDivElement | null) => {
+        blockElRef.current = el;
+        if (hasActiveCurrent) {
+            onRegisterActiveBlock(el);
+        }
+    }, [hasActiveCurrent, onRegisterActiveBlock]);
+
+    return (
+        <ArticleBlock
+            ref={handleBlockRef}
+            block={block}
+            currentSentence={activeSentenceInBlock}
+            searchQuery={searchQuery}
+            activeMatchedSentenceIndex={activeMatchedSentenceIndex}
+            showSideTranslation={showSideTranslation}
+            fontSize={fontSize}
+            onSentenceClick={onSentenceClick}
+            onToggleSingleRepeat={onToggleSingleRepeat}
+            isRepeat={isRepeat}
+            editingSentenceKey={editingSentenceKey}
+            isSavingEdit={isSavingEdit}
+            onStartEdit={onStartEdit}
+            onCancelEdit={onCancelEdit}
+            onCommitEdit={onCommitEdit}
+        />
+    );
+});
+
 export default function Subtitle() {
     const showSideBar = useLayout((state) => state.showSideBar);
     const showTranscript = useLayout((state) => state.showTranscript);
@@ -65,6 +317,10 @@ export default function Subtitle() {
     const changeShowSideTranslation = usePlayerUi((state) => state.changeShowSideTranslation);
     const { t } = useI18nTranslation('player');
     const transcriptEditing = useTranscriptEditing();
+    const transcriptEditingRef = useRef(transcriptEditing);
+    useEffect(() => {
+        transcriptEditingRef.current = transcriptEditing;
+    }, [transcriptEditing]);
     const { currentSentence, subtitle, singleRepeat, hoverRepeat, virtualGroup, srtTender } = usePlayer(
         useShallow((s) => ({
             currentSentence: s.currentSentence,
@@ -213,6 +469,7 @@ export default function Subtitle() {
      * 其余所有「位置」概念（滚动定位、搜索匹配、拖拽选区）都必须基于这份列表，
      * 否则筛选后下标会错位到别的句子上。
      */
+    const activeSentenceForFilter = vocabularyFilter === 'all' ? null : currentSentence;
     const displaySentences = useMemo(
         () =>
             filterTranscriptSentences(
@@ -220,11 +477,11 @@ export default function Subtitle() {
                 vocabularyFilter,
                 countOf,
                 (sentence) =>
-                    !!currentSentence
-                    && sentence.index === currentSentence.index
-                    && sentence.fileHash === currentSentence.fileHash,
+                    !!activeSentenceForFilter
+                    && sentence.index === activeSentenceForFilter.index
+                    && sentence.fileHash === activeSentenceForFilter.fileHash,
             ),
-        [subtitle, vocabularyFilter, countOf, currentSentence],
+        [subtitle, vocabularyFilter, countOf, activeSentenceForFilter],
     );
 
     const filterCounts = useMemo(() => {
@@ -238,14 +495,21 @@ export default function Subtitle() {
         return { all: subtitle.length, learning, familiar };
     }, [subtitle, countOf]);
 
+    const displaySentenceIndexMap = useMemo(() => {
+        const indexMap = new Map<string, number>();
+        for (let i = 0; i < displaySentences.length; i++) {
+            const item = displaySentences[i];
+            indexMap.set(`${item.fileHash}:${item.index}`, i);
+        }
+        return indexMap;
+    }, [displaySentences]);
+
     const currentListPosition = useMemo(() => {
         if (!currentSentence || displaySentences.length === 0) {
             return -1;
         }
-        return displaySentences.findIndex(
-            (item) => item.index === currentSentence.index && item.fileHash === currentSentence.fileHash
-        );
-    }, [currentSentence, displaySentences]);
+        return displaySentenceIndexMap.get(`${currentSentence.fileHash}:${currentSentence.index}`) ?? -1;
+    }, [currentSentence, displaySentences.length, displaySentenceIndexMap]);
 
     // 字幕列表整体换掉（换视频/重新加载）时清掉「上次同步下标」的去重记忆：
     // 新列表里同一下标代表的是另一句，必须允许重新同步一次。
@@ -512,10 +776,10 @@ export default function Subtitle() {
         };
     }, [finalizeSelection]);
 
-    const handleMouseDown = useCallback((sentence: Sentence, listPosition: number) => (event: React.MouseEvent) => {
+    const handleMouseDownItem = useCallback((sentence: Sentence, listPosition: number, event: React.MouseEvent) => {
         const target = event.target as HTMLElement | null;
         if (
-            transcriptEditing.editingSentenceKey !== null
+            transcriptEditingRef.current.editingSentenceKey !== null
             || target?.closest('[data-word="true"]')
             || target?.closest('button')
             || target?.closest('[data-inline-editor="true"], textarea, input')
@@ -531,9 +795,9 @@ export default function Subtitle() {
             sentence,
         };
         selectionRangeRef.current = null;
-    }, [transcriptEditing.editingSentenceKey]);
+    }, []);
 
-    const handleMouseEnter = useCallback((_sentence: Sentence, listPosition: number) => () => {
+    const handleMouseEnterItem = useCallback((_sentence: Sentence, listPosition: number) => {
         const state = dragStateRef.current;
         if (!state.active || state.startListPosition === null) {
             return;
@@ -546,6 +810,30 @@ export default function Subtitle() {
     const handleMouseUp = useCallback(() => {
         finalizeSelection();
     }, [finalizeSelection]);
+
+    const handleStartEdit = useCallback((targetSentence: Sentence) => {
+        transcriptEditingRef.current.startEditing(targetSentence);
+    }, []);
+
+    const handleCancelEdit = useCallback(() => {
+        transcriptEditingRef.current.cancelEditing();
+    }, []);
+
+    const handleCommitEdit = useCallback((targetSentence: Sentence, nextText: string) => {
+        void transcriptEditingRef.current.commitEdit(targetSentence, nextText);
+    }, []);
+
+    const handleSplitAtCursor = useCallback((targetSentence: Sentence, draftText: string, cursorOffset: number) => {
+        void transcriptEditingRef.current.splitAtCursor(targetSentence, draftText, cursorOffset);
+    }, []);
+
+    const handleMergeNext = useCallback((targetSentence: Sentence, draftText: string) => {
+        void transcriptEditingRef.current.mergeWithNext(targetSentence, draftText);
+    }, []);
+
+    const handleRegisterActiveBlock = useCallback((el: HTMLDivElement | null) => {
+        activeBlockRef.current = el;
+    }, []);
 
     /**
      * Virtuoso 滚动容器（重）挂载时挂载/卸载用户输入监听。
@@ -627,126 +915,107 @@ export default function Subtitle() {
         }
     }, []);
 
+    const isRepeat = singleRepeat || hoverRepeat;
+    const editingSentenceKey = transcriptEditing.editingSentenceKey;
+    const isSavingEdit = transcriptEditing.saving;
+    const displaySentenceCount = displaySentences.length;
+
     const renderItem = useCallback((listPosition: number, item: Sentence) => {
-        const isCurrent = !!currentSentence && item.index === currentSentence.index && item.fileHash === currentSentence.fileHash;
         const itemKey = `${item.fileHash}-${item.index}`;
         const isSelected =
             virtualGroupMeta.hasGroup &&
             virtualGroupMeta.keyGroupSet.has(itemKey);
         const isGroupStart = isSelected && itemKey === virtualGroupMeta.firstKey;
         const isGroupEnd = isSelected && itemKey === virtualGroupMeta.lastKey;
-        const sceneDivider = sceneDividersByIndex.get(item.index);
-        const formatSceneTime = (sec: number): string => {
-            const total = Math.max(0, Math.floor(sec));
-            const h = Math.floor(total / 3600);
-            const m = Math.floor((total % 3600) / 60);
-            const s = total % 60;
-            const mm = String(m).padStart(2, '0');
-            const ss = String(s).padStart(2, '0');
-            return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-        };
+
         return (
-            // 拖拽选区容器：鼠标按下/进入/抬起用于区间选择，不承担点击交互
-            // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-            <div
-                onMouseDown={handleMouseDown(item, listPosition)}
-                onMouseEnter={handleMouseEnter(item, listPosition)}
-                onMouseUp={handleMouseUp}
-                data-testid={SENTENCE_CARD_TESTID}
-                data-index={item.index}
-                data-current={isCurrent ? 'true' : 'false'}
-            >
-                {sceneDivider && (
-                    <div
-                        data-testid="scene-divider"
-                        className="my-1.5 flex items-center gap-2 px-2"
-                    >
-                        <div className="h-px flex-1 bg-border/50" />
-                        <button
-                            type="button"
-                            title={t('sceneCue.jumpToScene')}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                handleSentenceClick(item);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-metadata font-medium text-secondary transition-colors hover:bg-muted/70 hover:text-primary"
-                        >
-                            <Play className="h-3.5 w-3.5 shrink-0" />
-                            <span>
-                                {sceneDivider.kinds.includes('topic-shift')
-                                    ? t('sceneCue.topicShiftLabel')
-                                    : t('sceneCue.newScene')}
-                                {' · '}
-                                {formatSceneTime(item.start)}
-                            </span>
-                        </button>
-                        <div className="h-px flex-1 bg-border/50" />
-                    </div>
-                )}
-                <SideSentence
-                    sentence={item}
-                    isTimeAdjusted={srtTender?.adjusted(item) ?? false}
-                    onResetTime={handleResetTime}
-                    onClick={handleSentenceClick}
-                    onReplay={handleSentenceReplay}
-                    isCurrent={isCurrent}
-                    isRepeat={singleRepeat || hoverRepeat}
-                    searchQuery={searchQuery}
-                    isActiveSearchMatch={activeMatchedSentenceIndex === item.index}
-                    onToggleSingleRepeat={handleToggleSingleRepeat}
-                    isEditing={transcriptEditing.editingSentenceKey === sentenceEditKey(item)}
-                    isSavingEdit={transcriptEditing.saving}
-                    canMergeNext={vocabularyFilter === 'all' && listPosition + 1 < displaySentences.length}
-                    onStartEdit={transcriptEditing.startEditing}
-                    onCancelEdit={transcriptEditing.cancelEditing}
-                    onCommitEdit={(targetSentence, nextText) => {
-                        void transcriptEditing.commitEdit(targetSentence, nextText);
-                    }}
-                    onSplitAtCursor={(targetSentence, draftText, cursorOffset) => {
-                        void transcriptEditing.splitAtCursor(targetSentence, draftText, cursorOffset);
-                    }}
-                    onMergeNext={(targetSentence, draftText) => {
-                        void transcriptEditing.mergeWithNext(targetSentence, draftText);
-                    }}
-                    selectionState={
-                        isSelected
-                            ? {
-                                isMember: true,
-                                isGroupStart,
-                                isGroupEnd,
-                            }
-                            : undefined
-                    }
-                    ref={(ref) => {
-                        if (isCurrent) {
-                            updateCurrentRef(ref, listPosition);
-                        }
-                    }}
-                />
-            </div>
+            <SubtitleRow
+                item={item}
+                listPosition={listPosition}
+                sceneDivider={sceneDividersByIndex.get(item.index)}
+                isTimeAdjusted={srtTender?.adjusted(item) ?? false}
+                isRepeat={isRepeat}
+                searchQuery={searchQuery}
+                isActiveSearchMatch={activeMatchedSentenceIndex === item.index}
+                isEditing={editingSentenceKey === sentenceEditKey(item)}
+                isSavingEdit={isSavingEdit}
+                canMergeNext={vocabularyFilter === 'all' && listPosition + 1 < displaySentenceCount}
+                isSelected={isSelected}
+                isGroupStart={isGroupStart}
+                isGroupEnd={isGroupEnd}
+                onMouseDownItem={handleMouseDownItem}
+                onMouseEnterItem={handleMouseEnterItem}
+                onMouseUpItem={handleMouseUp}
+                onResetTime={handleResetTime}
+                onClick={handleSentenceClick}
+                onReplay={handleSentenceReplay}
+                onToggleSingleRepeat={handleToggleSingleRepeat}
+                onStartEdit={handleStartEdit}
+                onCancelEdit={handleCancelEdit}
+                onCommitEdit={handleCommitEdit}
+                onSplitAtCursor={handleSplitAtCursor}
+                onMergeNext={handleMergeNext}
+                updateCurrentRef={updateCurrentRef}
+            />
         );
     }, [
-        currentSentence,
-        handleMouseDown,
-        handleMouseEnter,
-        handleMouseUp,
-        singleRepeat,
-        hoverRepeat,
-        updateCurrentRef,
         virtualGroupMeta,
+        sceneDividersByIndex,
+        srtTender,
+        isRepeat,
         searchQuery,
         activeMatchedSentenceIndex,
-        srtTender,
+        editingSentenceKey,
+        isSavingEdit,
+        vocabularyFilter,
+        displaySentenceCount,
+        handleMouseDownItem,
+        handleMouseEnterItem,
+        handleMouseUp,
         handleResetTime,
         handleSentenceClick,
         handleSentenceReplay,
         handleToggleSingleRepeat,
-        sceneDividersByIndex,
-        vocabularyFilter,
-        displaySentences.length,
-        transcriptEditing,
-        t,
+        handleStartEdit,
+        handleCancelEdit,
+        handleCommitEdit,
+        handleSplitAtCursor,
+        handleMergeNext,
+        updateCurrentRef,
+    ]);
+
+    const renderArticleItem = useCallback((_index: number, block: SentenceBlock) => (
+        <SubtitleArticleRow
+            key={`block-${block.repr.fileHash}-${block.repr.index}`}
+            block={block}
+            searchQuery={searchQuery}
+            activeMatchedSentenceIndex={activeMatchedSentenceIndex}
+            showSideTranslation={showSideTranslation}
+            fontSize={fontSize}
+            onSentenceClick={handleSentenceClick}
+            onToggleSingleRepeat={handleToggleSingleRepeat}
+            isRepeat={isRepeat}
+            editingSentenceKey={editingSentenceKey}
+            isSavingEdit={isSavingEdit}
+            onStartEdit={handleStartEdit}
+            onCancelEdit={handleCancelEdit}
+            onCommitEdit={handleCommitEdit}
+            onRegisterActiveBlock={handleRegisterActiveBlock}
+        />
+    ), [
+        searchQuery,
+        activeMatchedSentenceIndex,
+        showSideTranslation,
+        fontSize,
+        handleSentenceClick,
+        handleToggleSingleRepeat,
+        isRepeat,
+        editingSentenceKey,
+        isSavingEdit,
+        handleStartEdit,
+        handleCancelEdit,
+        handleCommitEdit,
+        handleRegisterActiveBlock,
     ]);
 
     return (
@@ -887,33 +1156,7 @@ export default function Subtitle() {
                             showSideBar && 'scrollbar-none',
                         )}
                         data={blocks}
-                        itemContent={(_index, block) => {
-                            const hasActiveCurrent = block.sentences.some(
-                                (s) => !!currentSentence && s.index === currentSentence.index && s.fileHash === currentSentence.fileHash,
-                            );
-                            return (
-                                <ArticleBlock
-                                    ref={hasActiveCurrent ? activeBlockRef : undefined}
-                                    key={`block-${block.repr.fileHash}-${block.repr.index}`}
-                                    block={block}
-                                    currentSentence={currentSentence}
-                                    searchQuery={searchQuery}
-                                    activeMatchedSentenceIndex={activeMatchedSentenceIndex}
-                                    showSideTranslation={showSideTranslation}
-                                    fontSize={fontSize}
-                                    onSentenceClick={handleSentenceClick}
-                                    onToggleSingleRepeat={handleToggleSingleRepeat}
-                                    isRepeat={singleRepeat || hoverRepeat}
-                                    editingSentenceKey={transcriptEditing.editingSentenceKey}
-                                    isSavingEdit={transcriptEditing.saving}
-                                    onStartEdit={transcriptEditing.startEditing}
-                                    onCancelEdit={transcriptEditing.cancelEditing}
-                                    onCommitEdit={(targetSentence, nextText) => {
-                                        void transcriptEditing.commitEdit(targetSentence, nextText);
-                                    }}
-                                />
-                            );
-                        }}
+                        itemContent={renderArticleItem}
                         components={VIRTUOSO_COMPONENTS}
                     />
                 ) : (

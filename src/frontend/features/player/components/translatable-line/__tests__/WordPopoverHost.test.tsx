@@ -422,4 +422,33 @@ describe('Word + WordPopoverHost', () => {
             expect(videoLearningApi.updateWordState).toHaveBeenCalledWith('ephemeral', 'known');
         });
     });
+
+    it('悬停暂停配置按需在 mouseEnter 时读取，不依赖渲染期订阅即可即时生效', async () => {
+        const { usePlayer } = await import('@/frontend/features/player/playerStore');
+        const pauseSpy = vi.fn();
+        usePlayer.setState({ pause: pauseSpy as never });
+
+        renderWithHost(
+            <Word
+                word="hoverable"
+                original="hoverable"
+                lemma="hoverable"
+                sentenceText="A hoverable word."
+                sentenceIndex={7}
+                sentenceHash="hash-7"
+                popKey="hash-7:7:0"
+                show={true}
+            />,
+        );
+
+        const wordSpan = screen.getByText('hoverable').closest('[data-word="true"]') as HTMLElement;
+
+        useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'false']]) });
+        fireEvent.mouseEnter(wordSpan);
+        expect(pauseSpy).not.toHaveBeenCalled();
+
+        useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'true']]) });
+        fireEvent.mouseEnter(wordSpan);
+        expect(pauseSpy).toHaveBeenCalledTimes(1);
+    });
 });

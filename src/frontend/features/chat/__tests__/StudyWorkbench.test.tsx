@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Theme } from '@astryxdesign/core/theme';
 import { LinkProvider } from '@astryxdesign/core/Link';
 import { themes } from '@/astryx-themes';
@@ -466,7 +466,7 @@ describe('整句学习 AI-Native 工作台组件套件', () => {
         expect(screen.getByTestId('inline-expression-popover')).toBeDefined();
     });
 
-    it('通过 Astryx math 渲染器正确渲染 $\\rightarrow$ 与 \\(...\\) 行内数学表达式，同时不误伤美元价格，收获摘要也转为可读符号', () => {
+    it('通过 Astryx math 渲染器正确渲染 $\\rightarrow$ 与 \\(...\\) 行内数学表达式，同时不误伤美元价格，收获摘要也转为可读符号', async () => {
         expect(extractCleanTakeaway('核心逻辑：技能 $\\rightarrow$ 影响力；价格是 $5 和 $10。')).toBe('核心逻辑：技能 → 影响力；价格是 $5 和 $10。');
         expect(preprocessStudyMarkdown('价格是 $5 与 `\\(\\rightarrow\\)` 以及 \\(\\Rightarrow\\)', false))
             .toBe('价格是 $5 与 `\\(\\rightarrow\\)` 以及 $\\Rightarrow$');
@@ -517,7 +517,9 @@ describe('整句学习 AI-Native 工作台组件套件', () => {
 
         const mathNodes = screen.getAllByTestId('markdown-math-inline');
         expect(mathNodes).toHaveLength(2);
-        expect(container.querySelectorAll('.katex')).toHaveLength(2);
+        await waitFor(() => {
+            expect(container.querySelectorAll('.katex')).toHaveLength(2);
+        });
         expect(container.textContent).toContain('$5 和 $10');
         expect(container.textContent).not.toContain('$\\rightarrow$');
     });

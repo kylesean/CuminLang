@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { t as i18nT } from 'i18next';
@@ -88,6 +88,7 @@ export default function ScriptReaderPage() {
     const [documents, setDocuments] = useState<ReaderDocumentSummary[]>([]);
     const [loadingDocs, setLoadingDocs] = useState(true);
     const [docQuery, setDocQuery] = useState('');
+    const deferredDocQuery = useDeferredValue(docQuery);
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [selectedVideoId, setSelectedVideoId] = useState<string>(routeVideoId ?? '');
 
@@ -110,6 +111,7 @@ export default function ScriptReaderPage() {
 
     const [filter, setFilter] = useState<ScriptReaderFilter>('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const [showTranslation, setShowTranslation] = useState(true);
     const [savedByKey, setSavedByKey] = useState<Map<string, SavedSentenceVO>>(() => new Map());
     const [candidateState, setCandidateState] = useState<{ videoId: string; words: string[] }>({
@@ -389,10 +391,10 @@ export default function ScriptReaderPage() {
     }, [activeDocVideoId, activeDocSrtFile, docReloadToken, requestReaderTranslation]);
 
     const filteredDocs = useMemo(() => {
-        const q = docQuery.trim().toLowerCase();
+        const q = deferredDocQuery.trim().toLowerCase();
         if (!q) return documents;
         return documents.filter((d) => d.title.toLowerCase().includes(q));
-    }, [documents, docQuery]);
+    }, [documents, deferredDocQuery]);
 
     const vocabularyCounts = useTranscriptVocabularyCounts(activeSentences);
     const countOf = useCallback(
@@ -401,7 +403,7 @@ export default function ScriptReaderPage() {
         [vocabularyCounts],
     );
 
-    const searchActive = searchQuery.trim() !== '';
+    const searchActive = deferredSearchQuery.trim() !== '';
     const searchTranslations = useSubtitleTranslation(
         (state) => (searchActive ? state.translations : EMPTY_TRANSLATIONS),
     );
@@ -424,13 +426,13 @@ export default function ScriptReaderPage() {
         () => filterReaderSentences({
             sentences: activeSentences,
             filter,
-            query: searchQuery,
+            query: deferredSearchQuery,
             countOf,
             savedKeys,
             translations: searchTranslations,
             candidateWords: effectiveCandidateWords,
         }),
-        [activeSentences, filter, searchQuery, countOf, savedKeys, searchTranslations, effectiveCandidateWords],
+        [activeSentences, filter, deferredSearchQuery, countOf, savedKeys, searchTranslations, effectiveCandidateWords],
     );
 
     const paragraphs = useMemo(
@@ -1123,7 +1125,7 @@ export default function ScriptReaderPage() {
                                                         editingSentenceKey={editingSentenceKey}
                                                         isSavingEdit={isSavingEdit}
                                                         showTranslation={showTranslation}
-                                                        searchQuery={searchQuery}
+                                                        searchQuery={deferredSearchQuery}
                                                         savedKeys={savedKeys}
                                                         savedByKey={savedByKey}
                                                         onSelectSentence={handleSelectSentence}
@@ -1147,7 +1149,7 @@ export default function ScriptReaderPage() {
                                                     editingSentenceKey={editingSentenceKey}
                                                     isSavingEdit={isSavingEdit}
                                                     showTranslation={showTranslation}
-                                                    searchQuery={searchQuery}
+                                                    searchQuery={deferredSearchQuery}
                                                     savedKeys={savedKeys}
                                                     savedByKey={savedByKey}
                                                     onSelectSentence={handleSelectSentence}

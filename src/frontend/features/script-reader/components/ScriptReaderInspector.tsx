@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
     Bookmark,
     BookOpenText,
@@ -24,7 +24,7 @@ import type {
 import type { Sentence } from '@/common/types/SentenceC';
 import type { SubtitleComprehensionVO } from '@/common/types/subtitleComprehension';
 import TimeUtil from '@/common/utils/TimeUtil';
-import StudyCopilotPane from '@/frontend/features/chat/components/StudyCopilotPane';
+const StudyCopilotPane = lazy(() => import('@/frontend/features/chat/components/StudyCopilotPane'));
 import type { SentenceBlock } from '@/frontend/features/player/lib/sentence-grouping';
 import { playerApi } from '@/frontend/features/player/playerApi';
 import { cn } from '@/frontend/lib/utils';
@@ -533,38 +533,40 @@ function InspectorActiveBody({
 
             {/* 下半区：按需唤醒的 AI 精读搭档 */}
             <div className="flex-1 min-h-0 flex flex-col">
-                <StudyCopilotPane
-                    compact
-                    sentenceText={displayText}
-                    messages={copilot.messageViews}
-                    isBusy={copilot.isBusy}
-                    sessionReady={copilot.sessionReady}
-                    cloudAvailable={copilot.cloudAvailable}
-                    chatErrorText={copilot.chatErrorText ?? copilot.sessionError}
-                    input={copilot.input}
-                    onInputChange={copilot.setInput}
-                    onSubmit={(val) => void copilot.handleSubmit(val)}
-                    onStop={copilot.stop}
-                    onClearConversation={copilot.clearConversation}
-                    onPreviewSubtitleLine={(idx) => onJumpToSentenceIndex(idx)}
-                    onAppendToNote={(takeaway) => {
-                        const lastUserPrompt = [...copilot.messageViews]
-                            .reverse()
-                            .find((msg) => msg.role === 'user')
-                            ?.blocks.map((b) => (b.kind === 'text' ? b.text : ''))
-                            .join(' ') ?? '';
-                        const inferredTag: SavedSentenceTag | undefined =
-                            /核心表达|英文造句|替换说法/.test(lastUserPrompt)
-                                ? 'expression'
-                                : /长难句|句型|语法/.test(lastUserPrompt)
-                                    ? 'grammar'
-                                    : undefined;
-                        void onAppendNoteText(sentence, unitContext, takeaway, inferredTag);
-                    }}
-                    attachedFocusExpr={copilot.attachedFocusExpr}
-                    onClearFocusExpr={() => copilot.setAttachedFocusExpr(null)}
-                    dictation={copilot.dictation}
-                />
+                <Suspense fallback={null}>
+                    <StudyCopilotPane
+                        compact
+                        sentenceText={displayText}
+                        messages={copilot.messageViews}
+                        isBusy={copilot.isBusy}
+                        sessionReady={copilot.sessionReady}
+                        cloudAvailable={copilot.cloudAvailable}
+                        chatErrorText={copilot.chatErrorText ?? copilot.sessionError}
+                        input={copilot.input}
+                        onInputChange={copilot.setInput}
+                        onSubmit={(val) => void copilot.handleSubmit(val)}
+                        onStop={copilot.stop}
+                        onClearConversation={copilot.clearConversation}
+                        onPreviewSubtitleLine={(idx) => onJumpToSentenceIndex(idx)}
+                        onAppendToNote={(takeaway) => {
+                            const lastUserPrompt = [...copilot.messageViews]
+                                .reverse()
+                                .find((msg) => msg.role === 'user')
+                                ?.blocks.map((b) => (b.kind === 'text' ? b.text : ''))
+                                .join(' ') ?? '';
+                            const inferredTag: SavedSentenceTag | undefined =
+                                /核心表达|英文造句|替换说法/.test(lastUserPrompt)
+                                    ? 'expression'
+                                    : /长难句|句型|语法/.test(lastUserPrompt)
+                                        ? 'grammar'
+                                        : undefined;
+                            void onAppendNoteText(sentence, unitContext, takeaway, inferredTag);
+                        }}
+                        attachedFocusExpr={copilot.attachedFocusExpr}
+                        onClearFocusExpr={() => copilot.setAttachedFocusExpr(null)}
+                        dictation={copilot.dictation}
+                    />
+                </Suspense>
             </div>
         </div>
     );

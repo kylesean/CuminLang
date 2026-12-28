@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { t as i18nT } from 'i18next';
@@ -162,6 +162,7 @@ export default function ContextStudioPage() {
     });
     const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
     const [searchTerm, setSearchTerm] = useState('');
+    const deferredSearchTerm = useDeferredValue(searchTerm);
     const [explicitSelection, setExplicitSelection] = useState<StudioSelection>(null);
     const [editingWord, setEditingWord] = useState<WordItem | null>(null);
 
@@ -276,7 +277,7 @@ export default function ContextStudioPage() {
     }, [sentences]);
 
     const filteredItems = useMemo<FilteredAssetEntry[]>(() => {
-        const q = searchTerm.trim().toLowerCase();
+        const q = deferredSearchTerm.trim().toLowerCase();
         const showWords = activeFilter !== 'sentences';
         const showSentences = activeFilter === 'all' || activeFilter === 'sentences';
 
@@ -318,7 +319,7 @@ export default function ContextStudioPage() {
             : [];
 
         return [...sentenceEntries, ...wordEntries];
-    }, [activeFilter, activeSentenceTag, effectiveSourceId, words, sentences, dueWords, searchTerm]);
+    }, [activeFilter, activeSentenceTag, effectiveSourceId, words, sentences, dueWords, deferredSearchTerm]);
 
     const filteredSentences = useMemo(
         () =>
