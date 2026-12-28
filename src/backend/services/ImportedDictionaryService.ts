@@ -42,6 +42,13 @@ interface ImportedDictionaryRow {
     translation: string;
 }
 
+/** 导入只读词典连接的 SQLite 性能 PRAGMA（8MB 页缓存、内存临时表、64MB mmap）。 */
+const IMPORTED_DICT_READONLY_PRAGMAS = [
+    'cache_size = -8000',
+    'temp_store = MEMORY',
+    'mmap_size = 67108864',
+] as const;
+
 /**
  * 解析 CSV 文本为词条列表。
  *
@@ -343,6 +350,7 @@ export default class ImportedDictionaryService {
     private readonly logger = getMainLogger('ImportedDictionaryService');
     private readonly connections = new Map<string, Database.Database>();
     private readonly statements = new Map<string, Database.Statement>();
+    private registryCache: { root: string; registry: DictionaryRegistry } | null = null;
 
     /** 词典根目录。 */
     private dictionaryRoot(): string {
@@ -351,18 +359,33 @@ export default class ImportedDictionaryService {
 
     /** 读取注册表；文件缺失或损坏时视为空（不静默修复损坏内容）。 */
     private readRegistry(): DictionaryRegistry {
-        const file = path.join(this.dictionaryRoot(), REGISTRY_FILE);
+        const root = this.dictionaryRoot();
+        if (this.registryCache && this.registryCache.root === root) {
+            return this.registryCache.registry;
+        }
+        if (this.registryCache && this.registryCache.root !== root) {
+            // 词典根目录切换（例如测试隔离目录切换）时释放旧目录连接，避免串台。
+            this.closeAll();
+        }
+        const file = path.join(root, REGISTRY_FILE);
         if (!fs.existsSync(file)) {
-            return { schemaVersion: REGISTRY_SCHEMA_VERSION, dictionaries: [] };
+            const empty: DictionaryRegistry = { schemaVersion: REGISTRY_SCHEMA_VERSION, dictionaries: [] };
+            this.registryCache = { root, registry: empty };
+            return empty;
         }
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DictionaryRegistry>;
         if (parsed.schemaVersion !== REGISTRY_SCHEMA_VERSION || !Array.isArray(parsed.dictionaries)) {
             throw new Error(`导入词典注册表版本不匹配: ${file}`);
         }
-        return { schemaVersion: REGISTRY_SCHEMA_VERSION, dictionaries: parsed.dictionaries };
+        const registry: DictionaryRegistry = {
+            schemaVersion: REGISTRY_SCHEMA_VERSION,
+            dictionaries: parsed.dictionaries,
+        };
+        this.registryCache = { root, registry };
+        return registry;
     }
 
-    /** 原子写入注册表。 */
+    /** 原子写入注册表并同步刷新内存缓存。 */
     private writeRegistry(registry: DictionaryRegistry): void {
         const root = this.dictionaryRoot();
         fs.mkdirSync(root, { recursive: true });
@@ -370,11 +393,18 @@ export default class ImportedDictionaryService {
         const temp = `${file}.tmp`;
         fs.writeFileSync(temp, JSON.stringify(registry, null, 2), 'utf8');
         fs.renameSync(temp, file);
+        this.registryCache = {
+            root,
+            registry: {
+                schemaVersion: registry.schemaVersion,
+                dictionaries: [...registry.dictionaries],
+            },
+        };
     }
 
     /** 列出已导入词典。 */
     public list(): ImportedDictionaryVO[] {
-        return this.readRegistry().dictionaries;
+        return [...this.readRegistry().dictionaries];
     }
 
     /**
@@ -417,8 +447,10 @@ export default class ImportedDictionaryService {
             importedAt: new Date().toISOString(),
         };
         const registry = this.readRegistry();
-        registry.dictionaries.push(vo);
-        this.writeRegistry(registry);
+        this.writeRegistry({
+            schemaVersion: registry.schemaVersion,
+            dictionaries: [...registry.dictionaries, vo],
+        });
         this.logger.info('imported dictionary', { id, name: parsed.name, format, entryCount });
         return vo;
     }
@@ -435,8 +467,10 @@ export default class ImportedDictionaryService {
         }
         this.closeConnection(id);
         fs.rmSync(path.join(this.dictionaryRoot(), id), { recursive: true, force: true });
-        registry.dictionaries = registry.dictionaries.filter((dictionary) => dictionary.id !== id);
-        this.writeRegistry(registry);
+        this.writeRegistry({
+            schemaVersion: registry.schemaVersion,
+            dictionaries: registry.dictionaries.filter((dictionary) => dictionary.id !== id),
+        });
     }
 
     /**
@@ -447,12 +481,28 @@ export default class ImportedDictionaryService {
      */
     public setEnabled(id: string, enabled: boolean): void {
         const registry = this.readRegistry();
-        const target = registry.dictionaries.find((dictionary) => dictionary.id === id);
-        if (!target) {
+        if (!registry.dictionaries.some((dictionary) => dictionary.id === id)) {
             throw new Error(`词典不存在：${id}`);
         }
-        target.enabled = enabled;
-        this.writeRegistry(registry);
+        this.writeRegistry({
+            schemaVersion: registry.schemaVersion,
+            dictionaries: registry.dictionaries.map((dictionary) => (
+                dictionary.id === id ? { ...dictionary, enabled } : dictionary
+            )),
+        });
+    }
+
+    /** 关闭全部已打开的只读词典连接，便于应用优雅退出与测试清理。 */
+    public closeAll(): void {
+        this.statements.clear();
+        for (const db of this.connections.values()) {
+            try {
+                db.close();
+            } catch {
+                // noop
+            }
+        }
+        this.connections.clear();
     }
 
     /**
@@ -556,6 +606,13 @@ export default class ImportedDictionaryService {
                 readonly: true,
                 fileMustExist: true,
             });
+            for (const pragma of IMPORTED_DICT_READONLY_PRAGMAS) {
+                try {
+                    db.pragma(pragma);
+                } catch {
+                    // 忽略不支持特定 PRAGMA 的环境。
+                }
+            }
             this.connections.set(id, db);
             statement = db.prepare('SELECT word, phonetic, translation FROM entries WHERE word_key = ?');
             this.statements.set(id, statement);

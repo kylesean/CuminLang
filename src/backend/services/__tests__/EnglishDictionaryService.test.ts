@@ -355,4 +355,68 @@ describe('EnglishDictionaryService', () => {
             await service.remove();
         }
     });
+
+    it('多义项词按 synset 批量拉取同义词且仅查一次反义词，同时缓存安装状态并在切换目录后自动失效', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cl-oewn-batch-'));
+        const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cl-oewn-empty-'));
+        tempRoots.push(root, emptyRoot);
+        mockAppStateRoot.current = root;
+
+        const dictDir = path.join(root, 'dict');
+        const installDir = path.join(root, 'oewn-english');
+        fs.mkdirSync(dictDir, { recursive: true });
+        fs.mkdirSync(installDir, { recursive: true });
+
+        // 为同一词 light 构造 2 个义项（含超过 8 个同义词的 synset 测试每义项 8 个上限）及反义词 dark。
+        const tenSynonyms = [
+            'light', '0', 's1', '0', 's2', '0', 's3', '0', 's4', '0',
+            's5', '0', 's6', '0', 's7', '0', 's8', '0', 's9', '0',
+        ].join(' ');
+        fs.writeFileSync(
+            path.join(dictDir, 'data.noun'),
+            [
+                `00001000 04 n 0a ${tenSynonyms} 001 ! 00001200 n 0101 | visible illumination`,
+                '00001100 04 n 02 light 0 lamp 0 000 | a source of illumination',
+                '00001200 04 n 01 dark 0 000 | absence of light',
+            ].join('\n'),
+            'utf8',
+        );
+        fs.writeFileSync(path.join(dictDir, 'data.verb'), '', 'utf8');
+        fs.writeFileSync(path.join(dictDir, 'data.adj'), '', 'utf8');
+        fs.writeFileSync(path.join(dictDir, 'data.adv'), '', 'utf8');
+
+        await buildMiniWordNetDb(dictDir, path.join(installDir, 'english.sqlite'));
+        fs.writeFileSync(path.join(installDir, '.complete'), 'ok', 'utf8');
+
+        const service = new EnglishDictionaryService({} as unknown as DpTaskService);
+        const existsSpy = vi.spyOn(fs, 'existsSync');
+        try {
+            const first = service.lookup('light');
+            expect(first).toHaveLength(2);
+            expect(first?.[0]?.synonyms).toHaveLength(8);
+            expect(first?.[0]?.synonyms).not.toContain('light');
+            expect(first?.[1]?.synonyms).toEqual(['lamp']);
+            expect(first?.[0]?.antonyms).toEqual(['dark']);
+            expect(first?.[1]?.antonyms).toEqual(['dark']);
+
+            // 第二次 lookup 命中 installedCache，不再调用 fs.existsSync。
+            const callsAfterFirst = existsSpy.mock.calls.length;
+            const second = service.lookup('light');
+            expect(second).toHaveLength(2);
+            expect(existsSpy.mock.calls.length).toBe(callsAfterFirst);
+
+            // close() 后仍可重新打开查询。
+            service.close();
+            expect(service.lookup('light')).toHaveLength(2);
+
+            // 切换到未安装目录后缓存自动 miss，不误判已安装。
+            mockAppStateRoot.current = emptyRoot;
+            expect(service.status().installed).toBe(false);
+            expect(service.lookup('light')).toBeNull();
+        } finally {
+            existsSpy.mockRestore();
+            mockAppStateRoot.current = root;
+            await service.remove();
+        }
+    });
 });

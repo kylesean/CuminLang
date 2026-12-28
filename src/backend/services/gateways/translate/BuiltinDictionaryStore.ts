@@ -43,4 +43,7 @@ export default interface BuiltinDictionaryStore {
      * @returns 词条数与数据源版本。
      */
     meta(): BuiltinDictionaryMetaVO;
+
+    /** 关闭已打开的只读连接（退出清理用）。 */
+    close?(): void;
 }

@@ -161,13 +161,12 @@ export class TopicEmbeddingServiceImpl implements TopicEmbeddingService {
 
     public async pruneExcept(activeVideoIds: readonly string[]): Promise<number> {
         try {
-            const rows = await this.repository.listByModel(LOCAL_EMBEDDING_MODEL.id);
-            if (rows.length === 0) {
+            const indexedVideoIds = await this.repository.listVideoIdsByModel(LOCAL_EMBEDDING_MODEL.id);
+            if (indexedVideoIds.length === 0) {
                 return 0;
             }
             const active = new Set(activeVideoIds);
-            const stale = Array.from(new Set(rows
-                .map((row) => row.video_id)
+            const stale = Array.from(new Set(indexedVideoIds
                 .filter((videoId) => !active.has(videoId))));
             if (stale.length === 0) {
                 return 0;

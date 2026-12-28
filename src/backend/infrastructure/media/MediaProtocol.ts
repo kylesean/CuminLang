@@ -55,6 +55,29 @@ const MIME_TYPES: Record<string, string> = {
  */
 const DEFAULT_MIME_TYPE = 'application/octet-stream';
 
+/** 允许根目录 realpath 缓存时长：避免每个 Range 分片都对根目录做 realpath。 */
+const REAL_ROOTS_CACHE_TTL_MS = 5_000;
+/** 媒体文件 realpath + size 短 TTL LRU 缓存时长与容量上限，服务连续视频 Range 分片。 */
+const TARGET_META_CACHE_TTL_MS = 3_000;
+const TARGET_META_CACHE_MAX_ENTRIES = 256;
+
+interface CachedRealRoots {
+    rootsKey: string;
+    realRoots: string[];
+    expiresAt: number;
+}
+
+interface CachedTargetMeta {
+    realTargetPath: string;
+    size: number;
+    expiresAt: number;
+}
+
+interface MediaProtocolCache {
+    realRoots: CachedRealRoots | null;
+    targetMeta: Map<string, CachedTargetMeta>;
+}
+
 /**
  * 解析文件路径对应的 MIME 类型。
  *
@@ -181,6 +204,10 @@ export type MediaRequestHandler = (request: Request) => Promise<Response>;
  */
 export function createMediaRequestHandler(options: MediaRequestHandlerOptions): MediaRequestHandler {
     const requestLogger = options.logger ?? logger;
+    const cache: MediaProtocolCache = {
+        realRoots: null,
+        targetMeta: new Map(),
+    };
 
     return async (request: Request): Promise<Response> => {
         try {
@@ -188,6 +215,7 @@ export function createMediaRequestHandler(options: MediaRequestHandlerOptions): 
                 request,
                 options.resolveAllowedRoots,
                 requestLogger,
+                cache,
                 options.pathRegistry,
             );
         } catch (error) {
@@ -199,17 +227,115 @@ export function createMediaRequestHandler(options: MediaRequestHandlerOptions): 
 }
 
 /**
+ * 解析并短时缓存规范化后的允许根目录列表；根目录集合变化时立即失效。
+ */
+async function resolveCachedRealRoots(
+    allowedRoots: readonly string[],
+    cache: MediaProtocolCache,
+): Promise<string[]> {
+    const rootsKey = allowedRoots.join('\0');
+    const now = Date.now();
+    if (cache.realRoots && cache.realRoots.rootsKey === rootsKey && now < cache.realRoots.expiresAt) {
+        return cache.realRoots.realRoots;
+    }
+    const realRoots = await Promise.all(allowedRoots.map(async (root) => {
+        try {
+            return await fs.promises.realpath(root);
+        } catch {
+            // 根目录还不存在（例如临时目录尚未创建），退回字面路径。
+            return root;
+        }
+    }));
+    cache.realRoots = {
+        rootsKey,
+        realRoots,
+        expiresAt: Date.now() + REAL_ROOTS_CACHE_TTL_MS,
+    };
+    return realRoots;
+}
+
+/**
+ * 从有界短 TTL LRU 缓存读取已验证的媒体文件真实路径与大小。
+ */
+function getCachedTargetMeta(
+    targetPath: string,
+    cache: MediaProtocolCache,
+): { realTargetPath: string; size: number } | null {
+    const entry = cache.targetMeta.get(targetPath);
+    if (!entry) {
+        return null;
+    }
+    if (Date.now() >= entry.expiresAt) {
+        cache.targetMeta.delete(targetPath);
+        return null;
+    }
+    // 命中时刷新 LRU 顺序（移到尾部）。
+    cache.targetMeta.delete(targetPath);
+    cache.targetMeta.set(targetPath, entry);
+    return { realTargetPath: entry.realTargetPath, size: entry.size };
+}
+
+/**
+ * 写入有界短 TTL LRU 缓存，超出容量时淘汰最久未命中的条目。
+ */
+function setCachedTargetMeta(
+    targetPath: string,
+    realTargetPath: string,
+    size: number,
+    cache: MediaProtocolCache,
+): void {
+    cache.targetMeta.delete(targetPath);
+    cache.targetMeta.set(targetPath, {
+        realTargetPath,
+        size,
+        expiresAt: Date.now() + TARGET_META_CACHE_TTL_MS,
+    });
+    while (cache.targetMeta.size > TARGET_META_CACHE_MAX_ENTRIES) {
+        const oldest = cache.targetMeta.keys().next();
+        if (oldest.done) {
+            break;
+        }
+        cache.targetMeta.delete(oldest.value);
+    }
+}
+
+/**
+ * 打开可读流并等待文件句柄就绪，确保 ENOENT 等打开错误能在返回 HTTP 响应前被捕获并触发缓存淘汰重试。
+ */
+function openReadStream(
+    filePath: string,
+    options?: { start: number; end: number },
+): Promise<ReadStream> {
+    return new Promise((resolve, reject) => {
+        const stream = fs.createReadStream(filePath, options);
+        const onOpen = (): void => {
+            stream.off('error', onError);
+            resolve(stream);
+        };
+        const onError = (error: NodeJS.ErrnoException): void => {
+            stream.off('open', onOpen);
+            stream.destroy();
+            reject(error);
+        };
+        stream.once('open', onOpen);
+        stream.once('error', onError);
+    });
+}
+
+/**
  * 处理一次媒体协议请求。
  *
  * @param request 协议请求。
  * @param resolveAllowedRoots 允许的根目录解析器。
  * @param requestLogger 日志器。
+ * @param cache 处理器级短 TTL 缓存。
  * @returns 协议响应。
  */
 async function handleMediaRequest(
     request: Request,
     resolveAllowedRoots: () => Promise<string[]>,
     requestLogger: MainLogger,
+    cache: MediaProtocolCache,
     pathRegistry?: MediaPathRegistry,
 ): Promise<Response> {
     const method = request.method.toUpperCase();
@@ -243,95 +369,128 @@ async function handleMediaRequest(
         return new Response('Forbidden', { status: 403 });
     }
 
-    // 再按真实路径判定：授权范围内的软链接可能指向范围外，
-    // 只看字面路径会让它被当成合法文件读出去。
-    // 根目录同样解析成真实路径，否则 macOS 上 /tmp → /private/tmp 这类
-    // 自身就是软链接的目录会误判成越界。
-    let realTargetPath: string;
-    try {
-        realTargetPath = await fs.promises.realpath(targetPath);
-    } catch {
-        return new Response('Not Found', { status: 404 });
-    }
-    const realRoots = await Promise.all(allowedRoots.map(async (root) => {
-        try {
-            return await fs.promises.realpath(root);
-        } catch {
-            // 根目录还不存在（例如临时目录尚未创建），退回字面路径。
-            return root;
-        }
-    }));
-    // 真实路径也必须在范围内：范围里的软链接指向范围外时不能放行。
-    // 登记过的路径按登记时的样子算数——登记时记下的既有字面路径也有真实路径，
-    // 软链被换掉后真实路径会对不上，从而被拒。
-    const isRegisteredReal = pathRegistry?.isAllowed(realTargetPath) === true;
-    if (!realRoots.some((root) => isPathInsideRoot(root, realTargetPath)) && !isRegisteredReal) {
-        requestLogger.warn('media protocol denied: symlink escapes allowed roots', {
-            targetPath,
-            realTargetPath,
-            allowedRoots,
-        });
-        return new Response('Forbidden', { status: 403 });
-    }
-
-    let fileSize: number;
-    try {
-        const stats = await fs.promises.stat(realTargetPath);
-        if (!stats.isFile()) {
-            return new Response('Not Found', { status: 404 });
-        }
-        fileSize = stats.size;
-    } catch {
-        return new Response('Not Found', { status: 404 });
-    }
-
-    const rangeHeader = request.headers.get('range');
-    const range = parseRangeHeader(rangeHeader, fileSize);
-    if (range === null && rangeHeader && isRangeSyntaxValid(rangeHeader) && fileSize > 0) {
-        // 请求了合法但无法满足的范围（起点越界、结尾早于起点等），按 HTTP 语义返回 416。
-        requestLogger.warn('media protocol range not satisfiable', { targetPath, range: rangeHeader });
-        return new Response('Range Not Satisfiable', {
-            status: 416,
-            headers: {
-                'Content-Range': `bytes */${fileSize}`,
-                'Accept-Ranges': 'bytes',
-                'Cache-Control': 'no-cache',
-                'X-Content-Type-Options': 'nosniff',
-            },
-        });
-    }
-
-    const isHeadRequest = method === 'HEAD';
-    const contentType = resolveContentType(targetPath);
-    const headers: Record<string, string> = {
-        'Content-Type': contentType,
-        'Accept-Ranges': 'bytes',
-        // 媒体文件在磁盘上随时可能被替换，交给渲染端与浏览器缓存都不合适。
-        'Cache-Control': 'no-cache',
-        'X-Content-Type-Options': 'nosniff',
+    const realRoots = await resolveCachedRealRoots(allowedRoots, cache);
+    const isRealPathAuthorized = (realPath: string): boolean => {
+        const isRegisteredReal = pathRegistry?.isAllowed(realPath) === true;
+        return realRoots.some((root) => isPathInsideRoot(root, realPath)) || isRegisteredReal;
     };
-    if (contentType === 'image/svg+xml' || path.extname(realTargetPath).toLowerCase() === '.svg') {
-        // SVG 可内嵌脚本：强制沙盒化，避免通过本地媒体协议执行任意脚本。
-        headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
-    }
 
-    if (range === null) {
-        headers['Content-Length'] = String(fileSize);
-        if (isHeadRequest) {
-            return new Response(null, { status: 200, headers });
+    const serveTarget = async (bypassCache: boolean): Promise<Response> => {
+        let realTargetPath: string;
+        let fileSize: number;
+        let fromCache = false;
+
+        const cachedMeta = bypassCache ? null : getCachedTargetMeta(targetPath, cache);
+        if (cachedMeta && isRealPathAuthorized(cachedMeta.realTargetPath)) {
+            realTargetPath = cachedMeta.realTargetPath;
+            fileSize = cachedMeta.size;
+            fromCache = true;
+        } else {
+            if (cachedMeta) {
+                cache.targetMeta.delete(targetPath);
+            }
+            // 再按真实路径判定：授权范围内的软链接可能指向范围外，
+            // 只看字面路径会让它被当成合法文件读出去。
+            // 根目录同样解析成真实路径，否则 macOS 上 /tmp → /private/tmp 这类
+            // 自身就是软链接的目录会误判成越界。
+            try {
+                realTargetPath = await fs.promises.realpath(targetPath);
+            } catch {
+                return new Response('Not Found', { status: 404 });
+            }
+            // 真实路径也必须在范围内：范围里的软链接指向范围外时不能放行。
+            // 登记过的路径按登记时的样子算数——登记时记下的既有字面路径也有真实路径，
+            // 软链被换掉后真实路径会对不上，从而被拒。
+            if (!isRealPathAuthorized(realTargetPath)) {
+                requestLogger.warn('media protocol denied: symlink escapes allowed roots', {
+                    targetPath,
+                    realTargetPath,
+                    allowedRoots,
+                });
+                return new Response('Forbidden', { status: 403 });
+            }
+
+            try {
+                const stats = await fs.promises.stat(realTargetPath);
+                if (!stats.isFile()) {
+                    return new Response('Not Found', { status: 404 });
+                }
+                fileSize = stats.size;
+            } catch {
+                return new Response('Not Found', { status: 404 });
+            }
+
+            setCachedTargetMeta(targetPath, realTargetPath, fileSize, cache);
         }
-        return new Response(toWebStream(fs.createReadStream(realTargetPath)), { status: 200, headers });
-    }
 
-    headers['Content-Range'] = `bytes ${range.start}-${range.end}/${fileSize}`;
-    headers['Content-Length'] = String(range.end - range.start + 1);
-    if (isHeadRequest) {
-        return new Response(null, { status: 206, headers });
-    }
-    return new Response(toWebStream(fs.createReadStream(realTargetPath, { start: range.start, end: range.end })), {
-        status: 206,
-        headers,
-    });
+        const rangeHeader = request.headers.get('range');
+        const range = parseRangeHeader(rangeHeader, fileSize);
+        if (range === null && rangeHeader && isRangeSyntaxValid(rangeHeader) && fileSize > 0) {
+            // 请求了合法但无法满足的范围（起点越界、结尾早于起点等），按 HTTP 语义返回 416。
+            requestLogger.warn('media protocol range not satisfiable', { targetPath, range: rangeHeader });
+            return new Response('Range Not Satisfiable', {
+                status: 416,
+                headers: {
+                    'Content-Range': `bytes */${fileSize}`,
+                    'Accept-Ranges': 'bytes',
+                    'Cache-Control': 'no-cache',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            });
+        }
+
+        const isHeadRequest = method === 'HEAD';
+        const contentType = resolveContentType(targetPath);
+        const headers: Record<string, string> = {
+            'Content-Type': contentType,
+            'Accept-Ranges': 'bytes',
+            // 媒体文件在磁盘上随时可能被替换，交给渲染端与浏览器缓存都不合适。
+            'Cache-Control': 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+        };
+        if (contentType === 'image/svg+xml' || path.extname(realTargetPath).toLowerCase() === '.svg') {
+            // SVG 可内嵌脚本：强制沙盒化，避免通过本地媒体协议执行任意脚本。
+            headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+        }
+
+        if (range === null) {
+            headers['Content-Length'] = String(fileSize);
+            if (isHeadRequest) {
+                return new Response(null, { status: 200, headers });
+            }
+        } else {
+            headers['Content-Range'] = `bytes ${range.start}-${range.end}/${fileSize}`;
+            headers['Content-Length'] = String(range.end - range.start + 1);
+            if (isHeadRequest) {
+                return new Response(null, { status: 206, headers });
+            }
+        }
+
+        try {
+            const stream = await openReadStream(
+                realTargetPath,
+                range === null ? undefined : { start: range.start, end: range.end },
+            );
+            return new Response(toWebStream(stream), {
+                status: range === null ? 200 : 206,
+                headers,
+            });
+        } catch (error) {
+            const errorCode = error instanceof Error && 'code' in error
+                ? (error as NodeJS.ErrnoException).code
+                : undefined;
+            if (errorCode === 'ENOENT') {
+                cache.targetMeta.delete(targetPath);
+                if (fromCache) {
+                    return await serveTarget(true);
+                }
+                return new Response('Not Found', { status: 404 });
+            }
+            throw error;
+        }
+    };
+
+    return await serveTarget(false);
 }
 
 /**

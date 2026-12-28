@@ -228,4 +228,37 @@ describe('ImportedDictionaryService (.mdx)', () => {
         const service = new ImportedDictionaryService();
         await expect(service.importFromFile(badPath)).rejects.toThrow('MDict(.mdx)');
     });
+
+    it('registryCache 消除高频 lookup 重复同步读盘，并在切换词典根目录或调用 closeAll 后保持隔离与可重连', async () => {
+        const rootA = makeTempRoot();
+        const rootB = makeTempRoot();
+        mockAppStateRoot.current = path.join(rootA, 'dictionaries');
+        const csvPath = path.join(rootA, 'sample.csv');
+        fs.writeFileSync(csvPath, 'word,phonetic,translation\nlucid,/luːsɪd/,adj. 清晰的\n', 'utf8');
+
+        const service = new ImportedDictionaryService();
+        const vo = await service.importFromFile(csvPath);
+        const readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
+        try {
+            // 导入后缓存已就绪，多次 lookup 不应再次同步读取 index.json。
+            expect(service.lookup('lucid')?.word).toBe('lucid');
+            expect(service.lookup('lucid')?.word).toBe('lucid');
+            expect(service.lookup('missing')).toBeNull();
+            expect(readFileSyncSpy).not.toHaveBeenCalled();
+
+            // closeAll 关闭连接后再次 lookup 仍可自动重建连接命中。
+            service.closeAll();
+            expect(service.lookup('lucid')?.word).toBe('lucid');
+
+            // 切换到空目录后缓存自动 miss，不串台。
+            mockAppStateRoot.current = path.join(rootB, 'dictionaries');
+            expect(service.list()).toEqual([]);
+            expect(service.lookup('lucid')).toBeNull();
+        } finally {
+            readFileSyncSpy.mockRestore();
+            mockAppStateRoot.current = path.join(rootA, 'dictionaries');
+            service.remove(vo.id);
+            service.closeAll();
+        }
+    });
 });

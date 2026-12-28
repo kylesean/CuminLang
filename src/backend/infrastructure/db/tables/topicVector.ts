@@ -1,4 +1,4 @@
-import { customType, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { customType, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 /**
@@ -44,6 +44,8 @@ export const topicVector = sqliteTable('dp_topic_vector', {
 }, (table) => ({
     /** 同一视频 + 同一模型只保留一条；增量更新按这个唯一键命中。 */
     videoModelIdx: uniqueIndex('dp_topic_vector_video_model_idx').on(table.video_id, table.model),
+    /** 按模型列出视频 ID 的覆盖索引，避免加载 Float32 BLOB。 */
+    modelVideoIdx: index('idx_dp_topic_vector_model_video').on(table.model, table.video_id),
 }));
 
 export type TopicVectorRow = typeof topicVector.$inferSelect;

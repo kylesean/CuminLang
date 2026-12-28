@@ -134,4 +134,67 @@ describe('SubtitleComprehensionService', () => {
 
         expect(res.words).toEqual(['ubiquitous']);
     });
+
+    it('短 TTL 缓存复用用户词表查询，过期或主动失效后立即感知词表变更', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            let currentWords: Word[] = [];
+            const dictionaryStore: BuiltinDictionaryStore = {
+                lookup: vi.fn((word: string) => (
+                    word.toLowerCase() === 'serendipity'
+                        ? dictionaryEntry('serendipity', { tags: ['gre'] })
+                        : dictionaryEntry(word, { bnc: 1200 })
+                )),
+                meta: () => builtinDictionaryMetaStub(2),
+            };
+            const getAll = vi.fn(async () => currentWords);
+            const service = new SubtitleComprehensionServiceImpl(
+                { getAll } as unknown as WordsRepository,
+                dictionaryStore,
+            );
+
+            // TTL 内连续调用只查询一次词表。
+            const first = await service.build({ text: 'Serendipity shaped the outcome.' });
+            const second = await service.build({ text: 'Serendipity shaped the outcome.' });
+            expect(first.unknownWords).toContain('serendipity');
+            expect(second.unknownWords).toContain('serendipity');
+            expect(getAll).toHaveBeenCalledTimes(1);
+
+            // 主动失效后立刻读取到更新后的用户词表。
+            currentWords = [userWord('serendipity', 'known', 1)];
+            service.invalidateUserWordCache();
+            const afterInvalidate = await service.build({ text: 'Serendipity shaped the outcome.' });
+            expect(afterInvalidate.unknownWords).toEqual([]);
+            expect(getAll).toHaveBeenCalledTimes(2);
+
+            // 超过 5 秒 TTL 后自动重新拉取。
+            currentWords = [];
+            vi.advanceTimersByTime(5_001);
+            const afterExpire = await service.build({ text: 'Serendipity shaped the outcome.' });
+            expect(afterExpire.unknownWords).toContain('serendipity');
+            expect(getAll).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('长文稿难词扫描在超过让渡步长时仍准确去重返回结果', async () => {
+        const service = createHarness({
+            entries: {
+                serendipity: dictionaryEntry('serendipity', { tags: ['gre'] }),
+                ubiquitous: dictionaryEntry('ubiquitous', { tags: ['toefl'] }),
+                journey: dictionaryEntry('journey', { oxford: 1, bnc: 1200 }),
+            },
+        });
+
+        const texts = Array.from({ length: 450 }, (_, index) => (
+            index === 420
+                ? 'This journey revealed ubiquitous patterns.'
+                : 'My journey had serendipity.'
+        ));
+        const result = await service.extractDocumentDifficultWords({ texts });
+
+        expect(result.words).toEqual(['serendipity', 'ubiquitous']);
+    });
 });

@@ -22,6 +22,15 @@ export default class TopicVectorRepositoryImpl implements TopicVectorRepository 
             .where(eq(topicVector.model, model));
     }
 
+    public async listVideoIdsByModel(model: string): Promise<string[]> {
+        const rows = this.db
+            .select({ videoId: topicVector.video_id })
+            .from(topicVector)
+            .where(eq(topicVector.model, model))
+            .all();
+        return rows.map((row) => row.videoId);
+    }
+
     public async listByVideoIds(model: string, videoIds: readonly string[]): Promise<TopicVectorRow[]> {
         if (videoIds.length === 0) {
             return [];

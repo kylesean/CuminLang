@@ -5,12 +5,14 @@ import path from 'path';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type {SettingsStore} from '@/backend/services/gateways/SettingsStore';
+import { subscribeSettingChange } from '@/backend/infrastructure/settings/store';
 import TYPES from '@/backend/ioc/types';
 import {
     canRecoverAccessFromSelection,
     getDirectoryAccessStatus,
     getStorageRootStatus,
     resolveStorageDirectory,
+    resolveStorageRootPath,
     type StorageAccessTargetType,
 } from '@/backend/infrastructure/storage/StorageDirectorySupport';
 import type {StorageStatusVO} from '@/common/types/vo/StorageStatusVO';
@@ -25,10 +27,33 @@ export default class StorageDirectoryProviderImpl implements StorageDirectoryPro
     private static readonly RECOVER_ACCESS_DIALOG_MESSAGE = '当前文件夹暂时无法访问，请重新选择这个文件夹，或选择包含它的上层文件夹，以恢复访问权限';
 
     private activeRecoveryDialog: Promise<void> | null = null;
+    private verifiedRootCache: { configuredPath: string; resolvedRoot: string } | null = null;
+    private readonly verifiedTargets = new Map<StorageDirectoryTarget, { rootPath: string; targetPath: string }>();
+    private readonly unsubscribeStoragePath: (() => void) | null = null;
 
     constructor(
         @inject(TYPES.SettingsStore) private readonly settingsStore: SettingsStore,
-    ) {}
+    ) {
+        try {
+            this.unsubscribeStoragePath = subscribeSettingChange('storage.path', () => {
+                this.invalidateCache();
+            });
+        } catch {
+            // 部分测试环境可能未初始化 electron-store 订阅能力；下方按路径比对仍可自动失效。
+        }
+    }
+
+    /** 清空已验证的根目录与子目录缓存。 */
+    public invalidateCache(): void {
+        this.verifiedRootCache = null;
+        this.verifiedTargets.clear();
+    }
+
+    /** 释放设置变更订阅并清空缓存，供测试或优雅退出清理使用。 */
+    public dispose(): void {
+        this.unsubscribeStoragePath?.();
+        this.invalidateCache();
+    }
 
     /**
      * 提供指定目标目录。
@@ -37,8 +62,13 @@ export default class StorageDirectoryProviderImpl implements StorageDirectoryPro
      */
     public async provideDirectory(target: StorageDirectoryTarget): Promise<string> {
         const rootPath = await this.ensureStorageRootAccessible();
+        const cachedTarget = this.verifiedTargets.get(target);
+        if (cachedTarget && cachedTarget.rootPath === rootPath) {
+            return cachedTarget.targetPath;
+        }
         const targetPath = resolveStorageDirectory(rootPath, target);
         await this.ensureDirectoryAccessible(targetPath);
+        this.verifiedTargets.set(target, { rootPath, targetPath });
         return targetPath;
     }
 
@@ -84,24 +114,41 @@ export default class StorageDirectoryProviderImpl implements StorageDirectoryPro
      */
     private async ensureStorageRootAccessible(): Promise<string> {
         const configuredPath = this.settingsStore.get('storage.path');
+        const resolvedCandidate = resolveStorageRootPath(configuredPath);
+        if (
+            this.verifiedRootCache
+            && this.verifiedRootCache.configuredPath === configuredPath
+            && this.verifiedRootCache.resolvedRoot === resolvedCandidate
+        ) {
+            return this.verifiedRootCache.resolvedRoot;
+        }
+
+        if (this.verifiedRootCache && this.verifiedRootCache.resolvedRoot !== resolvedCandidate) {
+            this.verifiedTargets.clear();
+        }
+
         let status = await getStorageRootStatus(configuredPath);
 
         if (status.available) {
+            this.verifiedRootCache = { configuredPath, resolvedRoot: status.resolvedPath };
             return status.resolvedPath;
         }
 
         if (status.code === 'missing') {
             status = await this.tryCreateMissingRoot(status, configuredPath);
             if (status.available) {
+                this.verifiedRootCache = { configuredPath, resolvedRoot: status.resolvedPath };
                 return status.resolvedPath;
             }
         }
 
         if (status.code === 'not_directory') {
+            this.invalidateCache();
             throw new Error(status.message);
         }
 
         await this.ensureAccessibleWithRecovery(status.resolvedPath);
+        this.verifiedRootCache = { configuredPath, resolvedRoot: status.resolvedPath };
         return status.resolvedPath;
     }
 

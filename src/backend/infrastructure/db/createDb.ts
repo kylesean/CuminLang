@@ -35,27 +35,35 @@ export interface DbHandle {
 /** 慢查询阈值：超过该毫秒数触发慢查询回调。 */
 const SLOW_QUERY_THRESHOLD_MS = 500;
 
+/** 主库连接级性能 PRAGMA（32MB 页缓存、内存临时表、128MB mmap）。 */
+const MAIN_DB_PERF_PRAGMAS = [
+    'cache_size = -32000',
+    'temp_store = MEMORY',
+    'mmap_size = 134217728',
+] as const;
+
 /**
  * 给 better-sqlite3 实例打统一慢查询计时补丁。
  *
  * 行为说明：
  * - 拦截 prepare 返回语句的 all/get/run 执行方法，drizzle 的所有查询
  *   （含事务 savepoint）都会经过此处，仓储层无需逐个包装；
- * - 超过阈值时触发 onSlowQuery（含归一化后的 SQL 文本与耗时），异常照常向上抛、不吞错；
- * - 只影响当前实例，不污染其它 Database 实例。
+ * - 超过阈值时才归一化 SQL 文本并触发 onSlowQuery，避免热路径每次 prepare 做正则替换；
+ * - 异常照常向上抛、不吞错；只影响当前实例，不污染其它 Database 实例。
  *
  * @param sqlite 已创建的 better-sqlite3 实例。
- * @param onSlowQuery 慢查询回调，缺省时不做任何上报。
+ * @param onSlowQuery 慢查询回调，缺省时不包装 prepare。
  */
 function wrapTimingDatabase(
     sqlite: InstanceType<typeof Database>,
     onSlowQuery?: (sql: string, ms: number) => void,
 ): void {
+    if (!onSlowQuery) {
+        return;
+    }
     const originalPrepare = sqlite.prepare.bind(sqlite);
     sqlite.prepare = ((source: string) => {
         const stmt = originalPrepare(source);
-        // 归一化 SQL 文本：折叠换行/连续空白并截断，避免超长语句撑爆日志行。
-        const sqlText = source.replace(/\s+/g, ' ').trim().slice(0, 300);
         const wrap = <A extends unknown[], R>(exec: (...args: A) => R): ((...args: A) => R) => (...args: A): R => {
             const start = Date.now();
             try {
@@ -63,7 +71,8 @@ function wrapTimingDatabase(
             } finally {
                 const costMs = Date.now() - start;
                 if (costMs > SLOW_QUERY_THRESHOLD_MS) {
-                    onSlowQuery?.(sqlText, costMs);
+                    const sqlText = source.replace(/\s+/g, ' ').trim().slice(0, 300);
+                    onSlowQuery(sqlText, costMs);
                 }
             }
         };
@@ -106,6 +115,13 @@ export function createDb(dbPath: string, options: CreateDbOptions = {}): DbHandl
     // （老库不经迁移直接写数据可能已有孤儿），否则历史数据会在运行时随机炸
     // SQLITE_CONSTRAINT。
     sqlite.pragma('foreign_keys = ON');
+    for (const pragma of MAIN_DB_PERF_PRAGMAS) {
+        try {
+            sqlite.pragma(pragma);
+        } catch {
+            // 部分平台或只读/受限环境不支持 mmap 等 PRAGMA，忽略以保证主库正常启动。
+        }
+    }
     wrapTimingDatabase(sqlite, options.onSlowQuery);
     const db = drizzle(sqlite, { logger: options.logger ?? false });
 

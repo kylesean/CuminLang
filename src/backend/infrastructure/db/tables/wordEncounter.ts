@@ -37,6 +37,8 @@ export const wordEncounter = sqliteTable('dp_word_encounter', {
 }, (table) => ({
     lemmaIdx: index('dp_word_encounter_lemma_idx').on(table.lemma),
     createdIdx: index('dp_word_encounter_created_idx').on(table.created_at),
+    lowerLemmaCreatedIdx: index('idx_dp_word_encounter_lower_lemma_created').on(sql`lower(${table.lemma})`, table.created_at),
+    actionCreatedIdx: index('idx_dp_word_encounter_action_created').on(table.action, table.created_at),
 }));
 
 export type WordEncounter = typeof wordEncounter.$inferSelect;

@@ -102,4 +102,18 @@ describe('TopicVectorRepositoryImpl', () => {
         expect(await repository.deleteByModel(MODEL)).toBe(1);
         expect(await repository.listByModel(MODEL)).toHaveLength(0);
     });
+
+    it('listVideoIdsByModel 仅返回指定模型下的视频 ID 列表', async () => {
+        memoryDb = createMemoryDb();
+        const repository = new TopicVectorRepositoryImpl(memoryDb.db);
+        await repository.upsertMany([
+            { videoId: 'video-a', model: MODEL, dimension: 2, vector: encodeVector([1, 0]), textHash: 'h1' },
+            { videoId: 'video-b', model: MODEL, dimension: 2, vector: encodeVector([0, 1]), textHash: 'h2' },
+            { videoId: 'video-c', model: 'other-model', dimension: 2, vector: encodeVector([1, 1]), textHash: 'h3' },
+        ]);
+
+        const videoIds = await repository.listVideoIdsByModel(MODEL);
+        expect(videoIds.sort()).toEqual(['video-a', 'video-b']);
+        expect(await repository.listVideoIdsByModel('missing-model')).toEqual([]);
+    });
 });

@@ -28,6 +28,13 @@ export default interface TopicVectorRepository {
     listByModel(model: string): Promise<TopicVectorRow[]>;
 
     /**
+     * 读取指定模型下已索引的视频 ID 列表（仅投影 video_id，不读取 Float32 向量 BLOB）。
+     *
+     * @param model 模型标识。
+     */
+    listVideoIdsByModel(model: string): Promise<string[]>;
+
+    /**
      * 按视频批量读取指定模型的向量。
      *
      * @param model 模型标识。

@@ -321,4 +321,70 @@ describe('media:// 协议处理器', () => {
             expect(await response.text()).toBe(FILE_CONTENT);
         });
     });
+
+    describe('热路径元数据与根目录缓存', () => {
+        it('连续 Range 分片请求命中 realRoots 与 targetMeta 缓存，避免重复 realpath/stat', async () => {
+            const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => [tempRoot] });
+            const realpathSpy = vi.spyOn(fs.promises, 'realpath');
+            const statSpy = vi.spyOn(fs.promises, 'stat');
+            try {
+                const chunk1 = await handler(buildRequest(mediaFilePath, { headers: { Range: 'bytes=0-3' } }));
+                expect(chunk1.status).toBe(206);
+                expect(await chunk1.text()).toBe('0123');
+                const realpathAfterFirst = realpathSpy.mock.calls.length;
+                const statAfterFirst = statSpy.mock.calls.length;
+
+                const chunk2 = await handler(buildRequest(mediaFilePath, { headers: { Range: 'bytes=4-7' } }));
+                expect(chunk2.status).toBe(206);
+                expect(await chunk2.text()).toBe('4567');
+
+                const chunk3 = await handler(buildRequest(mediaFilePath, { headers: { Range: 'bytes=8-9' } }));
+                expect(chunk3.status).toBe(206);
+                expect(await chunk3.text()).toBe('89');
+
+                expect(realpathSpy.mock.calls.length).toBe(realpathAfterFirst);
+                expect(statSpy.mock.calls.length).toBe(statAfterFirst);
+            } finally {
+                realpathSpy.mockRestore();
+                statSpy.mockRestore();
+            }
+        });
+
+        it('缓存的媒体文件被删除后读流遇 ENOENT 自动淘汰缓存重试并返回 404', async () => {
+            const transientFile = path.join(tempRoot, 'transient.mp4');
+            fs.writeFileSync(transientFile, FILE_CONTENT, 'utf8');
+            const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => [tempRoot] });
+
+            try {
+                const first = await handler(buildRequest(transientFile, { headers: { Range: 'bytes=0-3' } }));
+                expect(first.status).toBe(206);
+                expect(await first.text()).toBe('0123');
+
+                // 在缓存 TTL 内删除文件，下一次请求应淘汰缓存并返回 404 而非 500。
+                fs.rmSync(transientFile, { force: true });
+                const afterDelete = await handler(buildRequest(transientFile, { headers: { Range: 'bytes=0-3' } }));
+                expect(afterDelete.status).toBe(404);
+            } finally {
+                fs.rmSync(transientFile, { force: true });
+            }
+        });
+
+        it('允许根目录切换时 realRoots 缓存立即失效，不再放行旧根目录下的文件', async () => {
+            const otherRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-media-other-'));
+            let activeRoots = [tempRoot];
+            const handler = createMediaRequestHandler({ resolveAllowedRoots: async () => activeRoots });
+
+            try {
+                const first = await handler(buildRequest(mediaFilePath));
+                expect(first.status).toBe(200);
+                expect(await first.text()).toBe(FILE_CONTENT);
+
+                activeRoots = [otherRoot];
+                const afterSwitch = await handler(buildRequest(mediaFilePath));
+                expect(afterSwitch.status).toBe(403);
+            } finally {
+                fs.rmSync(otherRoot, { recursive: true, force: true });
+            }
+        });
+    });
 });

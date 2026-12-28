@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 export const subtitleTimestampAdjustments = sqliteTable(
@@ -21,7 +21,10 @@ export const subtitleTimestampAdjustments = sqliteTable(
         updated_at: text('updated_at')
             .notNull()
             .default(sql`CURRENT_TIMESTAMP`),
-    }
+    },
+    (table) => ({
+        subtitleHashIdx: index('idx_dp_subtitle_timestamp_adjustment_subtitle_hash').on(table.subtitle_hash),
+    }),
 );
 
 export type SubtitleTimestampAdjustmentRow =

@@ -30,6 +30,13 @@ interface BuiltinDictionaryRow {
     exchange: string;
 }
 
+/** 预置只读词典连接的 SQLite 性能 PRAGMA（16MB 页缓存、内存临时表、64MB mmap）。 */
+const BUILTIN_DICT_READONLY_PRAGMAS = [
+    'cache_size = -16000',
+    'temp_store = MEMORY',
+    'mmap_size = 67108864',
+] as const;
+
 /**
  * 将 ECDICT 的多行中文释义拆成单词卡释义列表。
  *
@@ -124,6 +131,13 @@ export class BuiltinDictionaryStoreImpl implements BuiltinDictionaryStore {
         }
 
         const db = new Database(this.dbPath, { readonly: true, fileMustExist: true });
+        for (const pragma of BUILTIN_DICT_READONLY_PRAGMAS) {
+            try {
+                db.pragma(pragma);
+            } catch {
+                // 忽略不支持特定 PRAGMA 的环境。
+            }
+        }
         const meta = this.readMeta(db);
         if (meta.schemaVersion !== BUILTIN_DICTIONARY_SCHEMA_VERSION) {
             db.close();
@@ -185,7 +199,18 @@ export class BuiltinDictionaryStoreImpl implements BuiltinDictionaryStore {
         if (!key) {
             return null;
         }
-        const rows = selectStmt.all(key) as BuiltinDictionaryRow[];
-        return rows.length > 0 ? rows[0] : null;
+        return (selectStmt.get(key) as BuiltinDictionaryRow | undefined) ?? null;
+    }
+
+    /** 关闭只读内置词典连接。 */
+    public close(): void {
+        if (this.db) {
+            try {
+                this.db.close();
+            } finally {
+                this.db = null;
+                this.selectStmt = null;
+            }
+        }
     }
 }

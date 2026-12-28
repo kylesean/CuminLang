@@ -53,6 +53,16 @@ interface SenseRow {
     examples: string;
 }
 
+/** 英英词典只读连接的 SQLite 性能 PRAGMA（16MB 页缓存、内存临时表、64MB mmap）。 */
+const ENGLISH_DICT_READONLY_PRAGMAS = [
+    'cache_size = -16000',
+    'temp_store = MEMORY',
+    'mmap_size = 67108864',
+] as const;
+
+/** 每个义项最多返回的同义词条数。 */
+const MAX_SYNONYMS_PER_SENSE = 8;
+
 /**
  * 在解压目录中自动定位包含 WNDB `data.noun` 的数据目录。
  *
@@ -125,9 +135,10 @@ export default class EnglishDictionaryService {
     private activeRunPromise: Promise<void> | null = null;
     private activeTaskId: number | null = null;
     private readonly cancelledTasks = new Set<number>();
+    private installedCache: { root: string; installed: boolean } | null = null;
     private db: Database.Database | null = null;
     private senseStmt: Database.Statement | null = null;
-    private synonymStmt: Database.Statement | null = null;
+    private readonly synonymBatchStmts = new Map<number, Database.Statement>();
     private antonymStmt: Database.Statement | null = null;
 
     constructor(
@@ -217,9 +228,16 @@ export default class EnglishDictionaryService {
 
     private cleanupInstalledDirectory(): void {
         this.closeDb();
-        fs.rmSync(path.join(this.installRoot(), INSTALL_DIRECTORY), { recursive: true, force: true });
+        const root = this.installRoot();
+        fs.rmSync(path.join(root, INSTALL_DIRECTORY), { recursive: true, force: true });
+        this.installedCache = { root, installed: false };
         this.downloadedBytes = 0;
         this.lastError = null;
+    }
+
+    /** 关闭已打开的只读词典连接，便于应用优雅退出与测试清理。 */
+    public close(): void {
+        this.closeDb();
     }
 
     /**
@@ -240,18 +258,42 @@ export default class EnglishDictionaryService {
             const lookupKey = rows.length > 0 ? normalized : lemmatizeWord(normalized);
             const usedRows = rows.length > 0
                 ? rows
-                : (this.senseStmt!.all(lookupKey) as SenseRow[]);
+                : (lookupKey !== normalized ? (this.senseStmt!.all(lookupKey) as SenseRow[]) : []);
             if (usedRows.length === 0) return null;
-            return usedRows.slice(0, 8).map((row) => ({
+
+            const topRows = usedRows.slice(0, 8);
+            const antonyms = (this.antonymStmt!.all(lookupKey) as Array<{ antonym: string }>)
+                .map((item) => item.antonym);
+
+            const uniqueSynsetKeys = Array.from(new Set(topRows.map((row) => row.synset_key)));
+            const synonymsBySynset = new Map<string, string[]>();
+            if (uniqueSynsetKeys.length > 0) {
+                const synonymStmt = this.getSynonymBatchStmt(uniqueSynsetKeys.length);
+                const synonymRows = synonymStmt.all(...uniqueSynsetKeys, lookupKey) as Array<{
+                    synset_key: string;
+                    lemma: string;
+                }>;
+                for (const item of synonymRows) {
+                    let list = synonymsBySynset.get(item.synset_key);
+                    if (!list) {
+                        list = [];
+                        synonymsBySynset.set(item.synset_key, list);
+                    }
+                    if (list.length < MAX_SYNONYMS_PER_SENSE) {
+                        list.push(item.lemma);
+                    }
+                }
+            }
+
+            return topRows.map((row) => ({
                 partOfSpeech: row.pos,
                 definition: row.gloss,
                 examples: JSON.parse(row.examples) as string[],
-                synonyms: (this.synonymStmt!.all(row.synset_key, lookupKey) as Array<{ lemma: string }>)
-                    .map((item) => item.lemma),
-                antonyms: (this.antonymStmt!.all(lookupKey) as Array<{ antonym: string }>)
-                    .map((item) => item.antonym),
+                synonyms: synonymsBySynset.get(row.synset_key) ?? [],
+                antonyms: [...antonyms],
             }));
         } catch (error) {
+            this.installedCache = null;
             this.logger.warn('english dictionary lookup failed', { word, error });
             return null;
         }
@@ -262,11 +304,20 @@ export default class EnglishDictionaryService {
         return getAppStatePath(AppStateDirectoryType.DICTIONARIES);
     }
 
-    /** 是否已安装。 */
+    /** 是否已安装（按 installRoot 缓存，避免高频查词反复触发同步 existsSync）。 */
     private isInstalled(): boolean {
-        const root = path.join(this.installRoot(), INSTALL_DIRECTORY);
-        return fs.existsSync(path.join(root, MARKER_FILE))
-            && fs.existsSync(path.join(root, DB_FILE));
+        const root = this.installRoot();
+        if (this.installedCache && this.installedCache.root === root) {
+            return this.installedCache.installed;
+        }
+        if (this.installedCache && this.installedCache.root !== root) {
+            this.closeDb();
+        }
+        const installDir = path.join(root, INSTALL_DIRECTORY);
+        const installed = fs.existsSync(path.join(installDir, MARKER_FILE))
+            && fs.existsSync(path.join(installDir, DB_FILE));
+        this.installedCache = { root, installed };
+        return installed;
     }
 
     /** 终止当前下载请求。 */
@@ -322,6 +373,7 @@ export default class EnglishDictionaryService {
             });
             await this.buildDatabaseInWorker(taskId, dictDir, dbPath);
             fs.writeFileSync(path.join(targetDir, MARKER_FILE), new Date().toISOString(), 'utf8');
+            this.installedCache = { root: this.installRoot(), installed: true };
 
             this.dpTaskService.finish(taskId, {
                 progress: '英英释义包安装完成',
@@ -496,6 +548,13 @@ export default class EnglishDictionaryService {
         if (this.db) return;
         const dbPath = path.join(this.installRoot(), INSTALL_DIRECTORY, DB_FILE);
         const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+        for (const pragma of ENGLISH_DICT_READONLY_PRAGMAS) {
+            try {
+                db.pragma(pragma);
+            } catch {
+                // 忽略不支持特定 PRAGMA 的环境。
+            }
+        }
         this.db = db;
         this.senseStmt = db.prepare(`
             SELECT se.synset_key, s.pos, s.gloss, s.examples
@@ -504,16 +563,26 @@ export default class EnglishDictionaryService {
             WHERE se.word_key = ?
             LIMIT 8
         `);
-        this.synonymStmt = db.prepare(
-            'SELECT lemma FROM senses WHERE synset_key = ? AND word_key != ? LIMIT 8'
-        );
         this.antonymStmt = db.prepare('SELECT antonym FROM antonyms WHERE word_key = ? LIMIT 8');
+    }
+
+    /** 按 synset 数量复用预编译的批量同义词查询语句（最多 1..8 种占位符形状）。 */
+    private getSynonymBatchStmt(count: number): Database.Statement {
+        let stmt = this.synonymBatchStmts.get(count);
+        if (!stmt) {
+            const placeholders = new Array<string>(count).fill('?').join(', ');
+            stmt = this.db!.prepare(
+                `SELECT synset_key, lemma FROM senses WHERE synset_key IN (${placeholders}) AND word_key != ?`
+            );
+            this.synonymBatchStmts.set(count, stmt);
+        }
+        return stmt;
     }
 
     /** 关闭查询连接。 */
     private closeDb(): void {
         this.senseStmt = null;
-        this.synonymStmt = null;
+        this.synonymBatchStmts.clear();
         this.antonymStmt = null;
         this.db?.close();
         this.db = null;
@@ -613,6 +682,7 @@ try {
             PRIMARY KEY (word_key, synset_key)
         );
         CREATE INDEX idx_senses_word ON senses(word_key);
+        CREATE INDEX idx_senses_synset ON senses(synset_key);
         CREATE TABLE antonyms (
             word_key TEXT NOT NULL,
             antonym TEXT NOT NULL,

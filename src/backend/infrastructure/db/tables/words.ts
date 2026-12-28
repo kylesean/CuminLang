@@ -32,6 +32,7 @@ export const words = sqliteTable('dp_words', {
 }, (table) => ({
     lowerWordIdx: uniqueIndex('dp_words_lower_word_idx').on(sql`lower(${table.word})`),
     statusSourceIdx: index('dp_words_status_source_idx').on(table.status, table.source),
+    sourceStatusIdx: index('idx_dp_words_source_status').on(table.source, table.status),
 }));
 
 export type Word = typeof words.$inferSelect; // return type when queried

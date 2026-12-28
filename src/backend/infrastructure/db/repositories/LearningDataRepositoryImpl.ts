@@ -326,19 +326,21 @@ export default class LearningDataRepositoryImpl implements LearningDataRepositor
                 });
             }
 
-            for (const word of snapshot.words) {
-                tx.insert(words).values({
-                    word: word.word,
-                    translate: word.translate,
-                    status: word.status,
-                    source: word.source,
-                    mastery: word.mastery,
-                    confidence: word.confidence,
-                    last_seen_at: word.lastSeenAt,
-                    mastered_at: word.masteredAt,
-                    created_at: word.createdAt,
-                    updated_at: word.updatedAt,
-                }).run();
+            if (snapshot.words.length > 0) {
+                inChunks(snapshot.words, RESTORE_BATCH_ROWS, (chunk) => {
+                    tx.insert(words).values(chunk.map((word) => ({
+                        word: word.word,
+                        translate: word.translate,
+                        status: word.status,
+                        source: word.source,
+                        mastery: word.mastery,
+                        confidence: word.confidence,
+                        last_seen_at: word.lastSeenAt,
+                        mastered_at: word.masteredAt,
+                        created_at: word.createdAt,
+                        updated_at: word.updatedAt,
+                    }))).run();
+                });
             }
             if (snapshot.encounters.length > 0) {
                 inChunks(snapshot.encounters, RESTORE_BATCH_ROWS, (chunk) => {

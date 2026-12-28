@@ -33,6 +33,8 @@ const memoryRepository = (initial: TopicVectorRow[] = []) => {
     const repository = {
         listByModel: vi.fn(async (model: string) =>
             [...rows.values()].filter((row) => row.model === model)),
+        listVideoIdsByModel: vi.fn(async (model: string) =>
+            [...rows.values()].filter((row) => row.model === model).map((row) => row.video_id)),
         listByVideoIds: vi.fn(async (model: string, videoIds: readonly string[]) =>
             videoIds
                 .map((id) => rows.get(`${model}::${id}`))
@@ -182,5 +184,26 @@ describe('TopicEmbeddingService', () => {
         expect(removed).toBe(1);
         expect(rows.size).toBe(0);
         expect(spies.deleteByVideoIds).toHaveBeenCalledWith(['video-a']);
+    });
+
+    it('pruneExcept 通过 listVideoIdsByModel 轻量查询并剔除已失效的视频向量', async () => {
+        const { repository, rows, spies } = memoryRepository();
+        const service = new TopicEmbeddingServiceImpl(
+            runtime(async (texts) => texts.map(() => [1, 0])) as never,
+            repository,
+        );
+        await service.embed([
+            { id: 'video-keep', text: 'ocean life' },
+            { id: 'video-stale', text: 'mountain view' },
+        ]);
+        expect(rows.size).toBe(2);
+
+        const pruned = await service.pruneExcept(['video-keep']);
+
+        expect(pruned).toBe(1);
+        expect(spies.listVideoIdsByModel).toHaveBeenCalledTimes(1);
+        expect(spies.listByModel).not.toHaveBeenCalled();
+        expect(spies.deleteByVideoIds).toHaveBeenCalledWith(['video-stale']);
+        expect([...rows.values()].map((row) => row.video_id)).toEqual(['video-keep']);
     });
 });

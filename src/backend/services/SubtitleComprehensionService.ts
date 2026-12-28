@@ -18,6 +18,10 @@ import type {
 } from '@/common/types/subtitleComprehension';
 
 const CLAUSE_PATTERN = /[,;:—–]|\b(?:because|although|though|while|whereas|unless|if|which|whose)\b/gi;
+/** 用户词表短 TTL 缓存时长：避免播放时每切换一句字幕就全表扫描 dp_words，同时数秒内自然收敛更新。 */
+const USER_WORD_CACHE_TTL_MS = 5_000;
+/** 长文稿难词扫描的事件循环让渡步长，避免上千句连续同步分析卡住主进程。 */
+const DIFFICULT_WORDS_YIELD_INTERVAL = 200;
 
 interface ContentTokenEntry {
     surface: string;
@@ -83,10 +87,19 @@ export default interface SubtitleComprehensionService {
  */
 @injectable()
 export class SubtitleComprehensionServiceImpl implements SubtitleComprehensionService {
+    private userWordMapCache: { map: Map<string, Word>; expiresAt: number } | null = null;
+    private inflightUserWordMap: Promise<Map<string, Word>> | null = null;
+
     constructor(
         @inject(TYPES.WordsRepository) private readonly wordsRepository: WordsRepository,
         @inject(TYPES.BuiltinDictionaryStore) private readonly dictionaryStore: BuiltinDictionaryStore,
     ) {}
+
+    /** 主动失效用户词表缓存（词表发生增删改时调用）。 */
+    public invalidateUserWordCache(): void {
+        this.userWordMapCache = null;
+        this.inflightUserWordMap = null;
+    }
 
     public async build(params: SubtitleComprehensionParams): Promise<SubtitleComprehensionVO> {
         const text = params.text?.trim() ?? '';
@@ -133,7 +146,12 @@ export class SubtitleComprehensionServiceImpl implements SubtitleComprehensionSe
         const seenDifficult = new Set<string>();
         const checkedDiff = new Map<string, boolean>();
 
+        let processed = 0;
         for (const rawText of texts) {
+            processed += 1;
+            if (processed % DIFFICULT_WORDS_YIELD_INTERVAL === 0) {
+                await new Promise<void>((resolve) => setImmediate(resolve));
+            }
             const text = rawText?.trim();
             if (!text) continue;
             const { tokens } = scanSentenceTokens(text);
@@ -169,11 +187,35 @@ export class SubtitleComprehensionServiceImpl implements SubtitleComprehensionSe
     /**
      * 读取用户个人词表；默认 starter pack 不参与“已掌握”判断。
      *
+     * 带短 TTL 与在途请求合并，避免播放期间每句字幕触发一次全表查询。
+     *
      * @returns 小写词形到词条的索引。
      */
     private async loadUserWordMap(): Promise<Map<string, Word>> {
-        const words = await this.wordsRepository.getAll();
-        return new Map(words.map((word) => [word.word.toLowerCase(), word]));
+        const now = Date.now();
+        if (this.userWordMapCache && now < this.userWordMapCache.expiresAt) {
+            return this.userWordMapCache.map;
+        }
+        if (this.inflightUserWordMap) {
+            return this.inflightUserWordMap;
+        }
+        const loadPromise = this.wordsRepository.getAll().then((words) => {
+            const map = new Map(words.map((word) => [word.word.toLowerCase(), word]));
+            // 若加载期间缓存被主动失效，不再回填旧快照。
+            if (this.inflightUserWordMap === loadPromise) {
+                this.userWordMapCache = {
+                    map,
+                    expiresAt: Date.now() + USER_WORD_CACHE_TTL_MS,
+                };
+            }
+            return map;
+        }).finally(() => {
+            if (this.inflightUserWordMap === loadPromise) {
+                this.inflightUserWordMap = null;
+            }
+        });
+        this.inflightUserWordMap = loadPromise;
+        return loadPromise;
     }
 
     /**
