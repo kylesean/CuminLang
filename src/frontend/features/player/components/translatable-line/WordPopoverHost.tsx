@@ -31,6 +31,8 @@ import { videoLearningApi } from '@/frontend/features/video-learning/videoLearni
 import { contextPackKey } from '@/frontend/features/player/contextPackKey';
 import type { ContextReasonCode } from '@/common/types/contextPack';
 import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
+import { buildLearningSessionKey } from '@/frontend/features/player/learningSessionStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
 import {
     isProactiveGuidance,
     VOCABULARY_GUIDANCE_LEVELS,
@@ -326,6 +328,7 @@ export const WordPopoverHost: React.FC = () => {
 
     const lastValidRectRef = useRef<WordPopoverRect | null>(null);
     const setReferenceRef = useRef<((node: HTMLElement | VirtualElement | null) => void) | null>(null);
+    const lastRecordedFrictionPopKeyRef = useRef<string | null>(null);
 
     const { refs, floatingStyles, context, isPositioned } = useFloating({
         open: open && Boolean(target),
@@ -431,6 +434,38 @@ export const WordPopoverHost: React.FC = () => {
         }
         recordEncounter(action);
     }, [cleanWord, mode, open, recordEncounter, sentenceHash, target]);
+
+    // 句内打开查词时记录隐式卡壳信号（同一次 popKey 从悬停切到固定不重复计数）
+    useEffect(() => {
+        if (!open || !target || !cleanWord) {
+            lastRecordedFrictionPopKeyRef.current = null;
+            return;
+        }
+        if (lastRecordedFrictionPopKeyRef.current === target.popKey) {
+            return;
+        }
+        lastRecordedFrictionPopKeyRef.current = target.popKey;
+        const session = usePlaybackSession.getState();
+        const sessionKey = buildLearningSessionKey(session.videoId ?? null, session.srtHash ?? null);
+        if (!sessionKey) {
+            return;
+        }
+        const playerState = usePlayer.getState();
+        const matchedSentence =
+            playerState.sentences.find((s) =>
+                (sentenceHash && (s.key === sentenceHash || `${s.fileHash}:${s.index}` === sentenceHash))
+                || (sentenceIndex !== undefined && s.index === sentenceIndex),
+            )
+            ?? (playerState.currentSentence && (
+                (sentenceIndex !== undefined && playerState.currentSentence.index === sentenceIndex)
+                || (sentenceText && playerState.currentSentence.text === sentenceText)
+            )
+                ? playerState.currentSentence
+                : null);
+        if (matchedSentence) {
+            useSentenceFrictionStore.getState().recordLookup(sessionKey, matchedSentence, cleanWord);
+        }
+    }, [cleanWord, open, sentenceHash, sentenceIndex, sentenceText, target]);
 
     const dictionaryEntry = useDictionaryStream((state) => (
         original ? state.getActiveEntry(original, sentenceText) : undefined

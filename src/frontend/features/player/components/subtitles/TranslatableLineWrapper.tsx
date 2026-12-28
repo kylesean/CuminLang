@@ -27,11 +27,13 @@ export default function TranslatableLineWrapper({
   const text = sentence.text;
   const fontSize = useSetting((state) => state.values.get('appearance.fontSize'));
   const show = usePlayerUi((state) => state.showEn);
+  const peekLevel = usePlayerUi((state) => state.peekLevel);
   const [hovered, setHovered] = useState(false);
 
   if (!text) return <div />;
 
-  const isHidden = !show && !hovered;
+  const visible = show || hovered || peekLevel >= 1;
+  const isHidden = !visible;
 
   return (
     <div
@@ -54,7 +56,7 @@ export default function TranslatableLineWrapper({
       <div className="w-full">
         <TranslatableLine
           sentence={sentence}
-          show={show || hovered}
+          show={visible}
           className={coreClassName}
         />
       </div>

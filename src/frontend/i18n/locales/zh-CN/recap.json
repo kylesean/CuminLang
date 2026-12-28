@@ -65,5 +65,14 @@
     "transcribing": "正在转写…",
     "spokenRetellHint": "说出来也行，本地转写后同样按关键词评分。",
     "spokenTranscript": "系统听到：{{text}}",
-    "spokenRetellFailed": "语音复述检查失败，请重试或改用文字"
+    "spokenRetellFailed": "语音复述检查失败，请重试或改用文字",
+    "quickBrief": {
+        "title": "本集 10 秒轻战报",
+        "stats": "本次查词 {{lookups}} 个 · 捕获 {{struggles}} 句卡壳",
+        "replayAudio": "重听原声",
+        "saveSentence": "一键收藏金句",
+        "savedSentence": "已收藏金句",
+        "practiceStruggles": "趁热跟读卡壳句",
+        "fullRecap": "完整复盘"
+    }
 }

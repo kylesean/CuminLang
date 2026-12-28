@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Sentence } from '@/common/types/SentenceC';
 import { usePlayer } from '@/frontend/features/player/playerStore';
 import { PRACTICE_CLIP_TAIL_SECONDS } from '@/frontend/features/player/lib/practice-clip-range';
+import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
+import useSetting from '@/frontend/features/settings/settingsStore';
 
 vi.mock('@/frontend/features/player/playerApi', () => ({
     playerApi: {
@@ -129,5 +132,74 @@ describe('playerStore 练习受控区间试听 playPracticeClip', () => {
 
         expect(onAbortOnSwitch).toHaveBeenCalledTimes(1);
         expect(usePlayer.getState().playbackRate).toBe(1.0);
+    });
+});
+
+describe('playerStore 慢速回弹 slowReplayCurrent 与隐式卡壳信号采集', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        useSentenceFrictionStore.getState().clear();
+        usePlaybackSession.setState({ videoId: 'vid-slow', srtHash: 'hash-clip' });
+        useSetting.setState({ values: new Map([['player.slowReplayRate', '0.75']]) });
+        usePlayer.getState().setSource('file:///slow.mp4');
+        usePlayer.getState().loadSubtitles([
+            { ...makeSentence(0, 1, 3), text: 'Sentence zero.' },
+            { ...makeSentence(1, 3.5, 6), text: 'Sentence one.' },
+        ]);
+        usePlayer.setState({ playbackRate: 1.25, currentSentence: usePlayer.getState().sentences[0] });
+    });
+
+    afterEach(() => {
+        useSentenceFrictionStore.getState().clear();
+        vi.useRealTimers();
+    });
+
+    it('慢速回弹按设置倍速从句首播放，到达句末自动恢复原倍速并继续自然播放（不暂停）', () => {
+        usePlayer.getState().slowReplayCurrent();
+        expect(usePlayer.getState().playing).toBe(true);
+        expect(usePlayer.getState().playbackRate).toBe(0.75);
+        expect(usePlayer.getState().seekTime.time).toBe(1);
+
+        // 连按不覆盖原倍速 1.25
+        usePlayer.getState().slowReplayCurrent();
+        expect(usePlayer.getState().playbackRate).toBe(0.75);
+
+        usePlayer.getState().resolveSeek(1.0);
+        usePlayer.getState().updateExactPlayTime(2.0);
+        expect(usePlayer.getState().playbackRate).toBe(0.75);
+
+        // 到达句末 3.0s：恢复 1.25x 且保持 playing = true
+        usePlayer.getState().updateExactPlayTime(3.05);
+        expect(usePlayer.getState().playbackRate).toBe(1.25);
+        expect(usePlayer.getState().playing).toBe(true);
+
+        // 向 sentenceFrictionStore 记录了 2 次慢速回放信号
+        const entry = useSentenceFrictionStore.getState().entries['hash-clip-0'];
+        expect(entry?.slowPlayCount).toBe(2);
+    });
+
+    it('慢速回弹中途手动改倍速会清理自动恢复钩子，到达句末不再覆盖用户新倍速', () => {
+        usePlayer.getState().slowReplayCurrent();
+        expect(usePlayer.getState().playbackRate).toBe(0.75);
+
+        usePlayer.getState().resolveSeek(1.0);
+        usePlayer.getState().setPlaybackRate(1.5);
+        expect(usePlayer.getState().playbackRate).toBe(1.5);
+
+        usePlayer.getState().updateExactPlayTime(3.1);
+        expect(usePlayer.getState().playbackRate).toBe(1.5);
+    });
+
+    it('repeatCurrent(play!==false) 与降速播放均写入隐式卡壳信号，repeatCurrent(play:false) 不计入', () => {
+        usePlayer.getState().repeatCurrent({ loop: false, play: false });
+        expect(useSentenceFrictionStore.getState().entries['hash-clip-0']).toBeUndefined();
+
+        usePlayer.getState().repeatCurrent({ loop: false, play: true });
+        usePlayer.getState().setPlaybackRate(0.8);
+
+        const entry = useSentenceFrictionStore.getState().entries['hash-clip-0'];
+        expect(entry?.replayCount).toBe(1);
+        expect(entry?.slowPlayCount).toBe(1);
+        expect(entry?.score).toBe(3);
     });
 });

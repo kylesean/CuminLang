@@ -56,8 +56,10 @@ type PlayerUiState = {
   hardsubMaskHovering: boolean;
   /** 是否开启播客盲听防剧透模式（隐藏文本先听音频，悬停或点击当前句临时查看）。 */
   podcastBlindMode: boolean;
-  /** 仅从双语/中文切到纯英文时暂存“原有内嵌中文字幕偏好”，切回双语/中文时恢复。 */
+  /** 仅从双语/中文切到纯英文或盲听时暂存“原有内嵌中文字幕偏好”，切回双语/中文时恢复。 */
   restorableSourceZh: boolean;
+  /** 按住偷看字幕的临时透出级别（运行时态，不持久化）：0 无透出 / 1 透出英文 / 2 透出中英。 */
+  peekLevel: PeekLevel;
 };
 
 type PlayerUiActions = {
@@ -67,7 +69,8 @@ type PlayerUiActions = {
   setSubtitleContext: (mode: SubtitleContextMode) => void;
   changeShowSideTranslation: () => void;
   changeShowEnCn: () => void;
-  selectTrackPreset: (preset: 'english' | 'chinese' | 'bilingual', sourceZhAvailable: boolean) => void;
+  selectTrackPreset: (preset: SubtitleTrackPreset, sourceZhAvailable: boolean) => void;
+  setPeekLevel: (level: PeekLevel) => void;
   changeShowWordLevel: () => void;
   toggleControlBarPinned: () => void;
   setPodcastBlindMode: (blind: boolean) => void;
@@ -91,6 +94,12 @@ export interface HardsubMaskRect {
 
 /** 主字幕区显示范围：仅当前句 / 当前句 + 上下文。 */
 export type SubtitleContextMode = 'sentence' | 'context';
+
+/** 字幕轨道预设档位：盲听隐藏 / 仅英文 / 仅中文 / 双语。 */
+export type SubtitleTrackPreset = 'off' | 'english' | 'chinese' | 'bilingual';
+
+/** Hold-to-Peek 临时透出层级：0 不透出 / 1 透出英文 / 2 透出中文。 */
+export type PeekLevel = 0 | 1 | 2;
 
 /** 默认贴片：画面底部一条通栏，对准绝大多数硬字幕的位置。 */
 export const DEFAULT_HARDSUB_MASK_RECT: HardsubMaskRect = { x: 0.04, y: 0.82, w: 0.92, h: 0.12 };
@@ -229,6 +238,7 @@ export const usePlayerUi = create(
       hardsubMaskDragging: false,
       hardsubMaskHovering: false,
       restorableSourceZh: false,
+      peekLevel: 0,
 
       changeShowEn: () => set((s) => ({ showEn: !s.showEn })),
       changeShowCn: () => set((s) => ({ showCn: !s.showCn })),
@@ -236,7 +246,16 @@ export const usePlayerUi = create(
       setSubtitleContext: (mode) => set(() => ({ subtitleContext: mode })),
       changeShowSideTranslation: () => set((s) => ({ showSideTranslation: !s.showSideTranslation })),
       changeShowEnCn: () => set((s) => toggleBilingualTracks(s)),
+      setPeekLevel: (level) => set((s) => (s.peekLevel === level ? s : { peekLevel: level })),
       selectTrackPreset: (preset, sourceZhAvailable) => set((s) => {
+        if (preset === 'off') {
+          return {
+            showEn: false,
+            showCn: false,
+            showSourceZh: false,
+            restorableSourceZh: s.showSourceZh || s.restorableSourceZh,
+          };
+        }
         if (preset === 'english') {
           return {
             showEn: true,

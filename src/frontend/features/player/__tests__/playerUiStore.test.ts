@@ -41,4 +41,34 @@ describe('playerUiStore 字幕轨道切换状态机', () => {
         expect(usePlayerUi.getState().showCn).toBe(true);
         expect(usePlayerUi.getState().showSourceZh).toBe(true);
     });
+
+    it('selectTrackPreset("off") 关闭全部轨道且切回双语时恢复原 showSourceZh 偏好', () => {
+        usePlayerUi.setState({ showEn: true, showCn: true, showSourceZh: true, restorableSourceZh: false });
+
+        usePlayerUi.getState().selectTrackPreset('off', true);
+        expect(usePlayerUi.getState().showEn).toBe(false);
+        expect(usePlayerUi.getState().showCn).toBe(false);
+        expect(usePlayerUi.getState().showSourceZh).toBe(false);
+
+        usePlayerUi.getState().selectTrackPreset('bilingual', true);
+        expect(usePlayerUi.getState().showEn).toBe(true);
+        expect(usePlayerUi.getState().showCn).toBe(true);
+        expect(usePlayerUi.getState().showSourceZh).toBe(true);
+    });
+
+    it('peekLevel 为纯运行时状态：可正常切换但不落盘 localStorage', () => {
+        usePlayerUi.getState().setPeekLevel(1);
+        expect(usePlayerUi.getState().peekLevel).toBe(1);
+        usePlayerUi.getState().setPeekLevel(2);
+        expect(usePlayerUi.getState().peekLevel).toBe(2);
+
+        const raw = window.localStorage.getItem('cuminlang-subtitle-tracks');
+        if (raw) {
+            const parsed = JSON.parse(raw) as { state?: Record<string, unknown> };
+            expect(parsed.state?.peekLevel).toBeUndefined();
+        }
+
+        usePlayerUi.getState().setPeekLevel(0);
+        expect(usePlayerUi.getState().peekLevel).toBe(0);
+    });
 });

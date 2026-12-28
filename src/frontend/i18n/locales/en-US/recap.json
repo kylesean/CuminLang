@@ -65,5 +65,14 @@
     "transcribing": "Transcribing…",
     "spokenRetellHint": "Speaking works too: it is transcribed locally and scored the same way.",
     "spokenTranscript": "We heard: {{text}}",
-    "spokenRetellFailed": "Could not check the spoken retelling. Try again or type it."
+    "spokenRetellFailed": "Could not check the spoken retelling. Try again or type it.",
+    "quickBrief": {
+        "title": "10-second episode brief",
+        "stats": "{{lookups}} words looked up · {{struggles}} tough lines",
+        "replayAudio": "Replay audio",
+        "saveSentence": "Save line",
+        "savedSentence": "Line saved",
+        "practiceStruggles": "Practice tough lines",
+        "fullRecap": "Full recap"
+    }
 }

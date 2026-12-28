@@ -1,4 +1,7 @@
-import React, { type ReactElement, useEffect, useLayoutEffect } from 'react';
+import React, { type ReactElement, useEffect, useLayoutEffect, useState } from 'react';
+import { AudioLines, Eye } from 'lucide-react';
+import { useTranslation as useI18nTranslation } from 'react-i18next';
+import { Button } from '@astryxdesign/core/Button';
 import TranslatableLine from '@/frontend/features/player/components/subtitles/TranslatableLineWrapper';
 import useTranslation from '@/frontend/features/player/translationStore';
 import { usePlayerUi } from '@/frontend/features/player/playerUiStore';
@@ -7,6 +10,7 @@ import StrUtil from '@/common/utils/str-util';
 import { getRendererLogger } from '@/frontend/log/simple-logger';
 import { usePlayer } from '@/frontend/features/player/playerStore';
 import { useVocabularyState } from '@/frontend/features/player/vocabularyStore';
+import { useSourceChineseAvailability } from '@/frontend/features/player/hooks/useSourceChineseAvailability';
 import { PLAYER_UI_TESTIDS } from '@/common/constants/qa-testids';
 import { cn } from '@/frontend/lib/utils';
 import type { Sentence } from '@/common/types/SentenceC';
@@ -18,6 +22,100 @@ import SceneCue from './SceneCue';
 /** 全屏覆盖层的原文字幕气泡：半透明深色底 + 背景模糊，与面板内纯文本样式区分。 */
 const OVERLAY_LINE_CLASS = 'my-0 mx-10 py-1.5 px-4 bg-media-bg/60 backdrop-blur-xs text-media-fg rounded-lg shadow-lg';
 const OVERLAY_CORE_CLASS = 'text-media-fg media-text-shadow';
+
+function formatPeekDisplayKey(rawShortcut: string): string {
+    const first = rawShortcut.split(',')[0]?.trim();
+    if (!first) return '\\';
+    return first.toLowerCase() === 'backslash' ? '\\' : first;
+}
+
+function ShadowingGapBar({
+    shadowingPause,
+    isOverlay,
+}: {
+    shadowingPause: { durationMs: number; untilTs: number };
+    isOverlay: boolean;
+}) {
+    const { t } = useI18nTranslation('player');
+    const [remainingMs, setRemainingMs] = useState(() =>
+        Math.max(0, Math.min(shadowingPause.durationMs, shadowingPause.untilTs - Date.now())),
+    );
+
+    useEffect(() => {
+        const update = () => {
+            setRemainingMs(
+                Math.max(0, Math.min(shadowingPause.durationMs, shadowingPause.untilTs - Date.now())),
+            );
+        };
+        update();
+        const timer = setInterval(update, 50);
+        return () => clearInterval(timer);
+    }, [shadowingPause.durationMs, shadowingPause.untilTs]);
+
+    const progressPct = shadowingPause.durationMs > 0
+        ? Math.max(0, Math.min(100, Math.round((remainingMs / shadowingPause.durationMs) * 100)))
+        : 0;
+
+    const handleSkip = () => {
+        const player = usePlayer.getState();
+        if (player.isAtLastLogical()) {
+            player.play();
+        } else {
+            player.nextSentence();
+        }
+    };
+
+    return (
+        <div
+            data-testid="shadowing-gap-bar"
+            className={cn(
+                'flex w-full max-w-md items-center gap-2.5 rounded-lg border px-3 py-1.5 shadow-xs',
+                isOverlay
+                    ? 'border-media-fg/20 bg-media-bg/75 text-media-fg backdrop-blur-xs'
+                    : 'border-border/70 bg-surface/95 text-primary',
+            )}
+        >
+            <div className="flex shrink-0 items-center gap-1.5">
+                <AudioLines className="h-3.5 w-3.5 shrink-0 text-success-text" />
+                <span className="whitespace-nowrap text-sm font-medium">
+                    {t('subtitle.shadowingGapLabel')}
+                </span>
+            </div>
+            <div
+                role="progressbar"
+                aria-label={t('subtitle.shadowingGapLabel')}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPct}
+                className={cn(
+                    'h-1.5 flex-1 overflow-hidden rounded-full',
+                    isOverlay ? 'bg-media-fg/20' : 'bg-muted',
+                )}
+            >
+                <div
+                    className="h-full rounded-full bg-success transition-[width] duration-75 motion-reduce:transition-none"
+                    style={{ width: `${progressPct}%` }}
+                />
+            </div>
+            <span
+                className={cn(
+                    'shrink-0 font-mono text-metadata tabular-nums',
+                    isOverlay ? 'text-media-fg/80' : 'text-secondary',
+                )}
+            >
+                {(remainingMs / 1000).toFixed(1)}s
+            </span>
+            <div className="shrink-0">
+                <Button
+                    variant={isOverlay ? 'ghost' : 'secondary'}
+                    size="sm"
+                    label={t('subtitle.skipShadowingGap')}
+                    onClick={handleSkip}
+                />
+            </div>
+        </div>
+    );
+}
 
 interface BlockTranslationLinesProps {
     item: Sentence;
@@ -69,9 +167,11 @@ const BlockTranslationLines = React.memo(BlockTranslationLinesBase);
 
 export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' | 'overlay' }) {
     const isOverlay = variant === 'overlay';
+    const { t } = useI18nTranslation('player');
     const logger = getRendererLogger('MainSubtitle');
     const sentence = usePlayer((s) => s.currentSentence);
     const sentences = usePlayer((s) => s.sentences);
+    const shadowingPause = usePlayer((s) => s.shadowingPause);
 
     const requestTranslation = useTranslation(state => state.requestTranslation);
     const engine = useTranslation(state => state.engine);
@@ -86,9 +186,23 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
     const block = usePlayer(state => state.getCurrentBlock());
     /** 显示范围：sentence 仅当前句，context 额外显示前后各一句。 */
     const subtitleContext = usePlayerUi(state => state.subtitleContext);
+    const showEn = usePlayerUi((state) => state.showEn);
     const showCn = usePlayerUi((state) => state.showCn);
     const showSourceZh = usePlayerUi((state) => state.showSourceZh);
+    const peekLevel = usePlayerUi((state) => state.peekLevel);
+    const sourceZhAvailable = useSourceChineseAvailability();
     const fontSize = useSetting((state) => state.values.get('appearance.fontSize'));
+    const peekShortcut = useSetting((state) =>
+        state.values.has('shortcut.peekSubtitle')
+            ? (state.values.get('shortcut.peekSubtitle') ?? '')
+            : '\\',
+    );
+
+    const effectiveShowCn = showCn || peekLevel >= 2;
+    const effectiveShowSourceZh = showSourceZh || peekLevel >= 2;
+    const isBlindMode = !showEn && !showCn && !(showSourceZh && sourceZhAvailable);
+    const showBlindPeekHint = isBlindMode && peekLevel === 0;
+    const peekDisplayKey = formatPeekDisplayKey(peekShortcut);
 
     // 长意群溢出适配:通过 CSS 变量 --sub-scale 进行自适应字号缩放，保证原文+译文永远完整可见，
     // 杜绝非标准 CSS zoom 造成的文本模糊、布局变形及 Floating UI 浮层坐标偏移。
@@ -117,7 +231,7 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
             const scale = Math.max(0.75, available / natural);
             content.style.setProperty('--sub-scale', scale.toFixed(3));
         }
-    }, [sentence?.key, sentence?.text, newTranslation, showCn, showSourceZh, block?.repr?.key, fontSize, fitTick]);
+    }, [sentence?.key, sentence?.text, newTranslation, effectiveShowCn, effectiveShowSourceZh, peekLevel, block?.repr?.key, fontSize, fitTick]);
 
     // 字号缩到下限仍放不下时（超长意群 + 多行译文），面板改为滚动而不是把最后一行裁掉；
     // 内容超出可视区时再把当前句滚回视野中央，保证正在读的那一句永远看得见。
@@ -139,7 +253,7 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
         if (elementTop >= viewTop && elementBottom <= viewBottom) return;
         const target = elementTop - (scroller.clientHeight - active.offsetHeight) / 2;
         scroller.scrollTop = Math.min(Math.max(target, 0), maxScroll);
-    }, [sentence?.key, sentence?.text, newTranslation, showCn, showSourceZh, block?.repr?.key, fontSize, fitTick]);
+    }, [sentence?.key, sentence?.text, newTranslation, effectiveShowCn, effectiveShowSourceZh, peekLevel, block?.repr?.key, fontSize, fitTick]);
 
     // 容器尺寸变化(拖窗口/切换窗口模式)不经过 React 渲染,监听后触发一次重渲染走上面的测量
     useEffect(() => {
@@ -218,8 +332,8 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                     )}
                     <BlockTranslationLines
                         item={item}
-                        showCn={showCn}
-                        showSourceZh={showSourceZh}
+                        showCn={effectiveShowCn}
+                        showSourceZh={effectiveShowSourceZh}
                         isOverlay={isOverlay}
                     />
                 </div>
@@ -259,10 +373,10 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
             );
         }
 
-        const hasMultipleZh = (showCn && StrUtil.isNotBlank(newTranslation)) && (showSourceZh && StrUtil.isNotBlank(sentence.textZH));
+        const hasMultipleZh = (effectiveShowCn && StrUtil.isNotBlank(newTranslation)) && (effectiveShowSourceZh && StrUtil.isNotBlank(sentence.textZH));
 
         // 2. 机器翻译 (次级，空间不足时优先被挤出/裁切)
-        if (showCn && StrUtil.isNotBlank(newTranslation)) {
+        if (effectiveShowCn && StrUtil.isNotBlank(newTranslation)) {
             lines.push(renderZhLine(
                 `translation-${sentence.key}`,
                 sentence,
@@ -273,7 +387,7 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
         }
 
         // 3. 字幕自带中文 (次级)
-        if (showSourceZh && StrUtil.isNotBlank(sentence.textZH)) {
+        if (effectiveShowSourceZh && StrUtil.isNotBlank(sentence.textZH)) {
             lines.push(renderZhLine(
                 `sourceZh-${sentence.key}`,
                 sentence,
@@ -317,6 +431,28 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                             )}
                         >
                             {ele()}
+                            {showBlindPeekHint && (
+                                <div
+                                    data-testid="blind-peek-hint"
+                                    className={cn(
+                                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-metadata',
+                                        isOverlay
+                                            ? 'border-media-fg/20 bg-media-bg/65 text-media-fg/85 backdrop-blur-xs'
+                                            : 'border-border/60 bg-muted/60 text-secondary',
+                                    )}
+                                >
+                                    <Eye className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="whitespace-nowrap">
+                                        {t('subtitle.holdToPeekHint', { key: peekDisplayKey })}
+                                    </span>
+                                </div>
+                            )}
+                            {shadowingPause && (
+                                <ShadowingGapBar
+                                    shadowingPause={shadowingPause}
+                                    isOverlay={isOverlay}
+                                />
+                            )}
                             {!isOverlay && <SubtitleLearningHints sentence={sentence} />}
                         </div>
                     </div>

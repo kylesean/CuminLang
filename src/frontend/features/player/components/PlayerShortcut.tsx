@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { toast } from 'react-hot-toast';
@@ -8,7 +8,10 @@ import { useSubtitleScrollState } from '@/frontend/features/player/hooks/useSubt
 import useChatPanel from '@/frontend/features/chat/chatStore';
 import usePracticePanel from '@/frontend/features/practice/practiceStore';
 import { usePlayer } from '@/frontend/features/player/playerStore';
-import { usePlayerUi } from '@/frontend/features/player/playerUiStore';
+import { usePlayerUi, type PeekLevel } from '@/frontend/features/player/playerUiStore';
+import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
+import { buildLearningSessionKey } from '@/frontend/features/player/learningSessionStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
 import { exitOverlayView } from '@/frontend/features/player/lib/player-view-controller';
 import useLayout from '@/frontend/app/stores/layoutStore';
 
@@ -22,6 +25,54 @@ const process = (values: string) => values
     .split(',')
     .map((k) => k.replaceAll(' ', ''))
     .filter((k) => k !== '');
+
+interface ParsedKeySpec {
+    key: string;
+    ctrl: boolean;
+    alt: boolean;
+    shift: boolean;
+    meta: boolean;
+}
+
+const KEY_ALIASES: Record<string, string> = {
+    backslash: '\\',
+    space: ' ',
+    slash: '/',
+    minus: '-',
+    equal: '=',
+    bracketleft: '[',
+    bracketright: ']',
+};
+
+const parseKeySpec = (token: string): ParsedKeySpec | null => {
+    const parts = token.toLowerCase().split('+').filter(Boolean);
+    if (parts.length === 0) return null;
+    const rawKey = parts[parts.length - 1];
+    const key = KEY_ALIASES[rawKey] ?? rawKey;
+    const mods = new Set(parts.slice(0, -1));
+    return {
+        key,
+        ctrl: mods.has('ctrl') || mods.has('control'),
+        alt: mods.has('alt') || mods.has('option'),
+        shift: mods.has('shift'),
+        meta: mods.has('meta') || mods.has('cmd') || mods.has('command'),
+    };
+};
+
+const matchesEventKey = (event: KeyboardEvent, specKey: string): boolean => {
+    if (specKey === '\\') {
+        return event.key === '\\' || event.code === 'Backslash';
+    }
+    return event.key.toLowerCase() === specKey;
+};
+
+const matchesKeyDownSpec = (event: KeyboardEvent, spec: ParsedKeySpec): boolean => (
+    matchesEventKey(event, spec.key)
+    && event.ctrlKey === spec.ctrl
+    && event.altKey === spec.alt
+    && event.shiftKey === spec.shift
+    && event.metaKey === spec.meta
+);
 
 const shouldIgnorePlayerShortcut = (event: KeyboardEvent): boolean => {
     if (event.defaultPrevented) {
@@ -104,6 +155,12 @@ export default function PlayerShortCut() {
         seekBackward: s.values.get('shortcut.seekBackward') ?? '',
         seekForward: s.values.get('shortcut.seekForward') ?? '',
         openControlPanel: s.values.get('shortcut.openControlPanel') ?? '',
+        peekSubtitle: s.values.has('shortcut.peekSubtitle')
+            ? (s.values.get('shortcut.peekSubtitle') ?? '')
+            : '\\',
+        slowReplaySentence: s.values.has('shortcut.slowReplaySentence')
+            ? (s.values.get('shortcut.slowReplaySentence') ?? '')
+            : 'q',
     })));
 
     const keys = useMemo(() => ({
@@ -129,6 +186,8 @@ export default function PlayerShortCut() {
         seekBackward: process(shortcuts.seekBackward),
         seekForward: process(shortcuts.seekForward),
         openControlPanel: process(shortcuts.openControlPanel),
+        peekSubtitle: process(shortcuts.peekSubtitle),
+        slowReplaySentence: process(shortcuts.slowReplaySentence),
     }), [shortcuts]);
 
     const learningVisible = useChatPanel((s) => s.learningVisible);
@@ -182,6 +241,97 @@ export default function PlayerShortCut() {
             onUserFinishScrolling();
         }
     }, playbackHotkeyOptions, [onUserFinishScrolling, scrollState]);
+
+    useHotkeys(keys.slowReplaySentence, (e) => {
+        e.preventDefault();
+        usePlayer.getState().slowReplayCurrent();
+        if (scrollState === 'USER_BROWSING') {
+            onUserFinishScrolling();
+        }
+    }, playbackHotkeyOptions, [onUserFinishScrolling, scrollState]);
+
+    // Hold-to-Peek（按住偷看字幕，默认 `\`）：盲听态透出英文（1），仅隐中文态透出中文（2）；
+    // 松键、窗口失焦或快捷键停用时立即复位 0，防止永久卡在透出态。
+    useEffect(() => {
+        const resetPeek = () => {
+            const ui = usePlayerUi.getState?.();
+            if (ui && ui.peekLevel !== 0) {
+                ui.setPeekLevel(0);
+            }
+        };
+
+        if (!playbackKeysEnabled) {
+            resetPeek();
+            return;
+        }
+
+        const specs = keys.peekSubtitle
+            .map(parseKeySpec)
+            .filter((spec): spec is ParsedKeySpec => spec !== null);
+        if (specs.length === 0) {
+            return;
+        }
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.repeat || shouldIgnorePlayerShortcut(event)) {
+                return;
+            }
+            if (!specs.some((spec) => matchesKeyDownSpec(event, spec))) {
+                return;
+            }
+            const ui = usePlayerUi.getState?.();
+            if (!ui) {
+                return;
+            }
+            const player = usePlayer.getState();
+            const sentences = player.sentences ?? [];
+            const sourceZhAvailable = sentences.some((s) => Boolean(s.textZH && s.textZH.trim()));
+            const zhVisible = ui.showCn || (ui.showSourceZh && sourceZhAvailable);
+            let nextLevel: PeekLevel = 0;
+            if (!ui.showEn) {
+                nextLevel = 1;
+            } else if (!zhVisible) {
+                nextLevel = 2;
+            }
+            if (nextLevel === 0) {
+                return;
+            }
+            event.preventDefault();
+            const wasIdle = ui.peekLevel === 0;
+            ui.setPeekLevel(nextLevel);
+            if (wasIdle) {
+                const { videoId, srtHash } = usePlaybackSession.getState();
+                const sessionKey = buildLearningSessionKey(videoId ?? null, srtHash ?? null);
+                const current = player.currentSentence ?? player.getFocusedSentencePublic?.() ?? null;
+                useSentenceFrictionStore.getState().recordPeek(sessionKey, current);
+            }
+        };
+
+        const handleKeyUp = (event: KeyboardEvent) => {
+            if (!specs.some((spec) => matchesEventKey(event, spec.key))) {
+                return;
+            }
+            resetPeek();
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.hidden) {
+                resetPeek();
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown);
+        window.addEventListener('keyup', handleKeyUp);
+        window.addEventListener('blur', resetPeek);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown);
+            window.removeEventListener('keyup', handleKeyUp);
+            window.removeEventListener('blur', resetPeek);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            resetPeek();
+        };
+    }, [keys.peekSubtitle, playbackKeysEnabled]);
 
     useHotkeys(keys.playPause, (e) => {
         e.preventDefault();

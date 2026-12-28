@@ -1,6 +1,7 @@
 /* eslint-disable react-hooks/refs -- Astryx usePopover 把 triggerRef/triggerProps/render 作为渲染期 API 返回，会被 refs 规则误判 */
 import { useEffect, useState } from 'react';
 import {
+    AudioLines,
     ChevronRight,
     CirclePause,
     Gauge,
@@ -185,6 +186,8 @@ export default function TrainingMenuButton({
                 return t('controlBar.modeSingleRepeat');
             case 'autoPause':
                 return t('controlBar.modeAutoPause');
+            case 'shadowing':
+                return t('controlBar.modeShadowing');
             case 'sentenceLoop':
                 return loopRatesActive
                     ? t('controlBar.modeLoopRates')
@@ -211,6 +214,8 @@ export default function TrainingMenuButton({
                 return `${t('controlBar.tooltipSingleRepeat')}${formatShortcut(repeatShortcut)}`;
             case 'autoPause':
                 return `${t('controlBar.tooltipAutoPause')}${formatShortcut(autoPauseShortcut)}`;
+            case 'shadowing':
+                return t('controlBar.tooltipShadowing', { ratio: trainingConfig.shadowingRatio });
             case 'sentenceLoop':
                 return loopRatesActive
                     ? t('controlBar.tooltipLoopRates', {
@@ -321,6 +326,20 @@ export default function TrainingMenuButton({
                                     title={autoPauseShortcut ? `${t('controlBar.rowAutoPause')} (${t('controlBar.shortcutHint', { shortcut: autoPauseShortcut })})` : t('controlBar.rowAutoPause')}
                                     onSelect={() => usePlayer.getState().setAutoPause(!autoPause)}
                                     testId="training-mode-auto-pause"
+                                />
+                                <ModeOptionRow
+                                    isActive={shadowing}
+                                    icon={<AudioLines className="w-4 h-4" />}
+                                    label={t('controlBar.rowShadowing')}
+                                    rightContent={(
+                                        <ParamBadge
+                                            label={t('controlBar.rowShadowingHint', { ratio: trainingConfig.shadowingRatio })}
+                                            active={shadowing}
+                                        />
+                                    )}
+                                    title={t('controlBar.shadowingTitle', { ratio: trainingConfig.shadowingRatio })}
+                                    onSelect={() => usePlayer.getState().setShadowing(!shadowing)}
+                                    testId="training-mode-shadowing"
                                 />
                                 <ModeOptionRow
                                     isActive={loopTimesActive}

@@ -74,21 +74,25 @@ describe('SubtitleTrackSegmented', () => {
         expect(usePlayerUi.getState().showSourceZh).toBe(true);
     });
 
-    it('三档里始终恰好有一档处于选中态', () => {
+    it('四档里始终恰好有一档处于选中态，盲听档会隐藏全部字幕轨道并保持 shrink-0', () => {
         arrange({ showEn: false, showCn: false, showSourceZh: true, hasChineseLines: false });
-        render(<SubtitleTrackSegmented tone="panel" />);
+        const { container } = render(<SubtitleTrackSegmented tone="panel" />);
 
-        const pressed = [
+        expect(container.firstElementChild?.className).toContain('shrink-0');
+        expect(trackButton('controlBar.tracksOff').getAttribute('aria-checked')).toBe('true');
+
+        const visibleTrackStates = [
             trackButton('controlBar.tracksEnglish'),
             trackButton('controlBar.tracksChinese'),
             trackButton('controlBar.tracksBilingual'),
         ].map((button) => button.getAttribute('aria-checked'));
 
-        expect(pressed.filter((value) => value === 'true')).toHaveLength(0);
+        expect(visibleTrackStates.filter((value) => value === 'true')).toHaveLength(0);
 
         fireEvent.click(trackButton('controlBar.tracksChinese'));
 
         const after = [
+            trackButton('controlBar.tracksOff'),
             trackButton('controlBar.tracksEnglish'),
             trackButton('controlBar.tracksChinese'),
             trackButton('controlBar.tracksBilingual'),
@@ -96,5 +100,11 @@ describe('SubtitleTrackSegmented', () => {
 
         expect(after.filter((value) => value === 'true')).toHaveLength(1);
         expect(trackButton('controlBar.tracksChinese').getAttribute('aria-checked')).toBe('true');
+
+        fireEvent.click(trackButton('controlBar.tracksOff'));
+        expect(usePlayerUi.getState().showEn).toBe(false);
+        expect(usePlayerUi.getState().showCn).toBe(false);
+        expect(usePlayerUi.getState().showSourceZh).toBe(false);
+        expect(trackButton('controlBar.tracksOff').getAttribute('aria-checked')).toBe('true');
     });
 });

@@ -45,7 +45,7 @@ describe('TrainingMenuButton', () => {
         expect(screen.getByTestId('training-mode-off')).toHaveAttribute('aria-checked', 'true');
         expect(screen.getByTestId('training-mode-single-repeat')).toHaveAttribute('aria-checked', 'false');
         expect(screen.getByTestId('training-mode-auto-pause')).toHaveAttribute('aria-checked', 'false');
-        expect(screen.queryByTestId('training-mode-shadowing')).toBeNull();
+        expect(screen.getByTestId('training-mode-shadowing')).toHaveAttribute('aria-checked', 'false');
         expect(screen.getByTestId('training-mode-loop-times')).toHaveAttribute('aria-checked', 'false');
         expect(screen.getByTestId('training-mode-loop-rates')).toHaveAttribute('aria-checked', 'false');
         expect(screen.getByTestId('training-assist-skip-gap')).toBeDefined();
@@ -107,13 +107,16 @@ describe('TrainingMenuButton', () => {
         expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('controlBar.trainingMenuLabel');
     });
 
-    it('订阅 shadowing 状态后不会错误把连续播放标成激活态', () => {
-        act(() => {
-            usePlayer.setState({ shadowing: true });
-        });
+    it('订阅 shadowing 状态后正确高亮跟读留白并支持点击开关', () => {
         render(<TrainingMenuButton tone="panel" popoverOffset={8} />);
         fireEvent.click(screen.getByRole('button', { name: /controlBar\.trainingMenuLabel/i }));
 
+        fireEvent.click(screen.getByTestId('training-mode-shadowing'));
+        expect(usePlayer.getState().shadowing).toBe(true);
+        expect(screen.getByTestId('training-mode-shadowing')).toHaveAttribute('aria-checked', 'true');
         expect(screen.getByTestId('training-mode-off')).toHaveAttribute('aria-checked', 'false');
+
+        fireEvent.click(screen.getByTestId('training-mode-shadowing'));
+        expect(usePlayer.getState().shadowing).toBe(false);
     });
 });

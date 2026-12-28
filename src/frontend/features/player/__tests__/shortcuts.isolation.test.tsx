@@ -5,6 +5,34 @@ const mockSetSetting = vi.fn();
 const mockTogglePlay = vi.fn();
 const mockNextSentence = vi.fn();
 const mockPrevSentence = vi.fn();
+const mockSlowReplayCurrent = vi.fn();
+const mockPlayerUiState = {
+    showEn: false,
+    showCn: false,
+    showSourceZh: false,
+    peekLevel: 0 as 0 | 1 | 2,
+    changeShowEn: vi.fn(),
+    changeShowCn: vi.fn(),
+    changeShowEnCn: vi.fn(),
+    changeShowWordLevel: vi.fn(),
+    setPeekLevel: vi.fn((level: 0 | 1 | 2) => {
+        mockPlayerUiState.peekLevel = level;
+    }),
+};
+const mockCurrentSentence = {
+    fileHash: 'hash-s',
+    index: 0,
+    start: 1,
+    end: 3,
+    adjustedStart: null,
+    adjustedEnd: null,
+    text: 'Hello world.',
+    textZH: '',
+    key: 'hash-s-0',
+    transGroup: 1,
+    translationKey: 'hash-s:0',
+    struct: { original: 'Hello world.', blocks: [] },
+};
 
 vi.mock('@/frontend/features/settings/settingsStore', () => ({
     default: (selector: (s: { values: Map<string, string>; setSetting: typeof mockSetSetting }) => unknown) => selector({
@@ -34,6 +62,8 @@ vi.mock('@/frontend/features/settings/settingsStore', () => ({
             ['shortcut.seekForward', 'l'],
             ['shortcut.openControlPanel', 'o'],
             ['shortcut.aiChat', '/'],
+            ['shortcut.peekSubtitle', '\\'],
+            ['shortcut.slowReplaySentence', 'q'],
         ]),
         setSetting: mockSetSetting,
     }),
@@ -51,6 +81,7 @@ vi.mock('@/frontend/features/player/playerStore', () => ({
                 nextSentence: mockNextSentence,
                 prevSentence: mockPrevSentence,
                 repeatCurrent: vi.fn(),
+                slowReplayCurrent: mockSlowReplayCurrent,
                 setSingleRepeat: vi.fn(),
                 setAutoPause: vi.fn(),
                 adjustCurrentBegin: vi.fn(),
@@ -61,6 +92,9 @@ vi.mock('@/frontend/features/player/playerStore', () => ({
                 seekTo: vi.fn(),
                 volume: 1,
                 duration: 100,
+                sentences: [mockCurrentSentence],
+                currentSentence: mockCurrentSentence,
+                getFocusedSentencePublic: () => mockCurrentSentence,
                 internal: { exactPlayTime: 0 },
             }),
         },
@@ -93,12 +127,10 @@ vi.mock('@/frontend/features/player/lib/player-view-controller', () => ({
 }));
 
 vi.mock('@/frontend/features/player/playerUiStore', () => ({
-    usePlayerUi: (selector: (s: Record<string, unknown>) => unknown) => selector({
-        changeShowEn: vi.fn(),
-        changeShowCn: vi.fn(),
-        changeShowEnCn: vi.fn(),
-        changeShowWordLevel: vi.fn(),
-    }),
+    usePlayerUi: Object.assign(
+        (selector: (s: typeof mockPlayerUiState) => unknown) => selector(mockPlayerUiState),
+        { getState: () => mockPlayerUiState },
+    ),
 }));
 
 vi.mock('@/frontend/features/player/hooks/useSubtitleScroll', () => ({
@@ -110,10 +142,18 @@ vi.mock('@/frontend/features/player/hooks/useSubtitleScroll', () => ({
 
 import GlobalShortCut from '@/frontend/components/shared/shortcuts/GlobalShortCut';
 import PlayerShortcut from '@/frontend/features/player/components/PlayerShortcut';
+import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
 
 describe('快捷键录制与浮层隔离', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockPlayerUiState.showEn = false;
+        mockPlayerUiState.showCn = false;
+        mockPlayerUiState.showSourceZh = false;
+        mockPlayerUiState.peekLevel = 0;
+        usePlaybackSession.setState({ videoId: 'vid-peek', srtHash: 'hash-s' });
+        useSentenceFrictionStore.getState().clear();
     });
 
     it('存在快捷键录制面板 [data-shortcut-recorder="true"] 时，按 T 不翻转全局主题', () => {
@@ -160,5 +200,42 @@ describe('快捷键录制与浮层隔离', () => {
         preventedEvent.preventDefault();
         radio.dispatchEvent(preventedEvent);
         expect(mockNextSentence).not.toHaveBeenCalled();
+    });
+
+    it('按住 \\ 触发 Hold-to-Peek（盲听透出英文 1，仅隐中文透出中文 2），松键或 blur 复位并记录偷看摩擦', () => {
+        render(<PlayerShortcut />);
+
+        // 1) 盲听态：按住 \ -> peekLevel = 1，重复 keydown 不重复记摩擦
+        fireEvent.keyDown(window, { key: '\\', code: 'Backslash' });
+        fireEvent.keyDown(window, { key: '\\', code: 'Backslash', repeat: true });
+        expect(mockPlayerUiState.peekLevel).toBe(1);
+        expect(useSentenceFrictionStore.getState().entries['hash-s-0']?.peekCount).toBe(1);
+
+        fireEvent.keyUp(window, { key: '\\', code: 'Backslash' });
+        expect(mockPlayerUiState.peekLevel).toBe(0);
+
+        // 2) 仅显示英文态：按住 \ -> peekLevel = 2，window.blur 自动复位 0
+        mockPlayerUiState.showEn = true;
+        mockPlayerUiState.showCn = false;
+        fireEvent.keyDown(window, { key: '\\', code: 'Backslash' });
+        expect(mockPlayerUiState.peekLevel).toBe(2);
+        expect(useSentenceFrictionStore.getState().entries['hash-s-0']?.peekCount).toBe(2);
+
+        fireEvent.blur(window);
+        expect(mockPlayerUiState.peekLevel).toBe(0);
+
+        // 3) 双语全显态：按 \ 不触发透出也不记摩擦
+        mockPlayerUiState.showEn = true;
+        mockPlayerUiState.showCn = true;
+        fireEvent.keyDown(window, { key: '\\', code: 'Backslash' });
+        expect(mockPlayerUiState.peekLevel).toBe(0);
+        expect(useSentenceFrictionStore.getState().entries['hash-s-0']?.peekCount).toBe(2);
+    });
+
+    it('按 Q 触发当前句慢速回弹 slowReplayCurrent', () => {
+        render(<PlayerShortcut />);
+
+        fireEvent.keyDown(document, { key: 'q', code: 'KeyQ' });
+        expect(mockSlowReplayCurrent).toHaveBeenCalledTimes(1);
     });
 });

@@ -12,6 +12,12 @@ import { playerApi } from '@/frontend/features/player/playerApi';
 import useTranslation from '@/frontend/features/player/translationStore';
 import { useVocabularyStore } from '@/frontend/features/player/vocabularyStore';
 import useSetting from '@/frontend/features/settings/settingsStore';
+import { buildLearningSessionKey } from '@/frontend/features/player/learningSessionStore';
+import { useRecapPromptStore } from '@/frontend/features/player/components/learning-toolbar/recapPromptStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
+import type { EndRecapMode } from '@/common/contracts/runtime-settings';
+
+const END_RECAP_PROGRESS_THRESHOLD = 0.9;
 
 const logger = getRendererLogger('usePlayerBridge');
 
@@ -48,6 +54,12 @@ export function usePlayerBridge(navigate: (path: string) => void) {
         lastLoadedFileRef.current = undefined;
         inFlightFileRef.current = undefined;
     }, [videoPath]);
+
+    useEffect(() => {
+        useSentenceFrictionStore.getState().syncSession(
+            buildLearningSessionKey(videoId ?? null, srtHash ?? null),
+        );
+    }, [videoId, srtHash]);
 
     useEffect(() => {
         if (StrUtil.isBlank(videoPath)) {
@@ -201,20 +213,54 @@ export function usePlayerBridge(navigate: (path: string) => void) {
         // 上次上报的位置与播放状态；用于判断是否真的需要上报，避免暂停期间每 5 秒空刷日志。
         let lastReportedPosition = -1;
         let lastReportedPlaying: boolean | null = null;
+        // 必须在本会话内先观察到进度 < 90% 再跨过 >= 90%，避免打开 95% 续播视频时一进来就误弹片尾战报。
+        let sawBelowRecapThreshold = false;
+        let triggeredRecapSessionKey: string | null = null;
         /**
-         * 定时上报播放进度：仅当位置变化超过 1 秒或播放/暂停状态切换时才上报，
-         * 正常播放保持每 5 秒一次的节奏，暂停/位置不变时零上报。
+         * 定时上报播放进度与检测片尾 90% 复盘触发：
+         * - 进度上报：仅当位置变化超过 1 秒或播放/暂停状态切换时才上报，正常播放每 5 秒一次。
+         * - 90% 轻战报：跨过阈值后按 `learning.endRecapMode` 执行 off / banner / auto，并与 ended 去重。
          */
         const tick = async () => {
             if (stopped) return;
             try {
-                if (usePlaybackSession.getState().videoLoaded) {
-                    const file = usePlaybackSession.getState().videoPath;
+                const sessionState = usePlaybackSession.getState();
+                if (sessionState.videoLoaded) {
+                    const playerState = usePlayer.getState();
+                    const playTime = playerState.internal.exactPlayTime;
+                    const duration = playerState.duration;
+                    if (duration > 0 && Number.isFinite(playTime)) {
+                        const ratio = playTime / duration;
+                        if (ratio < END_RECAP_PROGRESS_THRESHOLD) {
+                            sawBelowRecapThreshold = true;
+                        } else if (sawBelowRecapThreshold && ratio >= END_RECAP_PROGRESS_THRESHOLD) {
+                            const sessionKey = buildLearningSessionKey(
+                                sessionState.videoId ?? null,
+                                sessionState.srtHash ?? null,
+                            );
+                            if (sessionKey && triggeredRecapSessionKey !== sessionKey) {
+                                triggeredRecapSessionKey = sessionKey;
+                                const mode = (useSetting.getState().values.get('learning.endRecapMode') || 'banner') as EndRecapMode;
+                                if (mode === 'banner') {
+                                    useRecapPromptStore.getState().requestPrompt(sessionKey);
+                                } else if (mode === 'auto') {
+                                    const promptStore = useRecapPromptStore.getState();
+                                    if (!promptStore.promptedKeys[sessionKey]) {
+                                        // 同步登记 promptedKeys 并收起横幅，避免随后自然播放结束再重复弹出横幅
+                                        promptStore.requestPrompt(sessionKey);
+                                        promptStore.dismiss();
+                                        promptStore.setRecapOpen(true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    const file = sessionState.videoPath;
                     if (StrUtil.isNotBlank(file)) {
                         counter += 1;
                         if (counter % 5 === 0) {
-                            const playTime = usePlayer.getState().internal.exactPlayTime;
-                            const playing = usePlayer.getState().playing;
+                            const playing = playerState.playing;
                             const positionMoved = Math.abs(playTime - lastReportedPosition) >= 1;
                             const stateChanged = playing !== lastReportedPlaying;
                             if (positionMoved || stateChanged) {

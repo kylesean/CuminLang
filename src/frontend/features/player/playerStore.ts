@@ -23,6 +23,8 @@ import {
 } from '@/frontend/features/player/lib/sentence-end-mode';
 import { resolvePlaybackIntervention } from '@/frontend/features/player/lib/playback-intervention';
 import { setPlaybackClockTime } from '@/frontend/features/player/playbackClock';
+import { buildLearningSessionKey } from '@/frontend/features/player/learningSessionStore';
+import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
 
 /**
  * seek 请求：目标时间与是否继续播放的意图。
@@ -230,6 +232,11 @@ interface PlayerState {
   ) => void;
   /** 取消受控片段播放并恢复暂存倍速。 */
   clearPracticeClip: () => void;
+  /**
+   * 慢速回弹（Smart Step-Back）：从当前意群句首按慢速重放一遍，
+   * 到达句末自动恢复原倍速并继续自然播放（不暂停）。
+   */
+  slowReplayCurrent: (rate?: number) => void;
 
   setDuration: (duration: number) => void;
   setMuted: (muted: boolean) => void;
@@ -320,14 +327,16 @@ let shadowedSentenceKey: string | null = null;
 let lastSampleTs = 0;
 let sampleIntervalMs = 45;
 
-/** 练习工坊单句/块试听的硬停区间约束。 */
+/** 练习工坊单句/块试听或慢速回弹的区间约束。 */
 interface ClipStopBound {
   start: number;
   end: number;
   anchor: Sentence;
   restoreRate: number | null;
-  /** seek 落点进入区间后才允许按句尾截停；避免旧播放位置误触发。 */
+  /** seek 落点进入区间后才允许按句尾结算；避免旧播放位置误触发。 */
   settled: boolean;
+  /** true 表示到达句末恢复倍速后继续自然播放（用于慢速回弹）；默认 false 表示句末暂停。 */
+  continueOnEnd?: boolean;
   onEnded?: () => void;
   onAbort?: () => void;
 }
@@ -336,6 +345,23 @@ let clipStopBound: ClipStopBound | null = null;
 export const usePlayer = create<PlayerState>((set, get) => {
   // 工具：句子 key
   const sentenceKey = (s: Sentence) => `${s.fileHash}-${s.index}`;
+
+  const getCurrentFrictionSessionKey = (): string | null => {
+    const { videoId, srtHash } = usePlaybackSession.getState();
+    return buildLearningSessionKey(videoId ?? null, srtHash ?? null);
+  };
+
+  const resolveSlowReplayRate = (explicitRate?: number): number => {
+    if (typeof explicitRate === 'number' && Number.isFinite(explicitRate) && explicitRate > 0) {
+      return explicitRate;
+    }
+    const raw = useSetting.getState().values.get('player.slowReplayRate');
+    const parsed = raw ? Number.parseFloat(raw) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed > 0 && parsed < 2) {
+      return parsed;
+    }
+    return 0.8;
+  };
 
   // O(n) 快路径：若 sentences 已按 index 非递减，则直接线性构建
   const isNonDecreasingByIndex = (arr: Sentence[]) => {
@@ -937,16 +963,19 @@ export const usePlayer = create<PlayerState>((set, get) => {
       }
       if (clipStopBound.settled && t >= end) {
         const onEnded = clipStopBound.onEnded;
+        const continueOnEnd = clipStopBound.continueOnEnd === true;
         clearClipStopBound(true, false);
-        set((prev) => ({
-          playing: false,
-          currentSentence: anchor,
-          internal: { ...prev.internal, onPlaySeekTime: start },
-        }));
+        if (!continueOnEnd) {
+          set((prev) => ({
+            playing: false,
+            currentSentence: anchor,
+            internal: { ...prev.internal, onPlaySeekTime: start },
+          }));
+        }
         onEnded?.();
         return;
       }
-      if (currentSentence !== anchor) {
+      if (!clipStopBound.continueOnEnd && currentSentence !== anchor) {
         set({ currentSentence: anchor });
       }
       return;
@@ -1097,11 +1126,14 @@ export const usePlayer = create<PlayerState>((set, get) => {
           if (reachedLoopEnd(effectiveTime, start, end, rate)) {
             if (focusInGroup && virtualGroup.active && virtualGroup.sentences.length > 0) {
               const first = virtualGroup.sentences.slice().sort((a, b) => a.index - b.index)[0];
+              useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), first);
               state.seekToTarget({ time: start, target: first });
             } else if (focusInBlock) {
               // 整句模式：回到意群块首句，块内高亮随播放自然流动
+              useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), block!.repr);
               state.seekToTarget({ time: start, target: block!.repr });
             } else {
+              useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), currentSentence);
               state.seekToTarget({ time: start, target: currentSentence ?? undefined });
             }
           }
@@ -1126,6 +1158,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
         if (playing && currentSentence) {
           const { start, end } = srtTender.mapSeekTime(currentSentence);
           if (reachedLoopEnd(effectiveTime, start, end, rate)) {
+            useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), currentSentence);
             state.seekToTarget({ time: start, target: currentSentence });
           }
         }
@@ -1572,10 +1605,76 @@ export const usePlayer = create<PlayerState>((set, get) => {
       clearClipStopBound(true);
     },
 
+    slowReplayCurrent: (rate) => {
+      const { srtTender, virtualGroup } = get();
+      if (!srtTender) return;
+      const focus = get().currentSentence ?? getFocusedSentence();
+      if (!focus) return;
+
+      let anchor = focus;
+      let range = srtTender.mapSeekTime(focus);
+      if (virtualGroup.active && virtualGroup.sentences.length > 0 && isFocusInVirtualGroup()) {
+        const sorted = virtualGroup.sentences.slice().sort((a, b) => a.index - b.index);
+        if (sorted[0]) {
+          anchor = sorted[0];
+          range = calcRangeForSentences(srtTender, sorted);
+        }
+      } else {
+        const block = getCurrentBlock();
+        if (block) {
+          anchor = block.repr;
+          range = calcRangeForSentences(srtTender, block.sentences);
+        }
+      }
+
+      const safeStart = Math.max(0, range.start);
+      const safeEnd = range.end;
+      if (safeEnd <= safeStart) return;
+
+      stopActiveAudio();
+      const prevBound = clipStopBound;
+      const prevRestore = prevBound?.restoreRate ?? null;
+      clipStopBound = null;
+      clearTransientPlan();
+      clearTailPreview();
+
+      // 连按慢速回弹时保留最初倍速作为恢复基准，不覆盖原倍速
+      const restoreRate = prevRestore ?? get().playbackRate;
+      const targetRate = resolveSlowReplayRate(rate);
+      set({ playbackRate: targetRate });
+
+      clipStopBound = {
+        start: safeStart,
+        end: safeEnd,
+        anchor,
+        restoreRate,
+        settled: false,
+        continueOnEnd: true,
+      };
+      prevBound?.onAbort?.();
+      applyTargetedSeek({ time: safeStart, target: anchor, play: true });
+      useSentenceFrictionStore.getState().recordSlowPlay(
+        getCurrentFrictionSessionKey(),
+        anchor,
+        targetRate,
+      );
+    },
+
     setDuration: (duration) => set({ duration }),
     setMuted: (muted) => set({ muted }),
     setVolume: (volume) => set({ volume }),
-    setPlaybackRate: (rate) => set({ playbackRate: rate }),
+    setPlaybackRate: (rate) => {
+      // 手动调速取消慢速回弹/受控试听的自动倍速恢复钩子，以用户最新选择为准
+      clearClipStopBound(false, true);
+      set({ playbackRate: rate });
+      if (rate > 0 && rate < 1) {
+        useSentenceFrictionStore.getState().recordSlowPlay(
+          getCurrentFrictionSessionKey(),
+          get().currentSentence ?? getFocusedSentence(),
+          rate,
+        );
+      }
+    },
     cyclePlaybackRate: () => {
       const stack = useSetting.getState().setting('userSelect.playbackRateStack')
         .split(',')
@@ -1584,12 +1683,19 @@ export const usePlayer = create<PlayerState>((set, get) => {
       if (stack.length === 0) {
         return;
       }
-      set((prev) => {
-        const current = prev.playbackRate;
-        const currentIdx = stack.indexOf(current) === -1 ? 0 : stack.indexOf(current);
-        const nextIdx = (currentIdx + 1) % stack.length;
-        return { playbackRate: stack[nextIdx] };
-      });
+      clearClipStopBound(false, true);
+      const current = get().playbackRate;
+      const currentIdx = stack.indexOf(current) === -1 ? 0 : stack.indexOf(current);
+      const nextIdx = (currentIdx + 1) % stack.length;
+      const nextRate = stack[nextIdx];
+      set({ playbackRate: nextRate });
+      if (nextRate > 0 && nextRate < 1) {
+        useSentenceFrictionStore.getState().recordSlowPlay(
+          getCurrentFrictionSessionKey(),
+          get().currentSentence ?? getFocusedSentence(),
+          nextRate,
+        );
+      }
     },
 
     // 模式控制（句末行为互斥：开启任一会关闭其他句末模式）
@@ -1815,6 +1921,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 时间轴微调（clearAdjust / adjustCurrentBegin）复用本入口只为了"跳到新的句首"，
       // 不是用户点「重复当前句」；它们必须保持当前播放态，否则暂停中微调会突然起播。
       const play = options?.play ?? true;
+      let frictionTarget: Sentence | null = null;
       if (loop) {
         // 走统一的模式入口：直接 set({ singleRepeat: true }) 会绕过互斥，
         // 让影子跟读/自动暂停与单句循环同时为真，句末行为变得不可预测。
@@ -1824,10 +1931,12 @@ export const usePlayer = create<PlayerState>((set, get) => {
           const first = vg.sentences.slice().sort((a, b) => a.index - b.index)[0];
           const r = get().getVirtualGroupRange();
           const start = r ? r.start : get().mapCurrentRange().start;
+          frictionTarget = first ?? null;
           get().seekToTarget({ time: start, target: first, play });
         } else {
           const { start } = get().mapCurrentRange();
           const cur = get().currentSentence ?? getFocusedSentence() ?? null;
+          frictionTarget = cur;
           get().seekToTarget({ time: start, target: cur ?? undefined, play });
         }
       } else {
@@ -1837,13 +1946,21 @@ export const usePlayer = create<PlayerState>((set, get) => {
           const range = get().getVirtualGroupRange();
           const start = range ? range.start : get().mapCurrentRange().start;
           if (first) {
+            frictionTarget = first;
             get().seekToTarget({ time: start, target: first, play });
+            if (options?.play !== false) {
+              useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), frictionTarget);
+            }
             return;
           }
         }
         const { start } = get().mapCurrentRange();
         const cur = get().currentSentence ?? getFocusedSentence() ?? null;
+        frictionTarget = cur;
         get().seekToTarget({ time: start, target: cur ?? undefined, play });
+      }
+      if (options?.play !== false && frictionTarget) {
+        useSentenceFrictionStore.getState().recordReplay(getCurrentFrictionSessionKey(), frictionTarget);
       }
     },
 
