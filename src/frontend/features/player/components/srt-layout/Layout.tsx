@@ -43,6 +43,9 @@ const PracticePanel = lazy(() => import('@/frontend/features/practice/PracticePa
 
 const logger = getRendererLogger('PlaybackLayout');
 
+/** 播放态指针静止后触发影院退隐的等待时长（毫秒）。 */
+const CINEMA_DIM_IDLE_MS = 3000;
+
 const PlaybackLayout = () => {
     const { t } = useI18nTranslation('player');
     const hasSubTitle = usePlaybackSession((s) => StrUtil.isNotBlank(s.subtitlePath));
@@ -51,6 +54,7 @@ const PlaybackLayout = () => {
     const fullScreen = useLayout((s) => s.fullScreen);
     const podcastMode = useLayout(s => s.podcastMode);
     const hasSource = usePlayer((s) => !!s.src);
+    const playing = usePlayer((s) => s.playing);
     const hasLearningContext = useChatPanel((s) => s.hasLearningContext);
     const learningVisible = useChatPanel((s) => s.learningVisible);
     const miniVideoCollapsed = useChatPanel((s) => s.miniVideoCollapsed);
@@ -102,6 +106,52 @@ const PlaybackLayout = () => {
     const rootContainerRef = useRef<HTMLDivElement>(null);
     const [miniTargetEl, setMiniTargetEl] = useState<HTMLDivElement | null>(null);
     const [pipRect, setPipRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+    const [pointerIdle, setPointerIdle] = useState(false);
+    const cinemaDimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const canCinemaDim = hasSource && playing && !fullScreen && !practiceVisible && !learningVisible && !podcastMode;
+    const cinemaDimmed = canCinemaDim && pointerIdle;
+
+    const clearCinemaDimTimer = useCallback(() => {
+        if (cinemaDimTimerRef.current !== null) {
+            clearTimeout(cinemaDimTimerRef.current);
+            cinemaDimTimerRef.current = null;
+        }
+    }, []);
+
+    const armCinemaDimTimer = useCallback(() => {
+        clearCinemaDimTimer();
+        cinemaDimTimerRef.current = setTimeout(() => {
+            cinemaDimTimerRef.current = null;
+            setPointerIdle(true);
+        }, CINEMA_DIM_IDLE_MS);
+    }, [clearCinemaDimTimer]);
+
+    const resetCinemaDimActivity = useCallback(() => {
+        setPointerIdle(false);
+        armCinemaDimTimer();
+    }, [armCinemaDimTimer]);
+
+    useEffect(() => {
+        if (!canCinemaDim) {
+            clearCinemaDimTimer();
+            return;
+        }
+        armCinemaDimTimer();
+        window.addEventListener('keydown', resetCinemaDimActivity);
+        return () => {
+            window.removeEventListener('keydown', resetCinemaDimActivity);
+            clearCinemaDimTimer();
+            setPointerIdle(false);
+        };
+    }, [canCinemaDim, armCinemaDimTimer, clearCinemaDimTimer, resetCinemaDimActivity]);
+
+    const handlePlaybackPointerActivity = useCallback(() => {
+        if (!canCinemaDim) {
+            return;
+        }
+        resetCinemaDimActivity();
+    }, [canCinemaDim, resetCinemaDimActivity]);
 
     useEffect(() => subscribeMiniStageTarget(setMiniTargetEl), []);
 
@@ -355,10 +405,21 @@ const PlaybackLayout = () => {
                                             {hasSubTitle ? <MainSubtitle /> : <SubtitleGenerationPanel />}
                                         </div>
                                         <RecapEndedPrompt />
-                                        <LearningToolbar
-                                            pinned={toolbarPinned}
-                                            onTogglePinned={() => setToolbarPinned(!toolbarPinned)}
-                                        />
+                                        <div
+                                            data-testid="learning-toolbar-chrome"
+                                            data-cinema-dimmed={cinemaDimmed ? 'true' : 'false'}
+                                            className={cn(
+                                                'shrink-0 transition-opacity duration-300 motion-reduce:transition-none',
+                                                cinemaDimmed
+                                                    ? 'opacity-45 hover:opacity-100 focus-within:opacity-100'
+                                                    : 'opacity-100',
+                                            )}
+                                        >
+                                            <LearningToolbar
+                                                pinned={toolbarPinned}
+                                                onTogglePinned={() => setToolbarPinned(!toolbarPinned)}
+                                            />
+                                        </div>
                                         {!toolbarPinned && (
                                             <div className="absolute bottom-2 right-2 z-20 opacity-0 group-hover/subtitles:opacity-100 transition-opacity duration-200">
                                                 <Tooltip content={t('controlBar.showLearningToolbar', { defaultValue: '展开操作栏' })} placement="above">
@@ -448,7 +509,12 @@ const PlaybackLayout = () => {
     );
 
     return (
-        <div ref={rootContainerRef} className={containerClass}>
+        <div
+            ref={rootContainerRef}
+            className={containerClass}
+            onMouseMove={handlePlaybackPointerActivity}
+            onPointerMove={handlePlaybackPointerActivity}
+        >
             {/* 媒体错误最小诊断：播放修复链路已删除，本地视频兼容性问题在这里给出明确出口 */}
             {mediaErrorCode !== null && (
                 <div className="absolute inset-x-0 top-3 z-30 mx-auto w-fit max-w-[90%] rounded-lg bg-warning/95 px-4 py-2 text-sm font-medium text-media-bg shadow-lg">

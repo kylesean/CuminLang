@@ -25,6 +25,10 @@ import { resolvePlaybackIntervention } from '@/frontend/features/player/lib/play
 import { setPlaybackClockTime } from '@/frontend/features/player/playbackClock';
 import { buildLearningSessionKey } from '@/frontend/features/player/learningSessionStore';
 import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
+import {
+  dismissContextualHint,
+  PLAYER_LISTENING_SHORTCUTS_HINT_ID,
+} from '@/frontend/components/shared/ContextualHintStrip';
 
 /**
  * seek 请求：目标时间与是否继续播放的意图。
@@ -173,6 +177,8 @@ interface PlayerState {
   sentenceLoop: { times: number; rates?: number[]; prevRate: number } | null;
   /** 当前进行中的计划状态（已完成遍数、总遍数、每遍倍速等，供 UI 展示精细进度） */
   activePlan: { loopDone: number; loopTotal: number; rates?: number[] } | null;
+  /** 慢速回弹（Smart Step-Back）进行中标记：结束或被打断时自动复位为 false。 */
+  slowReplayActive: boolean;
 
   // 字幕
   srtTender: SrtTender<Sentence> | null;
@@ -508,8 +514,15 @@ export const usePlayer = create<PlayerState>((set, get) => {
   const clearClipStopBound = (restoreRate = true, notifyAbort = true) => {
     const activeBound = clipStopBound;
     clipStopBound = null;
+    const patch: Partial<PlayerState> = {};
+    if (get().slowReplayActive) {
+      patch.slowReplayActive = false;
+    }
     if (restoreRate && activeBound && activeBound.restoreRate !== null && get().playbackRate !== activeBound.restoreRate) {
-      set({ playbackRate: activeBound.restoreRate });
+      patch.playbackRate = activeBound.restoreRate;
+    }
+    if (Object.keys(patch).length > 0) {
+      set(patch);
     }
     if (notifyAbort) {
       activeBound?.onAbort?.();
@@ -1316,6 +1329,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     shadowingPause: null,
     sentenceLoop: null,
     activePlan: null,
+    slowReplayActive: false,
 
     srtTender: null,
     sentences: [],
@@ -1542,10 +1556,17 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const restoreRate = options?.rate !== undefined
         ? (prevRestore ?? get().playbackRate)
         : prevRestore;
+      const clipPatch: Partial<PlayerState> = {};
+      if (get().slowReplayActive) {
+        clipPatch.slowReplayActive = false;
+      }
       if (options?.rate !== undefined) {
-        set({ playbackRate: options.rate });
+        clipPatch.playbackRate = options.rate;
       } else if (restoreRate !== null && get().playbackRate !== restoreRate) {
-        set({ playbackRate: restoreRate });
+        clipPatch.playbackRate = restoreRate;
+      }
+      if (Object.keys(clipPatch).length > 0) {
+        set(clipPatch);
       }
       clipStopBound = {
         start: safeStart,
@@ -1641,7 +1662,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // 连按慢速回弹时保留最初倍速作为恢复基准，不覆盖原倍速
       const restoreRate = prevRestore ?? get().playbackRate;
       const targetRate = resolveSlowReplayRate(rate);
-      set({ playbackRate: targetRate });
+      set({ playbackRate: targetRate, slowReplayActive: true });
+      dismissContextualHint(PLAYER_LISTENING_SHORTCUTS_HINT_ID);
 
       clipStopBound = {
         start: safeStart,

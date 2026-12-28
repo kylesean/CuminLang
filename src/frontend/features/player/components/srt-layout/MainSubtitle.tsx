@@ -1,7 +1,12 @@
 import React, { type ReactElement, useEffect, useLayoutEffect, useState } from 'react';
-import { AudioLines, Eye } from 'lucide-react';
+import { AudioLines, Eye, Gauge } from 'lucide-react';
 import { useTranslation as useI18nTranslation } from 'react-i18next';
 import { Button } from '@astryxdesign/core/Button';
+import {
+    ContextualHintStrip,
+    dismissContextualHint,
+    PLAYER_LISTENING_SHORTCUTS_HINT_ID,
+} from '@/frontend/components/shared/ContextualHintStrip';
 import TranslatableLine from '@/frontend/features/player/components/subtitles/TranslatableLineWrapper';
 import useTranslation from '@/frontend/features/player/translationStore';
 import { usePlayerUi } from '@/frontend/features/player/playerUiStore';
@@ -23,10 +28,14 @@ import SceneCue from './SceneCue';
 const OVERLAY_LINE_CLASS = 'my-0 mx-10 py-1.5 px-4 bg-media-bg/60 backdrop-blur-xs text-media-fg rounded-lg shadow-lg';
 const OVERLAY_CORE_CLASS = 'text-media-fg media-text-shadow';
 
-function formatPeekDisplayKey(rawShortcut: string): string {
+function formatShortcutDisplayKey(rawShortcut: string, fallback: string): string {
     const first = rawShortcut.split(',')[0]?.trim();
-    if (!first) return '\\';
+    if (!first) return fallback;
     return first.toLowerCase() === 'backslash' ? '\\' : first;
+}
+
+function formatPlaybackRateLabel(rate: number): string {
+    return Number(rate.toFixed(2)).toString();
 }
 
 function ShadowingGapBar({
@@ -172,6 +181,8 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
     const sentence = usePlayer((s) => s.currentSentence);
     const sentences = usePlayer((s) => s.sentences);
     const shadowingPause = usePlayer((s) => s.shadowingPause);
+    const slowReplayActive = usePlayer((s) => s.slowReplayActive);
+    const playbackRate = usePlayer((s) => s.playbackRate);
 
     const requestTranslation = useTranslation(state => state.requestTranslation);
     const engine = useTranslation(state => state.engine);
@@ -197,12 +208,18 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
             ? (state.values.get('shortcut.peekSubtitle') ?? '')
             : '\\',
     );
+    const slowReplayShortcut = useSetting((state) =>
+        state.values.has('shortcut.slowReplaySentence')
+            ? (state.values.get('shortcut.slowReplaySentence') ?? '')
+            : 'q',
+    );
 
     const effectiveShowCn = showCn || peekLevel >= 2;
     const effectiveShowSourceZh = showSourceZh || peekLevel >= 2;
     const isBlindMode = !showEn && !showCn && !(showSourceZh && sourceZhAvailable);
     const showBlindPeekHint = isBlindMode && peekLevel === 0;
-    const peekDisplayKey = formatPeekDisplayKey(peekShortcut);
+    const peekDisplayKey = formatShortcutDisplayKey(peekShortcut, '\\');
+    const slowReplayDisplayKey = formatShortcutDisplayKey(slowReplayShortcut, 'q');
 
     // 长意群溢出适配:通过 CSS 变量 --sub-scale 进行自适应字号缩放，保证原文+译文永远完整可见，
     // 杜绝非标准 CSS zoom 造成的文本模糊、布局变形及 Floating UI 浮层坐标偏移。
@@ -270,6 +287,12 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
         }
     }, [logger, sentence, engine, activeFileHash, requestTranslation]);
 
+    useEffect(() => {
+        if (peekLevel > 0) {
+            dismissContextualHint(PLAYER_LISTENING_SHORTCUTS_HINT_ID);
+        }
+    }, [peekLevel]);
+
     // 两种不会触发胶囊区 mouseleave 的情况兜底关闭悬停临时循环：当前句清空（切视频，胶囊区随早退分支卸载）、组件卸载（离开播放页）
     useEffect(() => {
         if (!sentence) {
@@ -318,7 +341,7 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                         <div
                             key={`block-first-${item.key}`}
                             className={cn(
-                                'w-full shrink-0 transition-opacity',
+                                'w-full shrink-0 transition-opacity duration-150 motion-reduce:transition-none',
                                 isOverlay && 'flex justify-center',
                                 !active && 'opacity-50',
                             )}
@@ -360,7 +383,7 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                 <div
                     key={`first-${sentence.key}`}
                     className={cn(
-                        'w-full shrink-0',
+                        'w-full shrink-0 transition-opacity duration-150 motion-reduce:transition-none',
                         isOverlay && 'flex justify-center',
                     )}
                 >
@@ -430,12 +453,40 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                                 isOverlay && 'pointer-events-auto',
                             )}
                         >
-                            {ele()}
+                            {slowReplayActive && (
+                                <div
+                                    data-testid="slow-replay-pill"
+                                    role="status"
+                                    // twMerge 未注册 text-metadata，拆出 cn() 避免被 text-accent/text-media-fg 覆盖
+                                    className={`text-metadata ${cn(
+                                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium shadow-xs',
+                                        'animate-in fade-in-0 transition-opacity duration-150 motion-reduce:animate-none motion-reduce:transition-none',
+                                        isOverlay
+                                            ? 'border-media-fg/25 bg-media-bg/75 text-media-fg backdrop-blur-xs'
+                                            : 'border-border/60 bg-surface/95 text-accent',
+                                    )}`}
+                                >
+                                    <Gauge className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="whitespace-nowrap tabular-nums">
+                                        {t('subtitle.slowReplayActive', { rate: formatPlaybackRateLabel(playbackRate) })}
+                                    </span>
+                                </div>
+                            )}
+                            <div
+                                data-testid="main-subtitle-lines"
+                                data-peeking={peekLevel > 0 ? 'true' : 'false'}
+                                className={cn(
+                                    'flex w-full flex-col items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none',
+                                    peekLevel > 0 && 'animate-in fade-in-0 duration-150 motion-reduce:animate-none',
+                                )}
+                            >
+                                {ele()}
+                            </div>
                             {showBlindPeekHint && (
                                 <div
                                     data-testid="blind-peek-hint"
                                     className={cn(
-                                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-metadata',
+                                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-metadata transition-opacity duration-150 motion-reduce:transition-none',
                                         isOverlay
                                             ? 'border-media-fg/20 bg-media-bg/65 text-media-fg/85 backdrop-blur-xs'
                                             : 'border-border/60 bg-muted/60 text-secondary',
@@ -454,6 +505,28 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                                 />
                             )}
                             {!isOverlay && <SubtitleLearningHints sentence={sentence} />}
+                            {!isOverlay && (
+                                <ContextualHintStrip
+                                    hintId={PLAYER_LISTENING_SHORTCUTS_HINT_ID}
+                                    data-testid="player-listening-shortcuts-hint"
+                                    dismissLabel={t('subtitle.dismissListeningShortcutsHint')}
+                                    items={[
+                                        {
+                                            keys: slowReplayDisplayKey,
+                                            label: t('subtitle.listeningHintSlowReplay'),
+                                        },
+                                        {
+                                            prefix: t('subtitle.listeningHintHoldPrefix'),
+                                            keys: peekDisplayKey,
+                                            label: t('subtitle.listeningHintPeekSubtitle'),
+                                        },
+                                        {
+                                            keys: 'shift',
+                                            label: t('subtitle.listeningHintShiftChunk'),
+                                        },
+                                    ]}
+                                />
+                            )}
                         </div>
                     </div>
                 </div>

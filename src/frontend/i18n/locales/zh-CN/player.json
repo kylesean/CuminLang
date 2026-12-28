@@ -232,6 +232,12 @@
         "resetShortcutHint": "重置本句微调:",
         "resetTimingTooltip": "点击重置当前句子时间戳",
         "holdToPeekHint": "按住 {{key}} 偷看字幕",
+        "slowReplayActive": "{{rate}}× 慢速重听中",
+        "listeningHintSlowReplay": "慢速回听",
+        "listeningHintHoldPrefix": "按住",
+        "listeningHintPeekSubtitle": "偷看字幕",
+        "listeningHintShiftChunk": "+ 点选多词成语块",
+        "dismissListeningShortcutsHint": "关闭快捷提示",
         "shadowingGapLabel": "跟读留白",
         "skipShadowingGap": "跳过留白"
     },

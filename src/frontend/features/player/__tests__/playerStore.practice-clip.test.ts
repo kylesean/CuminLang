@@ -5,6 +5,10 @@ import { PRACTICE_CLIP_TAIL_SECONDS } from '@/frontend/features/player/lib/pract
 import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
 import { useSentenceFrictionStore } from '@/frontend/features/player/sentenceFrictionStore';
 import useSetting from '@/frontend/features/settings/settingsStore';
+import {
+    isContextualHintDismissed,
+    PLAYER_LISTENING_SHORTCUTS_HINT_ID,
+} from '@/frontend/components/shared/ContextualHintStrip';
 
 vi.mock('@/frontend/features/player/playerApi', () => ({
     playerApi: {
@@ -138,6 +142,7 @@ describe('playerStore 练习受控区间试听 playPracticeClip', () => {
 describe('playerStore 慢速回弹 slowReplayCurrent 与隐式卡壳信号采集', () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        window.localStorage.clear();
         useSentenceFrictionStore.getState().clear();
         usePlaybackSession.setState({ videoId: 'vid-slow', srtHash: 'hash-clip' });
         useSetting.setState({ values: new Map([['player.slowReplayRate', '0.75']]) });
@@ -151,26 +156,35 @@ describe('playerStore 慢速回弹 slowReplayCurrent 与隐式卡壳信号采集
 
     afterEach(() => {
         useSentenceFrictionStore.getState().clear();
+        window.localStorage.clear();
         vi.useRealTimers();
     });
 
-    it('慢速回弹按设置倍速从句首播放，到达句末自动恢复原倍速并继续自然播放（不暂停）', () => {
+    it('慢速回弹按设置倍速从句首播放，同步切换 slowReplayActive、永久静音首次提示，并在句末自动恢复', () => {
+        expect(usePlayer.getState().slowReplayActive).toBe(false);
+        expect(isContextualHintDismissed(PLAYER_LISTENING_SHORTCUTS_HINT_ID)).toBe(false);
+
         usePlayer.getState().slowReplayCurrent();
         expect(usePlayer.getState().playing).toBe(true);
         expect(usePlayer.getState().playbackRate).toBe(0.75);
+        expect(usePlayer.getState().slowReplayActive).toBe(true);
         expect(usePlayer.getState().seekTime.time).toBe(1);
+        expect(isContextualHintDismissed(PLAYER_LISTENING_SHORTCUTS_HINT_ID)).toBe(true);
 
         // 连按不覆盖原倍速 1.25
         usePlayer.getState().slowReplayCurrent();
         expect(usePlayer.getState().playbackRate).toBe(0.75);
+        expect(usePlayer.getState().slowReplayActive).toBe(true);
 
         usePlayer.getState().resolveSeek(1.0);
         usePlayer.getState().updateExactPlayTime(2.0);
         expect(usePlayer.getState().playbackRate).toBe(0.75);
+        expect(usePlayer.getState().slowReplayActive).toBe(true);
 
-        // 到达句末 3.0s：恢复 1.25x 且保持 playing = true
+        // 到达句末 3.0s：恢复 1.25x、关闭 slowReplayActive 且保持 playing = true
         usePlayer.getState().updateExactPlayTime(3.05);
         expect(usePlayer.getState().playbackRate).toBe(1.25);
+        expect(usePlayer.getState().slowReplayActive).toBe(false);
         expect(usePlayer.getState().playing).toBe(true);
 
         // 向 sentenceFrictionStore 记录了 2 次慢速回放信号
@@ -178,16 +192,23 @@ describe('playerStore 慢速回弹 slowReplayCurrent 与隐式卡壳信号采集
         expect(entry?.slowPlayCount).toBe(2);
     });
 
-    it('慢速回弹中途手动改倍速会清理自动恢复钩子，到达句末不再覆盖用户新倍速', () => {
+    it('慢速回弹中途手动改倍速或暂停会清理自动恢复钩子并复位 slowReplayActive', () => {
         usePlayer.getState().slowReplayCurrent();
         expect(usePlayer.getState().playbackRate).toBe(0.75);
+        expect(usePlayer.getState().slowReplayActive).toBe(true);
 
         usePlayer.getState().resolveSeek(1.0);
         usePlayer.getState().setPlaybackRate(1.5);
         expect(usePlayer.getState().playbackRate).toBe(1.5);
+        expect(usePlayer.getState().slowReplayActive).toBe(false);
 
         usePlayer.getState().updateExactPlayTime(3.1);
         expect(usePlayer.getState().playbackRate).toBe(1.5);
+
+        usePlayer.getState().slowReplayCurrent();
+        expect(usePlayer.getState().slowReplayActive).toBe(true);
+        usePlayer.getState().pause();
+        expect(usePlayer.getState().slowReplayActive).toBe(false);
     });
 
     it('repeatCurrent(play!==false) 与降速播放均写入隐式卡壳信号，repeatCurrent(play:false) 不计入', () => {

@@ -18,6 +18,10 @@ import {
     type VocabularyAnnotationSurface,
 } from '@/frontend/features/player/vocabularyAnnotations';
 import { useWordPopoverStore, type WordPopoverTarget } from './wordPopoverStore';
+import {
+    dismissContextualHint,
+    PLAYER_LISTENING_SHORTCUTS_HINT_ID,
+} from '@/frontend/components/shared/ContextualHintStrip';
 
 const logger = getRendererLogger('Word');
 
@@ -151,6 +155,13 @@ function WordBase({
         pop === false ? false : (s.open && s.target?.popKey === resolvedPopKey)
     ));
     const isOpen = pop !== undefined ? (pop && isActiveTarget) : isActiveTarget;
+    // 精细布尔选择器：仅当前词恰好命中 Shift+Click 锚点时返回 true，其余 99.9% 单词零重绘
+    const isChunkAnchor = useWordPopoverStore((s) => (
+        resolvedSentenceKey !== ':'
+        && resolvedPartIndex >= 0
+        && s.lastClickedWordAnchor?.sentenceKey === resolvedSentenceKey
+        && s.lastClickedWordAnchor?.partIndex === resolvedPartIndex
+    ));
 
     const rawWordStatus = useVocabularyState(
         (s) => (cleanWord && normalizedLookupKey ? s.wordStatuses[normalizedLookupKey] : undefined),
@@ -223,12 +234,14 @@ function WordBase({
             data-part-index={resolvedPartIndex >= 0 ? String(resolvedPartIndex) : undefined}
             data-sentence-text={sentenceText}
             data-vocab-annotation={annotationKind ?? undefined}
+            data-chunk-anchor={isChunkAnchor ? 'true' : undefined}
             data-testid={annotationKind ? VOCAB_ANNOTATION_TESTIDS[annotationKind] : undefined}
             className={cn(
                 'rounded cursor-pointer inline',
                 hoverBg,
                 classNames?.word,
                 isOpen && referenceBg,
+                isChunkAnchor && 'ring-1 ring-accent/40 rounded-xs',
                 show && annotationKind === 'learning' && vocabStyle,
                 show && annotationKind === 'familiar' && vocabFamiliarStyle,
             )}
@@ -309,6 +322,7 @@ function WordBase({
                                         e.preventDefault();
                                         e.stopPropagation();
                                         window.getSelection()?.removeAllRanges();
+                                        dismissContextualHint(PLAYER_LISTENING_SHORTCUTS_HINT_ID);
                                         usePlayer.getState().pause();
                                         useWordPopoverStore.getState().openImmediately(
                                             {

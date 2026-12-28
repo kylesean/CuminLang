@@ -232,6 +232,12 @@
         "resetShortcutHint": "Reset this sentence:",
         "resetTimingTooltip": "Reset the current sentence timing",
         "holdToPeekHint": "Hold {{key}} to peek subtitles",
+        "slowReplayActive": "{{rate}}× slow replay",
+        "listeningHintSlowReplay": "Slow replay",
+        "listeningHintHoldPrefix": "Hold",
+        "listeningHintPeekSubtitle": "to peek",
+        "listeningHintShiftChunk": "+ click phrase",
+        "dismissListeningShortcutsHint": "Dismiss shortcut tip",
         "shadowingGapLabel": "Shadowing",
         "skipShadowingGap": "Skip gap"
     },

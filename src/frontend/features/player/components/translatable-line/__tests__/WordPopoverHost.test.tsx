@@ -5,6 +5,10 @@ import { SWRConfig } from 'swr';
 import Word from '../word';
 import { WordPopoverHost } from '../WordPopoverHost';
 import { useWordPopoverStore } from '../wordPopoverStore';
+import {
+    isContextualHintDismissed,
+    PLAYER_LISTENING_SHORTCUTS_HINT_ID,
+} from '@/frontend/components/shared/ContextualHintStrip';
 import { renderSentenceTokens } from '@/frontend/features/player/components/srt-layout/sentence-token-renderer';
 import type { Sentence } from '@/common/types/SentenceC';
 import { playerApi } from '@/frontend/features/player/playerApi';
@@ -64,7 +68,9 @@ const renderWithHost = (ui: React.ReactNode) =>
 describe('Word + WordPopoverHost', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        window.localStorage.clear();
         useWordPopoverStore.getState().closePopover();
+        useWordPopoverStore.getState().setLastClickedWordAnchor(null);
         useSetting.setState({ values: new Map() });
         useVocabularyStore.getState().clearVocabularyWords();
     });
@@ -529,23 +535,33 @@ describe('Word + WordPopoverHost', () => {
         sitEl.getBoundingClientRect = () => new DOMRect(100, 200, 24, 18);
         fenceEl.getBoundingClientRect = () => new DOMRect(190, 200, 42, 18);
 
-        // 先单击 sit 记录锚点，再 Shift+Click fence（共 4 词：sit on the fence）
+        // 先单击 sit 记录锚点，仅 sit 获得锚点微环，其余词不受影响
         fireEvent.click(sitEl);
         expect(await screen.findByText('meaning of sit')).toBeDefined();
+        expect(sitEl).toHaveAttribute('data-chunk-anchor', 'true');
+        expect(sitEl).toHaveClass('ring-1', 'ring-accent/40', 'rounded-xs');
+        expect(fenceEl).not.toHaveAttribute('data-chunk-anchor');
+        expect(fenceEl).not.toHaveClass('ring-accent/40');
+        expect(isContextualHintDismissed(PLAYER_LISTENING_SHORTCUTS_HINT_ID)).toBe(false);
 
         fireEvent.click(fenceEl, { shiftKey: true });
         expect(await screen.findByText('meaning of sit on the fence')).toBeDefined();
+        expect(isContextualHintDismissed(PLAYER_LISTENING_SHORTCUTS_HINT_ID)).toBe(true);
         expect(useWordPopoverStore.getState().target).toMatchObject({
             kind: 'phrase',
             word: 'sit on the fence',
             virtualRect: { left: 100, top: 200, right: 232, bottom: 218, width: 132, height: 18 },
         });
 
-        // 超过 5 词（do..today 共 7 词）不触发组块，回退为普通单词点击
+        // 超过 5 词（do..today 共 7 词）不触发组块，回退为普通单词点击，锚点转移到 today
         fireEvent.click(doEl);
+        expect(doEl).toHaveAttribute('data-chunk-anchor', 'true');
+        expect(sitEl).not.toHaveAttribute('data-chunk-anchor');
         fireEvent.click(todayEl, { shiftKey: true });
         expect(await screen.findByText('meaning of today')).toBeDefined();
         expect(useWordPopoverStore.getState().target?.kind).toBe('word');
+        expect(todayEl).toHaveAttribute('data-chunk-anchor', 'true');
+        expect(doEl).not.toHaveAttribute('data-chunk-anchor');
     });
 
     it('renderSentenceTokens 根据 chunkHighlightMode 包裹语块胶囊，双击唤起短语卡且保留单击普通词行为', async () => {

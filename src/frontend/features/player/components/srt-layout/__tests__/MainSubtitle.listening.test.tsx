@@ -12,8 +12,11 @@ vi.mock('react-i18next', async (importOriginal) => {
     return {
         ...actual,
         useTranslation: () => ({
-            t: (key: string, opts?: Record<string, unknown>) =>
-                opts?.key ? `${key}:${String(opts.key)}` : key,
+            t: (key: string, opts?: Record<string, unknown>) => {
+                if (opts?.key) return `${key}:${String(opts.key)}`;
+                if (opts?.rate) return `${key}:${String(opts.rate)}`;
+                return key;
+            },
         }),
     };
 });
@@ -60,9 +63,11 @@ const makeSentence = (index: number, text: string, textZH = ''): Sentence => ({
 describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计时）', () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        window.localStorage.clear();
         useSetting.setState({
             values: new Map([
                 ['shortcut.peekSubtitle', '\\'],
+                ['shortcut.slowReplaySentence', 'q'],
                 ['player.adaptiveChinese', 'false'],
             ]),
         });
@@ -70,7 +75,7 @@ describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计�
         const s1 = makeSentence(1, 'Next sentence.', '下一句');
         usePlayer.getState().setSource('file:///lesson.mp4');
         usePlayer.getState().loadSubtitles([s0, s1]);
-        usePlayer.setState({ currentSentence: s0, shadowingPause: null });
+        usePlayer.setState({ currentSentence: s0, shadowingPause: null, slowReplayActive: false, playbackRate: 1 });
         useTranslation.setState({
             translations: new Map([[s0.translationKey, 'AI 中文翻译']]),
             engine: 'none',
@@ -86,8 +91,9 @@ describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计�
     });
 
     afterEach(() => {
-        usePlayer.setState({ shadowingPause: null });
+        usePlayer.setState({ shadowingPause: null, slowReplayActive: false, playbackRate: 1 });
         usePlayerUi.setState({ peekLevel: 0 });
+        window.localStorage.clear();
         vi.useRealTimers();
     });
 
@@ -141,5 +147,48 @@ describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计�
         expect(usePlayer.getState().currentSentence?.index).toBe(1);
         expect(usePlayer.getState().playing).toBe(true);
         expect(usePlayer.getState().shadowingPause).toBeNull();
+    });
+
+    it('slowReplayActive 生效时在主字幕上方浮出轻状态胶囊并展示当前倍速，结束后消失', () => {
+        render(<MainSubtitle />);
+        expect(screen.queryByTestId('slow-replay-pill')).toBeNull();
+
+        act(() => {
+            usePlayer.setState({ slowReplayActive: true, playbackRate: 0.8 });
+        });
+
+        const pill = screen.getByTestId('slow-replay-pill');
+        expect(pill).toHaveTextContent('subtitle.slowReplayActive:0.8');
+        expect(pill).toHaveClass('bg-surface/95', 'border', 'border-border/60', 'text-metadata', 'text-accent');
+        expect(pill).toHaveClass('motion-reduce:transition-none');
+
+        act(() => {
+            usePlayer.setState({ slowReplayActive: false, playbackRate: 1 });
+        });
+        expect(screen.queryByTestId('slow-replay-pill')).toBeNull();
+    });
+
+    it('主字幕下方仅首次显示快捷键轻提示；触发偷看或慢速回弹后自动永久隐藏，且偷看带平滑过渡类', () => {
+        const { unmount } = render(<MainSubtitle />);
+
+        const linesWrapper = screen.getByTestId('main-subtitle-lines');
+        expect(linesWrapper).toHaveClass('transition-opacity', 'duration-150', 'motion-reduce:transition-none');
+        expect(linesWrapper).toHaveAttribute('data-peeking', 'false');
+        expect(screen.getByTestId('player-listening-shortcuts-hint')).toBeInTheDocument();
+
+        act(() => {
+            usePlayerUi.getState().setPeekLevel(1);
+        });
+
+        expect(linesWrapper).toHaveAttribute('data-peeking', 'true');
+        expect(screen.queryByTestId('player-listening-shortcuts-hint')).toBeNull();
+
+        // 卸载重挂后仍保持永久静音
+        unmount();
+        act(() => {
+            usePlayerUi.getState().setPeekLevel(0);
+        });
+        render(<MainSubtitle />);
+        expect(screen.queryByTestId('player-listening-shortcuts-hint')).toBeNull();
     });
 });
