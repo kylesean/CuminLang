@@ -5,18 +5,25 @@
 
 import {dpNeutralTheme as _astryxTheme0} from "./themes/dp-neutral/dp-neutral.js";
 import "./themes/dp-neutral/dp-neutral.css";
+import "./themes/dp-neutral/dp-neutral.fonts.css";
 import {dpStoneTheme as _astryxTheme1} from "./themes/dp-stone/dp-stone.js";
 import "./themes/dp-stone/dp-stone.css";
+import "./themes/dp-stone/dp-stone.fonts.css";
 import {dpMatchaTheme as _astryxTheme2} from "./themes/dp-matcha/dp-matcha.js";
 import "./themes/dp-matcha/dp-matcha.css";
+import "./themes/dp-matcha/dp-matcha.fonts.css";
 import {dpButterTheme as _astryxTheme3} from "./themes/dp-butter/dp-butter.js";
 import "./themes/dp-butter/dp-butter.css";
+import "./themes/dp-butter/dp-butter.fonts.css";
 import {dpChocolateTheme as _astryxTheme4} from "./themes/dp-chocolate/dp-chocolate.js";
 import "./themes/dp-chocolate/dp-chocolate.css";
+import "./themes/dp-chocolate/dp-chocolate.fonts.css";
 import {dpGothicTheme as _astryxTheme5} from "./themes/dp-gothic/dp-gothic.js";
 import "./themes/dp-gothic/dp-gothic.css";
+import "./themes/dp-gothic/dp-gothic.fonts.css";
 import {dpY2kTheme as _astryxTheme6} from "./themes/dp-y2k/dp-y2k.js";
 import "./themes/dp-y2k/dp-y2k.css";
+import "./themes/dp-y2k/dp-y2k.fonts.css";
 
 export const themes = {
   "dp-neutral": _astryxTheme0,

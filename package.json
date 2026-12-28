@@ -41,7 +41,7 @@
     "node": ">=22.22.2 <23 || >=24.15.0 <25"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "^0.7.16",
+    "@astryxdesign/cli": "^0.7.36",
     "@babel/core": "^8.1.2",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
@@ -114,14 +114,14 @@
     "@ai-sdk/openai": "^4.0.121",
     "@ai-sdk/openai-compatible": "^3.0.93",
     "@ai-sdk/react": "^4.0.180",
-    "@astryxdesign/core": "^0.7.16",
-    "@astryxdesign/theme-butter": "^0.7.16",
-    "@astryxdesign/theme-chocolate": "^0.7.16",
-    "@astryxdesign/theme-gothic": "^0.7.16",
-    "@astryxdesign/theme-matcha": "^0.7.16",
-    "@astryxdesign/theme-neutral": "^0.7.16",
-    "@astryxdesign/theme-stone": "^0.7.16",
-    "@astryxdesign/theme-y2k": "^0.7.16",
+    "@astryxdesign/core": "^0.7.36",
+    "@astryxdesign/theme-butter": "^0.7.36",
+    "@astryxdesign/theme-chocolate": "^0.7.36",
+    "@astryxdesign/theme-gothic": "^0.7.36",
+    "@astryxdesign/theme-matcha": "^0.7.36",
+    "@astryxdesign/theme-neutral": "^0.7.36",
+    "@astryxdesign/theme-stone": "^0.7.36",
+    "@astryxdesign/theme-y2k": "^0.7.36",
     "@floating-ui/react": "^0.27.20",
     "@stylexjs/stylex": "^0.19.2",
     "@uidotdev/usehooks": "^2.4.1",
@@ -196,7 +196,7 @@
     "pre-push": "pnpm run test:run"
   },
   "lint-staged": {
-    "{src,qa}/**/*.{ts,tsx,mjs}": "eslint --fix --max-warnings=0",
-    "scripts/**/*.mjs": "eslint --fix --max-warnings=0"
+    "{src,qa}/**/*.{ts,tsx,mjs}": "eslint --fix --max-warnings=0 --no-warn-ignored",
+    "scripts/**/*.mjs": "eslint --fix --max-warnings=0 --no-warn-ignored"
   }
 }

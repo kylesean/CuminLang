@@ -49,6 +49,12 @@
   --color-success-text: var(--color-text-success);
   --color-warning-text: var(--color-text-warning);
   --color-error-text: var(--color-text-error);
+  /* 字幕/文稿检索命中高亮语义色：基于 Astryx warning token 衍生，随主题与亮/暗自动适配 */
+  --color-search-match-bg: color-mix(in srgb, var(--color-warning) 28%, transparent);
+  --color-search-match-active-bg: var(--color-warning);
+  --color-search-match-active-fg: var(--color-on-warning, var(--color-text-primary));
+  --color-search-match-ring: color-mix(in srgb, var(--color-warning) 80%, transparent);
+  --color-search-match-row: color-mix(in srgb, var(--color-warning) 12%, transparent);
 }
 
 /* 媒体层专用工具：字幕投影、深色滚动条；取值只来自 media tokens。 */
@@ -87,60 +93,10 @@
 }
 
 /*
- * 排版、间距与控件尺寸尺度锚定：只让主题改变风格，不改变尺寸契约。
- *
- * Astryx 各主题除了换色与换字体外，还会大幅改动尺度 token：
- * - 字号：stone/butter 的 `--font-size-sm` 为 `0.6875rem`，matcha/gothic/y2k 为 `0.8125rem`；
- *   butter/stone/y2k 还把 `--text-supporting-size` 改成了 `12px`。
- * - 间距：matcha/y2k 把 `--spacing-0-5`..`--spacing-12` 整体放大到 1.5 倍（`--spacing-1: 0.375rem`），
- *   导致 Astryx 组件与所有 Tailwind `p-* / gap-* / m-*` 工具类同时膨胀 50%。
- * - 控件高度：butter/y2k（32/40/48px）与 matcha（36/40/44px）拉高了 `--size-element-sm/md/lg`
- *   （标准基线为 28/32/36px），让 SegmentedControl / Tabs / Button 撑破紧凑弹层。
- *
- * 主题应当只改变**风格**（配色、字体族、阴影、容器圆角），不改变**尺度**（字号、间距、控件高度）：
- * 可读性与点击区域必须是常量，否则跨主题一致性无从谈起。
- *
- * 主题的 token 在 `astryx-theme` 层声明（`@scope` 到 `[data-astryx-theme]`），
- * 因此锚定必须放在层序更靠后的 `utilities` 层才生效。
+ * 排版、间距与控件尺寸尺度锚定已按 Astryx 范式收口进 7 套本地主题源码
+ * （src/themes 下各主题的 defineTheme tokens 并经 astryx theme build 编译），
+ * 此处不再在 utilities 层强覆写 :root / [data-astryx-theme]。
  */
-@layer utilities {
-  :root,
-  [data-astryx-theme] {
-    --font-size-4xs: 0.375rem;
-    --font-size-3xs: 0.4375rem;
-    --font-size-2xs: 0.5rem;
-    --font-size-xs: 0.625rem;
-    --font-size-sm: 0.8125rem;
-    --font-size-base: 0.875rem;
-    --font-size-lg: 1.0625rem;
-    --font-size-xl: 1.25rem;
-    --font-size-2xl: 1.5rem;
-    --font-size-3xl: 1.875rem;
-    --font-size-4xl: 2.25rem;
-    --font-size-5xl: 2.75rem;
-    --text-supporting-size: var(--font-size-sm);
-
-    --spacing-0: 0rem;
-    --spacing-0-5: 0.125rem;
-    --spacing-1: 0.25rem;
-    --spacing-1-5: 0.375rem;
-    --spacing-2: 0.5rem;
-    --spacing-3: 0.75rem;
-    --spacing-4: 1rem;
-    --spacing-5: 1.25rem;
-    --spacing-6: 1.5rem;
-    --spacing-7: 1.75rem;
-    --spacing-8: 2rem;
-    --spacing-9: 2.25rem;
-    --spacing-10: 2.5rem;
-    --spacing-11: 2.75rem;
-    --spacing-12: 3rem;
-
-    --size-element-sm: 28px;
-    --size-element-md: 32px;
-    --size-element-lg: 36px;
-  }
-}
 
 
 .drag {
@@ -224,17 +180,6 @@
     background-color: color-mix(in srgb, #ffffff 92%, transparent);
   }
 
-}
-
-@layer base {
-  /*
-   * Radix Select 会额外渲染一个隐藏的原生 <select>（内联 position: absolute）用于表单值同步。
-   * 它没有定位祖先时会以视口为包含块，把文档撑高，导致整页出现滚动条、滚动时整屏位移。
-   * 固定定位后不再参与文档滚动区域计算。
-   */
-  select[aria-hidden='true'] {
-    position: fixed !important;
-  }
 }
 
 /* 引导页下载步骤的点阵涟漪背景：只做透明度与缩放，避免大面积模糊。 */
