@@ -13,7 +13,7 @@ vi.mock('electron', () => ({
 import { Workbook } from 'exceljs';
 import type { Worksheet } from 'exceljs';
 import { parseImportedWords } from '@/backend/services/VocabularySpreadsheet';
-import { VocabularyServiceImpl } from '@/backend/services/VocabularyService';
+import { buildVocabularyDefinitionPrompt, VocabularyServiceImpl } from '@/backend/services/VocabularyService';
 import { normalizeCellValue } from '@/backend/utils/spreadsheet-cell';
 import type AiProviderService from '@/backend/services/AiProviderService';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
@@ -360,5 +360,18 @@ describe('模板导出', () => {
         expect(result.success).toBe(true);
         expect(importer.stored.map((item) => item.word)).toContain('apple');
         expect(importer.stored.find((item) => item.word === 'apple')?.translate).toBe('苹果');
+    });
+});
+
+describe('AI 词义补全提示词', () => {
+    it('含空格多词短语明确要求按英语固定搭配/短语动词/习语整体释义，单词保持普通词条提示', () => {
+        const phrasePrompt = buildVocabularyDefinitionPrompt('take for granted');
+        expect(phrasePrompt).toContain('英语固定搭配/短语动词/习语');
+        expect(phrasePrompt).toContain('严禁逐词拆分直译');
+        expect(phrasePrompt).toContain('JSON');
+
+        const wordPrompt = buildVocabularyDefinitionPrompt('serendipity');
+        expect(wordPrompt).not.toContain('严禁逐词拆分直译');
+        expect(wordPrompt).toContain('JSON');
     });
 });

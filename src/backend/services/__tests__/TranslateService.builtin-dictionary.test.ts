@@ -175,4 +175,36 @@ describe('单词查询的预置词典优先链路', () => {
         const asNoun = await service.transWord('record', false, undefined, 'The runner broke the world record.');
         expect(asNoun?.definitions[0]?.partOfSpeech).toBe('n.');
     });
+
+    it('多词短语在本地词典未命中时回退内置高频语块词库（离线 source: builtin），强制刷新时跳过', async () => {
+        const { service } = buildService({
+            dictionaryProvider: Promise.resolve(null),
+            words: [],
+        });
+
+        const result = await service.transWord('  Sit   On The Fence ');
+        expect(result).toMatchObject({
+            word: 'sit on the fence',
+            source: 'builtin',
+            definitions: [
+                {
+                    partOfSpeech: 'phrase',
+                    meaning: expect.any(String),
+                },
+            ],
+        });
+        expect(result?.definitions[0]?.meaning.length).toBeGreaterThan(0);
+
+        // forceRefresh 语义保持一致：绕过本地词库与语块兜底
+        expect(await service.transWord('sit on the fence', true)).toBeNull();
+    });
+
+    it('多词短语的词典提示词明确要求按英语固定搭配/短语动词/习语释义而非逐词直译', () => {
+        const phrasePrompt = buildDictionaryPrompt('pull off');
+        expect(phrasePrompt).toContain('英语固定搭配/短语动词/习语');
+        expect(phrasePrompt).toContain('word-by-word');
+
+        const singleWordPrompt = buildDictionaryPrompt('serendipity');
+        expect(singleWordPrompt).not.toContain('英语固定搭配/短语动词/习语');
+    });
 });

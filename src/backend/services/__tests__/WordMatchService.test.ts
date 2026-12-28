@@ -96,4 +96,25 @@ describe('WordMatchService', () => {
         expect(matches.map((item) => item.normalized)).toEqual(['figure out', 'look']);
         expect(matches[0]?.original).toBe('figured out');
     });
+
+    it.each([
+        'We tried to figure, out why it broke.',
+        'She will never give. Up next is the finale.',
+        'You should carry; on Tuesday we meet.',
+        'Wait—out there is cold.',
+    ])('多词词组不会跨句内标点误连：%s', async (sentence) => {
+        const repository = {
+            getAll: vi.fn(async () => [
+                buildWord('figure out', 'learning'),
+                buildWord('give up', 'learning'),
+                buildWord('carry on', 'learning'),
+                buildWord('wait out', 'learning'),
+            ]),
+        } as unknown as WordsRepository;
+        const service = new WordMatchServiceImpl(repository);
+
+        const matches = await service.matchWordsInText(sentence);
+
+        expect(matches).toEqual([]);
+    });
 });

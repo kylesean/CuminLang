@@ -34,6 +34,8 @@ export interface WordParam {
     sentenceIndex?: number;
     /** 单词所属字幕文件哈希，用于定位语境证据。 */
     sentenceHash?: string;
+    /** 单词在当前句分词序列中的下标，用于 Shift+Click 组块捕获。 */
+    partIndex?: number;
     /** 当前单词渲染在哪一层：主字幕只标 `learning`，文稿层按引导档位同时标 `familiar`。 */
     surface?: VocabularyAnnotationSurface;
     /** 可选外部高亮控制；未提供时由全局 WordPopoverStore 自动判定。 */
@@ -64,6 +66,32 @@ const buildCleanWord = (lemma: string | undefined, word: string): string => (
         .toLowerCase()
         .replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, '')
 );
+
+const SHIFT_CHUNK_MIN_WORDS = 2;
+const SHIFT_CHUNK_MAX_WORDS = 5;
+
+const parseTrailingPartIndex = (popKey: string | undefined): number => {
+    if (!popKey) return -1;
+    const match = /:(\d+)$/.exec(popKey);
+    return match ? Number.parseInt(match[1], 10) : -1;
+};
+
+const findCommonAncestorElement = (a: HTMLElement, b: HTMLElement): Element | null => {
+    const ancestors = new Set<Node>();
+    let cur: Node | null = a;
+    while (cur) {
+        ancestors.add(cur);
+        cur = cur.parentNode;
+    }
+    cur = b;
+    while (cur) {
+        if (ancestors.has(cur) && cur instanceof Element) {
+            return cur;
+        }
+        cur = cur.parentNode;
+    }
+    return null;
+};
 
 const hasMeaningfulSelection = (target: HTMLElement): boolean => {
     const selection = window.getSelection();
@@ -98,6 +126,7 @@ function WordBase({
     sentenceText,
     sentenceIndex,
     sentenceHash,
+    partIndex,
     surface = 'transcript',
     pop,
     requestPop,
@@ -115,6 +144,8 @@ function WordBase({
     const lookupKey = lemma || original || word;
     const normalizedLookupKey = lookupKey.toLowerCase().trim();
     const resolvedPopKey = popKey ?? `${sentenceHash ?? ''}:${sentenceIndex ?? ''}:${original}:${cleanWord}`;
+    const resolvedSentenceKey = `${sentenceHash ?? ''}:${sentenceIndex ?? ''}`;
+    const resolvedPartIndex = partIndex ?? parseTrailingPartIndex(popKey);
 
     const isActiveTarget = useWordPopoverStore((s) => (
         pop === false ? false : (s.open && s.target?.popKey === resolvedPopKey)
@@ -188,6 +219,8 @@ function WordBase({
             data-lemma={cleanWord}
             data-sentence-index={sentenceIndex !== undefined ? String(sentenceIndex) : undefined}
             data-sentence-hash={sentenceHash}
+            data-sentence-key={resolvedSentenceKey}
+            data-part-index={resolvedPartIndex >= 0 ? String(resolvedPartIndex) : undefined}
             data-sentence-text={sentenceText}
             data-vocab-annotation={annotationKind ?? undefined}
             data-testid={annotationKind ? VOCAB_ANNOTATION_TESTIDS[annotationKind] : undefined}
@@ -202,6 +235,20 @@ function WordBase({
             role="button"
             tabIndex={0}
             title={annotationKind === 'familiar' ? t('wordStatusFamiliar') : undefined}
+            onMouseDown={(e) => {
+                // Shift+Click 组块捕获时阻止浏览器默认扩展选区，避免 mouseup 抢先按原生选区处理。
+                if (!e.shiftKey) return;
+                const anchor = useWordPopoverStore.getState().lastClickedWordAnchor;
+                if (
+                    anchor
+                    && resolvedSentenceKey !== ':'
+                    && anchor.sentenceKey === resolvedSentenceKey
+                    && anchor.el?.isConnected
+                    && anchor.el !== spanRef.current
+                ) {
+                    e.preventDefault();
+                }
+            }}
             onMouseEnter={(e) => {
                 // 仅在悬停事件触发时按需读取设置，避免每个 <Word> 节点在渲染期订阅该配置项
                 const pauseOnWordHover = useSetting.getState().values.get('player.pauseOnWordHover') === 'true';
@@ -215,10 +262,98 @@ function WordBase({
                 useWordPopoverStore.getState().cancelHoverOpen();
             }}
             onClick={(e) => {
+                if (e.shiftKey) {
+                    const anchor = useWordPopoverStore.getState().lastClickedWordAnchor;
+                    const currentEl = spanRef.current;
+                    if (
+                        anchor
+                        && resolvedSentenceKey !== ':'
+                        && anchor.sentenceKey === resolvedSentenceKey
+                        && anchor.el
+                        && currentEl
+                        && anchor.el.isConnected
+                        && currentEl.isConnected
+                        && anchor.el !== currentEl
+                    ) {
+                        const ancestor = findCommonAncestorElement(anchor.el, currentEl);
+                        if (ancestor) {
+                            const sentenceWords = Array.from(
+                                ancestor.querySelectorAll<HTMLElement>('[data-word="true"]'),
+                            ).filter((el) => el.dataset.sentenceKey === resolvedSentenceKey);
+                            const startIdx = sentenceWords.indexOf(anchor.el);
+                            const endIdx = sentenceWords.indexOf(currentEl);
+                            if (startIdx !== -1 && endIdx !== -1) {
+                                const rangeWords = sentenceWords.slice(
+                                    Math.min(startIdx, endIdx),
+                                    Math.max(startIdx, endIdx) + 1,
+                                );
+                                if (
+                                    rangeWords.length >= SHIFT_CHUNK_MIN_WORDS
+                                    && rangeWords.length <= SHIFT_CHUNK_MAX_WORDS
+                                ) {
+                                    const phraseText = rangeWords
+                                        .map((el) => (el.dataset.wordText ?? el.textContent ?? '').trim())
+                                        .filter(Boolean)
+                                        .join(' ');
+                                    const cleanPhrase = phraseText
+                                        .toLowerCase()
+                                        .replace(/\s+/g, ' ')
+                                        .replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, '');
+                                    if (cleanPhrase) {
+                                        const firstRect = rangeWords[0].getBoundingClientRect();
+                                        const lastRect = rangeWords[rangeWords.length - 1].getBoundingClientRect();
+                                        const left = Math.min(firstRect.left, lastRect.left);
+                                        const top = Math.min(firstRect.top, lastRect.top);
+                                        const right = Math.max(firstRect.right, lastRect.right);
+                                        const bottom = Math.max(firstRect.bottom, lastRect.bottom);
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        window.getSelection()?.removeAllRanges();
+                                        usePlayer.getState().pause();
+                                        useWordPopoverStore.getState().openImmediately(
+                                            {
+                                                kind: 'phrase',
+                                                popKey: `phrase:${resolvedSentenceKey}:${cleanPhrase}`,
+                                                word: phraseText,
+                                                original: phraseText,
+                                                cleanWord: cleanPhrase,
+                                                lemma: cleanPhrase,
+                                                sentenceText,
+                                                sentenceIndex,
+                                                sentenceHash,
+                                                alwaysDark,
+                                                wordClassNames: {
+                                                    openaiContainer: classNames?.openaiContainer,
+                                                    refreshButton: classNames?.refreshButton,
+                                                },
+                                                triggerEl: null,
+                                                virtualRect: {
+                                                    left,
+                                                    top,
+                                                    right,
+                                                    bottom,
+                                                    width: Math.max(0, right - left),
+                                                    height: Math.max(0, bottom - top),
+                                                },
+                                            },
+                                            'selection',
+                                        );
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (hasMeaningfulSelection(e.currentTarget)) {
                     return;
                 }
                 e.stopPropagation();
+                useWordPopoverStore.getState().setLastClickedWordAnchor({
+                    sentenceKey: resolvedSentenceKey,
+                    partIndex: resolvedPartIndex,
+                    el: spanRef.current,
+                });
                 usePlayer.getState().pause();
                 requestPop?.();
                 useWordPopoverStore.getState().openImmediately(buildTarget(), 'click');

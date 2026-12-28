@@ -5,6 +5,8 @@ import { SWRConfig } from 'swr';
 import Word from '../word';
 import { WordPopoverHost } from '../WordPopoverHost';
 import { useWordPopoverStore } from '../wordPopoverStore';
+import { renderSentenceTokens } from '@/frontend/features/player/components/srt-layout/sentence-token-renderer';
+import type { Sentence } from '@/common/types/SentenceC';
 import { playerApi } from '@/frontend/features/player/playerApi';
 import { videoLearningApi } from '@/frontend/features/video-learning/videoLearningApi';
 import useSetting from '@/frontend/features/settings/settingsStore';
@@ -450,5 +452,152 @@ describe('Word + WordPopoverHost', () => {
         useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'true']]) });
         fireEvent.mouseEnter(wordSpan);
         expect(pauseSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('句内打开查词时向 sentenceFrictionStore 记录一次查词卡壳信号', async () => {
+        const { usePlayer } = await import('@/frontend/features/player/playerStore');
+        const { usePlaybackSession } = await import('@/frontend/features/player/playbackSessionStore');
+        const { useSentenceFrictionStore } = await import('@/frontend/features/player/sentenceFrictionStore');
+        useSentenceFrictionStore.getState().clear();
+        usePlaybackSession.setState({ videoId: 'vid-lookup', srtHash: 'hash-lookup' });
+        usePlayer.setState({
+            sentences: [{
+                fileHash: 'hash-lookup',
+                index: 3,
+                start: 10,
+                end: 13,
+                adjustedStart: null,
+                adjustedEnd: null,
+                text: 'She was resilient under pressure.',
+                textZH: '',
+                key: 'hash-lookup-3',
+                transGroup: 1,
+                translationKey: 'hash-lookup:3',
+                struct: { original: 'She was resilient under pressure.', blocks: [] },
+            }],
+        });
+
+        renderWithHost(
+            <Word
+                word="resilient"
+                original="resilient"
+                lemma="resilient"
+                sentenceText="She was resilient under pressure."
+                sentenceIndex={3}
+                sentenceHash="hash-lookup-3"
+                popKey="hash-lookup-3:0"
+                show={true}
+            />,
+        );
+
+        fireEvent.click(screen.getByText('resilient'));
+        expect(await screen.findByText('meaning of resilient')).toBeDefined();
+
+        const entry = useSentenceFrictionStore.getState().entries['hash-lookup-3'];
+        expect(entry?.lookupCount).toBe(1);
+        expect(entry?.score).toBe(2);
+        expect(entry?.lookedUpWords).toEqual(['resilient']);
+    });
+
+    it('同句内 Shift+Click 2-5 个词直接按 DOM 顺序组块并以 phrase 形态唤起词卡，超 5 词回退普通单击', async () => {
+        const words = ['do', 'not', 'sit', 'on', 'the', 'fence', 'today'];
+        renderWithHost(
+            <p>
+                {words.map((w, idx) => (
+                    <span key={w}>
+                        <Word
+                            word={w}
+                            original={w}
+                            lemma={w}
+                            sentenceText="Do not sit on the fence today."
+                            sentenceIndex={8}
+                            sentenceHash="hash-shift"
+                            partIndex={idx}
+                            popKey={`hash-shift:8:${idx}`}
+                            show={true}
+                        />{' '}
+                    </span>
+                ))}
+            </p>,
+        );
+
+        const sitEl = screen.getByText('sit').closest('[data-word="true"]') as HTMLElement;
+        const fenceEl = screen.getByText('fence').closest('[data-word="true"]') as HTMLElement;
+        const doEl = screen.getByText('do').closest('[data-word="true"]') as HTMLElement;
+        const todayEl = screen.getByText('today').closest('[data-word="true"]') as HTMLElement;
+
+        sitEl.getBoundingClientRect = () => new DOMRect(100, 200, 24, 18);
+        fenceEl.getBoundingClientRect = () => new DOMRect(190, 200, 42, 18);
+
+        // 先单击 sit 记录锚点，再 Shift+Click fence（共 4 词：sit on the fence）
+        fireEvent.click(sitEl);
+        expect(await screen.findByText('meaning of sit')).toBeDefined();
+
+        fireEvent.click(fenceEl, { shiftKey: true });
+        expect(await screen.findByText('meaning of sit on the fence')).toBeDefined();
+        expect(useWordPopoverStore.getState().target).toMatchObject({
+            kind: 'phrase',
+            word: 'sit on the fence',
+            virtualRect: { left: 100, top: 200, right: 232, bottom: 218, width: 132, height: 18 },
+        });
+
+        // 超过 5 词（do..today 共 7 词）不触发组块，回退为普通单词点击
+        fireEvent.click(doEl);
+        fireEvent.click(todayEl, { shiftKey: true });
+        expect(await screen.findByText('meaning of today')).toBeDefined();
+        expect(useWordPopoverStore.getState().target?.kind).toBe('word');
+    });
+
+    it('renderSentenceTokens 根据 chunkHighlightMode 包裹语块胶囊，双击唤起短语卡且保留单击普通词行为', async () => {
+        const sentence = {
+            index: 9,
+            fileHash: 'hash-chunk',
+            key: 'hash-chunk:9',
+            text: 'We must figure out this issue in the long run.',
+        } as unknown as Sentence;
+
+        useVocabularyStore.getState().setVocabularyWords(['figure out']);
+
+        const { container, rerender } = renderWithHost(
+            <p>
+                {renderSentenceTokens({
+                    sentence,
+                    text: sentence.text ?? '',
+                    chunkHighlightMode: 'active',
+                })}
+            </p>,
+        );
+
+        const vocabSpan = container.querySelector('[data-phrase-span="figure out"]') as HTMLElement;
+        const builtinSpan = container.querySelector('[data-phrase-span="in the long run"]') as HTMLElement;
+        expect(vocabSpan).not.toBeNull();
+        expect(vocabSpan.getAttribute('data-phrase-source')).toBe('vocab');
+        expect(builtinSpan).not.toBeNull();
+        expect(builtinSpan.getAttribute('data-phrase-source')).toBe('builtin');
+
+        // 单击普通词仍只查单词
+        fireEvent.click(screen.getByText('figure'));
+        expect(await screen.findByText('meaning of figure')).toBeDefined();
+        expect(useWordPopoverStore.getState().target?.kind).toBe('word');
+
+        // 双击语块直接以 phrase 形态查词
+        fireEvent.doubleClick(builtinSpan);
+        expect(await screen.findByText('meaning of in the long run')).toBeDefined();
+        expect(useWordPopoverStore.getState().target?.kind).toBe('phrase');
+
+        // chunkHighlightMode='off' 时不包裹语块胶囊
+        rerender(
+            <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+                <p>
+                    {renderSentenceTokens({
+                        sentence,
+                        text: sentence.text ?? '',
+                        chunkHighlightMode: 'off',
+                    })}
+                </p>
+                <WordPopoverHost />
+            </SWRConfig>,
+        );
+        expect(container.querySelector('[data-phrase-span]')).toBeNull();
     });
 });

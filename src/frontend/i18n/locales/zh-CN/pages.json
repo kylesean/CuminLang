@@ -130,6 +130,13 @@
         "sentenceRateMiss": "没想起",
         "sentenceRateHesitated": "有点卡壳",
         "sentenceRateFluent": "脱口而出",
+        "sentenceRateEasy": "秒脱口",
+        "autoPlayClip": "自动播原声",
+        "clipNativeVideoLabel": "原片切片",
+        "clipNativeAudioLabel": "原声切片",
+        "clipReplay": "重播 (R)",
+        "clipSlowRate": "0.8× (S)",
+        "reviewShortcutsHint": "快捷键：Space 揭示/重播 · R 重播 · S 0.8×慢速 · 1-4 评分",
         "sentenceReviewCompleteTitle": "本轮金句表达回忆完成",
         "sentenceReviewCompleteDesc": "共回想 {{total}} 句收藏表达，流畅回忆 {{recalled}} 句。",
         "restartSentenceReview": "再练一遍",
@@ -158,7 +165,10 @@
         "reviewContextCue": "真实视频语境",
         "reviewRecallInstruction": "先在脑海中回想词义与语境用法，再点击下方揭示答案。",
         "reviewReveal": "显示答案 (Space)",
-        "reviewAnswerLabel": "词义答案"
+        "reviewAnswerLabel": "词义答案",
+        "exportAnki": "导出 Anki",
+        "exportAnkiEmpty": "当前列表暂无可导出内容",
+        "exportAnkiSuccess": "已导出 Anki 卡片 (.tsv)"
     },
     "scriptReader": {
         "title": "精读文稿",

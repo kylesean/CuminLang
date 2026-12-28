@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import {
@@ -20,14 +21,18 @@ import {
 import { toast } from 'react-hot-toast';
 
 import type { SavedSentenceVO, WordContextOccurrence } from '@/common/types/contextStudio';
-import type { ReviewCardVO, ReviewRateResultVO, ReviewRating } from '@/common/types/review';
+import type { ReviewCardVO, ReviewRateResultVO, ReviewRating, ReviewSchedule } from '@/common/types/review';
+import { createNewReviewSchedule, scheduleReview } from '@/common/learning/reviewScheduler';
 import type { WordItem } from '@/frontend/features/video-learning/types';
 import MediaUtil from '@/common/utils/MediaUtil';
 import { contextStudioApi } from '@/frontend/features/context-studio/contextStudioApi';
 import { videoLearningApi } from '@/frontend/features/video-learning/videoLearningApi';
 import { playContextAudio, stopActiveAudio } from '@/frontend/infrastructure/audio/AudioPlayer';
 import { ClozeContextSentence } from '@/frontend/features/review/ClozeContextSentence';
+import { InlineMediaClipPlayer } from '@/frontend/features/context-studio/components/InlineMediaClipPlayer';
 import { cn } from '@/frontend/lib/utils';
+
+const AUTO_PLAY_CLIP_STORAGE_KEY = 'cuminlang.review.autoPlayClip';
 
 interface ReviewSessionCanvasProps {
     cards: ReviewCardVO[];
@@ -41,23 +46,106 @@ interface ReviewSessionCanvasProps {
     onExit: () => void;
 }
 
-const RATING_OPTIONS: ReadonlyArray<{
+const WORD_RATING_OPTIONS: ReadonlyArray<{
     rating: ReviewRating;
     keyHint: string;
+    i18nKey: string;
     defaultLabel: string;
     variant: 'destructive' | 'secondary' | 'primary';
 }> = [
-    { rating: 'again', keyHint: '1', defaultLabel: '忘记了', variant: 'destructive' },
-    { rating: 'hard', keyHint: '2', defaultLabel: '有点模糊', variant: 'secondary' },
-    { rating: 'good', keyHint: '3', defaultLabel: '想起来了', variant: 'secondary' },
-    { rating: 'easy', keyHint: '4', defaultLabel: '秒记', variant: 'primary' },
+    { rating: 'again', keyHint: '1', i18nKey: 'contextStudio.rateAgain', defaultLabel: '忘记了', variant: 'destructive' },
+    { rating: 'hard', keyHint: '2', i18nKey: 'contextStudio.rateHard', defaultLabel: '有点模糊', variant: 'secondary' },
+    { rating: 'good', keyHint: '3', i18nKey: 'contextStudio.rateGood', defaultLabel: '想起来了', variant: 'secondary' },
+    { rating: 'easy', keyHint: '4', i18nKey: 'contextStudio.rateEasy', defaultLabel: '秒记', variant: 'primary' },
+];
+
+const SENTENCE_RATING_OPTIONS: ReadonlyArray<{
+    rating: ReviewRating;
+    keyHint: string;
+    i18nKey: string;
+    defaultLabel: string;
+    variant: 'destructive' | 'secondary' | 'primary';
+}> = [
+    { rating: 'again', keyHint: '1', i18nKey: 'contextStudio.sentenceRateMiss', defaultLabel: '没想起', variant: 'destructive' },
+    { rating: 'hard', keyHint: '2', i18nKey: 'contextStudio.sentenceRateHesitated', defaultLabel: '有点卡壳', variant: 'secondary' },
+    { rating: 'good', keyHint: '3', i18nKey: 'contextStudio.sentenceRateFluent', defaultLabel: '脱口而出', variant: 'secondary' },
+    { rating: 'easy', keyHint: '4', i18nKey: 'contextStudio.sentenceRateEasy', defaultLabel: '秒脱口', variant: 'primary' },
 ];
 
 /**
- * 语境工坊主动回忆（Active Recall）SRS 复习画布（P0）。
+ * 将 FSRS 预测的下一次到期时间格式化为紧凑的间隔标签（如 10m / 6h / 1d / 4d / 2mo）。
+ */
+export function formatNextReviewInterval(dueAtIso: string, now: Date): string {
+    const dueMs = Date.parse(dueAtIso);
+    if (!Number.isFinite(dueMs)) {
+        return '1d';
+    }
+    const diffMs = Math.max(60 * 1000, dueMs - now.getTime());
+    const diffMinutes = Math.round(diffMs / (60 * 1000));
+    if (diffMinutes < 60) {
+        return `${Math.max(1, diffMinutes)}m`;
+    }
+    if (diffMinutes < 24 * 60) {
+        return `${Math.round(diffMinutes / 60)}h`;
+    }
+    const days = Math.max(1, Math.round(diffMs / (24 * 60 * 60 * 1000)));
+    if (days < 30) {
+        return `${days}d`;
+    }
+    if (days < 365) {
+        return `${Math.max(1, Math.round(days / 30))}mo`;
+    }
+    return `${(days / 365).toFixed(1).replace(/\.0$/, '')}y`;
+}
+
+const buildSentenceSchedule = (item: SavedSentenceVO, now: Date): ReviewSchedule => {
+    if ((item.reviewReps ?? 0) > 0 && item.dueAt) {
+        return {
+            dueAt: item.dueAt,
+            state: item.reviewState ?? 'learning',
+            reps: item.reviewReps ?? 0,
+            lapses: item.reviewLapses ?? 0,
+            stability: item.reviewStability ?? 0,
+            difficulty: item.reviewDifficulty ?? 0,
+            lastReviewAt: item.lastReviewAt ?? null,
+            lastRating: item.lastRating ?? null,
+        };
+    }
+    return createNewReviewSchedule(now);
+};
+
+const computeIntervalPreviews = (
+    schedule: ReviewSchedule,
+    now: Date,
+): Record<ReviewRating, string> => ({
+    again: formatNextReviewInterval(scheduleReview(schedule, 'again', now).dueAt, now),
+    hard: formatNextReviewInterval(scheduleReview(schedule, 'hard', now).dueAt, now),
+    good: formatNextReviewInterval(scheduleReview(schedule, 'good', now).dueAt, now),
+    easy: formatNextReviewInterval(scheduleReview(schedule, 'easy', now).dueAt, now),
+});
+
+const readAutoPlayPreference = (): boolean => {
+    try {
+        const stored = window.localStorage.getItem(AUTO_PLAY_CLIP_STORAGE_KEY);
+        return stored === null ? true : stored !== 'false';
+    } catch {
+        return true;
+    }
+};
+
+const writeAutoPlayPreference = (enabled: boolean): void => {
+    try {
+        window.localStorage.setItem(AUTO_PLAY_CLIP_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+        // 忽略隐私/沙箱环境下的 storage 写入限制
+    }
+};
+
+/**
+ * 语境工坊主动回忆（Active Recall）Video-Clip SRS 复习画布。
  *
- * 与精读文稿（输入理解）职责严格隔离：专注记忆提取测试、原生语境听音提示、
- * 遮罩/揭示切换与 FSRS 四档评分推进队列。
+ * 与精读文稿（输入理解）职责严格隔离：聚焦原片切片视听回忆、下一卡静默预取、
+ * FSRS 四档间隔实时预览与纯键盘秒刷（Space / R / S / 1-4）。
  */
 export function ReviewSessionCanvas({
     cards,
@@ -102,12 +190,19 @@ export function ReviewSessionCanvas({
     const [playingAudio, setPlayingAudio] = useState(false);
     const [recalledCount, setRecalledCount] = useState(0);
     const [lapseCount, setLapseCount] = useState(0);
-    const [loadedContexts, setLoadedContexts] = useState<{
-        word: string;
-        items: WordContextOccurrence[];
-    } | null>(null);
+    const [loadedContexts, setLoadedContexts] = useState<Map<string, WordContextOccurrence[]>>(
+        () => new Map(),
+    );
+    const [autoPlayClip, setAutoPlayClip] = useState<boolean>(readAutoPlayPreference);
+    const [clipPlaybackRate, setClipPlaybackRate] = useState<1 | 0.8>(1);
+    const [clipReplaySignal, setClipReplaySignal] = useState(0);
+    const [failedClipKeys, setFailedClipKeys] = useState<Set<string>>(() => new Set());
+
+    const inFlightContextWordsRef = useRef<Set<string>>(new Set());
+    const mountedRef = useRef(true);
 
     const currentCard = sessionCards[currentIndex] ?? null;
+    const nextCard = sessionCards[currentIndex + 1] ?? null;
     const isCompleted = sessionCards.length > 0 && currentIndex >= sessionCards.length;
     const currentReviewSentence = sessionSentences[sentenceIndex] ?? null;
     const isSentenceCompleted = sessionSentences.length > 0 && sentenceIndex >= sessionSentences.length;
@@ -118,38 +213,65 @@ export function ReviewSessionCanvas({
     }, [allWords, currentCard]);
 
     useEffect(() => {
-        if (!currentCard || typeof contextStudioApi.getWordContexts !== 'function') {
-            return;
-        }
-        let cancelled = false;
-        void contextStudioApi
-            .getWordContexts(currentCard.word)
-            .then((items) => {
-                if (!cancelled) {
-                    setLoadedContexts({ word: currentCard.word, items });
-                }
-            })
-            .catch(() => {
-                if (!cancelled) {
-                    setLoadedContexts({ word: currentCard.word, items: [] });
-                }
-            });
+        mountedRef.current = true;
         return () => {
-            cancelled = true;
-        };
-    }, [currentCard]);
-
-    useEffect(() => {
-        return () => {
+            mountedRef.current = false;
             stopActiveAudio();
         };
     }, []);
 
+    const ensureWordContexts = useCallback(
+        (word: string) => {
+            if (!word || typeof contextStudioApi.getWordContexts !== 'function') {
+                return;
+            }
+            const key = word.toLowerCase();
+            if (loadedContexts.has(key) || inFlightContextWordsRef.current.has(key)) {
+                return;
+            }
+            inFlightContextWordsRef.current.add(key);
+            void contextStudioApi
+                .getWordContexts(word)
+                .then((items) => {
+                    if (!mountedRef.current) return;
+                    setLoadedContexts((prev) => {
+                        if (prev.has(key)) return prev;
+                        const next = new Map(prev);
+                        next.set(key, items);
+                        return next;
+                    });
+                })
+                .catch(() => {
+                    if (!mountedRef.current) return;
+                    setLoadedContexts((prev) => {
+                        if (prev.has(key)) return prev;
+                        const next = new Map(prev);
+                        next.set(key, []);
+                        return next;
+                    });
+                })
+                .finally(() => {
+                    inFlightContextWordsRef.current.delete(key);
+                });
+        },
+        [loadedContexts],
+    );
+
+    // 展示当前卡时立即加载当前卡语境，并静默预取下一张卡语境，消除切卡等待
+    useEffect(() => {
+        if (currentCard) {
+            ensureWordContexts(currentCard.word);
+        }
+        if (nextCard) {
+            ensureWordContexts(nextCard.word);
+        }
+    }, [currentCard, nextCard, ensureWordContexts]);
+
     const activeContexts = useMemo(() => {
-        if (!currentCard || loadedContexts?.word !== currentCard.word) {
+        if (!currentCard) {
             return [];
         }
-        return loadedContexts.items;
+        return loadedContexts.get(currentCard.word.toLowerCase()) ?? [];
     }, [currentCard, loadedContexts]);
 
     // 优先选用带原生视频时间戳的语境，否则回退到卡片自带语境
@@ -197,6 +319,37 @@ export function ReviewSessionCanvas({
         return null;
     }, [activeContexts, currentCard]);
 
+    const wordClipKey =
+        primaryContext?.videoPath && typeof primaryContext.startTime === 'number' && Number.isFinite(primaryContext.startTime)
+            ? `word:${currentCard?.word ?? ''}:${primaryContext.videoPath}:${primaryContext.startTime}:${primaryContext.endTime ?? ''}`
+            : null;
+    const hasWordInlineClip = Boolean(wordClipKey && !failedClipKeys.has(wordClipKey));
+
+    const sentenceClipKey =
+        currentReviewSentence?.videoPath
+        && typeof currentReviewSentence.startTime === 'number'
+        && Number.isFinite(currentReviewSentence.startTime)
+            ? `sentence:${currentReviewSentence.sentenceKey}:${currentReviewSentence.videoPath}:${currentReviewSentence.startTime}:${currentReviewSentence.endTime ?? ''}`
+            : null;
+    const hasSentenceInlineClip = Boolean(sentenceClipKey && !failedClipKeys.has(sentenceClipKey));
+
+    const wordIntervalPreviews = useMemo(() => {
+        if (!currentCard) return null;
+        const now = new Date();
+        return computeIntervalPreviews(currentCard.schedule ?? createNewReviewSchedule(now), now);
+    }, [currentCard]);
+
+    const sentenceIntervalPreviews = useMemo(() => {
+        if (!currentReviewSentence) return null;
+        const now = new Date();
+        return computeIntervalPreviews(buildSentenceSchedule(currentReviewSentence, now), now);
+    }, [currentReviewSentence]);
+
+    const handleToggleAutoPlay = useCallback((checked: boolean) => {
+        setAutoPlayClip(checked);
+        writeAutoPlayPreference(checked);
+    }, []);
+
     const handlePlayWord = useCallback(async () => {
         if (!currentCard) return;
         setPlayingAudio(true);
@@ -207,20 +360,72 @@ export function ReviewSessionCanvas({
         }
     }, [currentCard]);
 
-    const handlePlayContext = useCallback(async () => {
-        if (!primaryContext) return;
-        setPlayingAudio(true);
-        try {
-            await playContextAudio({
-                text: primaryContext.text,
-                videoPath: primaryContext.videoPath,
-                startTime: primaryContext.startTime,
-                endTime: primaryContext.endTime,
-            });
-        } finally {
-            setPlayingAudio(false);
-        }
-    }, [primaryContext]);
+    const handlePlayContext = useCallback(
+        async (playbackRate: 1 | 0.8 = 1) => {
+            if (!primaryContext) return;
+            setPlayingAudio(true);
+            try {
+                await playContextAudio({
+                    text: primaryContext.text,
+                    videoPath: primaryContext.videoPath,
+                    startTime: primaryContext.startTime,
+                    endTime: primaryContext.endTime,
+                    playbackRate,
+                });
+            } finally {
+                setPlayingAudio(false);
+            }
+        },
+        [primaryContext],
+    );
+
+    const handlePlayReviewSentence = useCallback(
+        async (item: SavedSentenceVO, playbackRate: 1 | 0.8 = 1) => {
+            setPlayingAudio(true);
+            try {
+                await playContextAudio({
+                    text: item.text,
+                    videoPath: item.videoPath,
+                    startTime: item.startTime,
+                    endTime: item.endTime,
+                    playbackRate,
+                });
+            } finally {
+                setPlayingAudio(false);
+            }
+        },
+        [],
+    );
+
+    const triggerWordReplay = useCallback(
+        (rate: 1 | 0.8) => {
+            if (hasWordInlineClip) {
+                setClipPlaybackRate(rate);
+                setClipReplaySignal((prev) => prev + 1);
+                return;
+            }
+            if (primaryContext) {
+                void handlePlayContext(rate);
+            } else {
+                void handlePlayWord();
+            }
+        },
+        [handlePlayContext, handlePlayWord, hasWordInlineClip, primaryContext],
+    );
+
+    const triggerSentenceReplay = useCallback(
+        (rate: 1 | 0.8) => {
+            if (hasSentenceInlineClip) {
+                setClipPlaybackRate(rate);
+                setClipReplaySignal((prev) => prev + 1);
+                return;
+            }
+            if (currentReviewSentence) {
+                void handlePlayReviewSentence(currentReviewSentence, rate);
+            }
+        },
+        [currentReviewSentence, handlePlayReviewSentence, hasSentenceInlineClip],
+    );
 
     const handleRate = useCallback(
         async (rating: ReviewRating) => {
@@ -240,6 +445,8 @@ export function ReviewSessionCanvas({
                     setLapseCount((prev) => prev + 1);
                 }
                 setRevealed(false);
+                setClipPlaybackRate(1);
+                setClipReplaySignal(0);
                 setCurrentIndex((prev) => prev + 1);
             } catch {
                 toast.error(t('contextStudio.reviewRateFailed', { defaultValue: '提交反馈失败' }));
@@ -269,6 +476,8 @@ export function ReviewSessionCanvas({
                     setSentenceRecalled((prev) => prev + 1);
                 }
                 setSentenceRevealed(false);
+                setClipPlaybackRate(1);
+                setClipReplaySignal(0);
                 setSentenceIndex((prev) => prev + 1);
             } catch {
                 toast.error(t('contextStudio.reviewRateFailed', { defaultValue: '提交反馈失败' }));
@@ -279,21 +488,42 @@ export function ReviewSessionCanvas({
         [currentReviewSentence, submitting, onSentenceRated, t],
     );
 
-    // 键盘快捷键：Space 显示答案；1-4（生词）或 1-3（金句）直接评分
+    // 统一纯键盘秒刷：Space（揭示/重播）、R（1×重播）、S（0.8×慢速重播）、1-4（四档评分切卡）
     useEffect(() => {
+        const isTypingOrSwitchTarget = (target: EventTarget | null): boolean => {
+            if (!(target instanceof HTMLElement)) return false;
+            return (
+                target.tagName === 'INPUT'
+                || target.tagName === 'TEXTAREA'
+                || target.isContentEditable
+                || target.getAttribute('role') === 'switch'
+            );
+        };
+
         if (reviewMode === 'sentences') {
             if (!currentReviewSentence || isSentenceCompleted) return;
             const onSentenceKeyDown = (event: KeyboardEvent) => {
-                const target = event.target as HTMLElement | null;
-                if (
-                    target &&
-                    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-                ) {
+                if (event.ctrlKey || event.metaKey || event.altKey) return;
+                if (isTypingOrSwitchTarget(event.target)) return;
+
+                if (event.code === 'Space') {
+                    event.preventDefault();
+                    if (!sentenceRevealed) {
+                        setSentenceRevealed(true);
+                    } else {
+                        triggerSentenceReplay(1);
+                    }
                     return;
                 }
-                if (event.code === 'Space' && !sentenceRevealed) {
+                const lower = event.key.toLowerCase();
+                if (lower === 'r') {
                     event.preventDefault();
-                    setSentenceRevealed(true);
+                    triggerSentenceReplay(1);
+                    return;
+                }
+                if (lower === 's') {
+                    event.preventDefault();
+                    triggerSentenceReplay(0.8);
                     return;
                 }
                 if (sentenceRevealed) {
@@ -306,6 +536,9 @@ export function ReviewSessionCanvas({
                     } else if (event.key === '3') {
                         event.preventDefault();
                         void handleRateSentence('good');
+                    } else if (event.key === '4') {
+                        event.preventDefault();
+                        void handleRateSentence('easy');
                     }
                 }
             };
@@ -315,16 +548,27 @@ export function ReviewSessionCanvas({
 
         if (!currentCard || isCompleted) return;
         const onKeyDown = (event: KeyboardEvent) => {
-            const target = event.target as HTMLElement | null;
-            if (
-                target &&
-                (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-            ) {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (isTypingOrSwitchTarget(event.target as HTMLElement | null)) return;
+
+            if (event.code === 'Space') {
+                event.preventDefault();
+                if (!revealed) {
+                    setRevealed(true);
+                } else {
+                    triggerWordReplay(1);
+                }
                 return;
             }
-            if (event.code === 'Space' && !revealed) {
+            const lower = event.key.toLowerCase();
+            if (lower === 'r') {
                 event.preventDefault();
-                setRevealed(true);
+                triggerWordReplay(1);
+                return;
+            }
+            if (lower === 's') {
+                event.preventDefault();
+                triggerWordReplay(0.8);
                 return;
             }
             if (revealed) {
@@ -351,25 +595,25 @@ export function ReviewSessionCanvas({
         isSentenceCompleted,
         sentenceRevealed,
         handleRateSentence,
+        triggerSentenceReplay,
         currentCard,
         isCompleted,
         revealed,
         handleRate,
+        triggerWordReplay,
     ]);
 
-    const handlePlayReviewSentence = async (item: SavedSentenceVO) => {
-        setPlayingAudio(true);
-        try {
-            await playContextAudio({
-                text: item.text,
-                videoPath: item.videoPath,
-                startTime: item.startTime,
-                endTime: item.endTime,
-            });
-        } finally {
-            setPlayingAudio(false);
-        }
-    };
+    const autoPlayToggle = (
+        <div className="shrink-0">
+            <Switch
+                size="sm"
+                label={t('contextStudio.autoPlayClip', { defaultValue: '自动播原声' })}
+                labelPosition="start"
+                value={autoPlayClip}
+                onChange={handleToggleAutoPlay}
+            />
+        </div>
+    );
 
     if (reviewMode === 'sentences') {
         if (isSentenceCompleted || !currentReviewSentence) {
@@ -418,6 +662,8 @@ export function ReviewSessionCanvas({
                                     setSentenceIndex(0);
                                     setSentenceRecalled(0);
                                     setSentenceRevealed(false);
+                                    setClipPlaybackRate(1);
+                                    setClipReplaySignal(0);
                                 }}
                             />
                         </div>
@@ -445,7 +691,11 @@ export function ReviewSessionCanvas({
                                 <SegmentedControl
                                     size="sm"
                                     value={reviewMode}
-                                    onChange={(val) => setReviewMode(val as 'words' | 'sentences')}
+                                    onChange={(val) => {
+                                        setClipPlaybackRate(1);
+                                        setClipReplaySignal(0);
+                                        setReviewMode(val as 'words' | 'sentences');
+                                    }}
                                     label={t('contextStudio.reviewModeLabel', { defaultValue: '训练类型' })}
                                 >
                                     <SegmentedControlItem
@@ -473,8 +723,11 @@ export function ReviewSessionCanvas({
                             })}
                         </span>
                     </div>
-                    <div className="w-36 h-1.5 rounded-full bg-border/40 overflow-hidden shrink-0">
-                        <div className="h-full bg-accent transition-all duration-300" style={{ width: `${sentenceProgress}%` }} />
+                    <div className="flex items-center gap-3 shrink-0">
+                        {autoPlayToggle}
+                        <div className="w-28 h-1.5 rounded-full bg-border/40 overflow-hidden shrink-0">
+                            <div className="h-full bg-accent transition-all duration-300" style={{ width: `${sentenceProgress}%` }} />
+                        </div>
                     </div>
                 </div>
 
@@ -494,6 +747,23 @@ export function ReviewSessionCanvas({
                                 />
                             )}
                         </div>
+
+                        {hasSentenceInlineClip && currentReviewSentence.videoPath && (
+                            <InlineMediaClipPlayer
+                                key={sentenceClipKey ?? currentReviewSentence.sentenceKey}
+                                videoPath={currentReviewSentence.videoPath}
+                                startTime={currentReviewSentence.startTime}
+                                endTime={currentReviewSentence.endTime}
+                                autoPlay={autoPlayClip}
+                                playbackRate={clipPlaybackRate}
+                                replaySignal={clipReplaySignal}
+                                onPlaybackRateChange={setClipPlaybackRate}
+                                onErrorFallback={() => {
+                                    if (!sentenceClipKey) return;
+                                    setFailedClipKeys((prev) => new Set(prev).add(sentenceClipKey));
+                                }}
+                            />
+                        )}
 
                         <div className="flex flex-col gap-3">
                             <span className="text-metadata font-medium text-secondary">
@@ -534,14 +804,16 @@ export function ReviewSessionCanvas({
                                         {currentReviewSentence.text}
                                     </p>
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            icon={<Volume2 className="w-3.5 h-3.5" />}
-                                            isDisabled={playingAudio}
-                                            label={t('contextStudio.playNativeAudio', { defaultValue: '播放原声' })}
-                                            onClick={() => void handlePlayReviewSentence(currentReviewSentence)}
-                                        />
+                                        {!hasSentenceInlineClip && (
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                icon={<Volume2 className="w-3.5 h-3.5" />}
+                                                isDisabled={playingAudio}
+                                                label={t('contextStudio.playNativeAudio', { defaultValue: '播放原声' })}
+                                                onClick={() => void handlePlayReviewSentence(currentReviewSentence)}
+                                            />
+                                        )}
                                         {currentReviewSentence.videoId && (
                                             <Button
                                                 size="sm"
@@ -556,37 +828,45 @@ export function ReviewSessionCanvas({
                                         )}
                                     </div>
                                 </div>
-                                <div className="grid grid-cols-3 gap-2">
-                                    <Button
-                                        size="md"
-                                        variant="destructive"
-                                        className="justify-center"
-                                        isDisabled={submitting}
-                                        aria-keyshortcuts="1"
-                                        tooltip="1"
-                                        label={t('contextStudio.sentenceRateMiss', { defaultValue: '没想起' })}
-                                        onClick={() => void handleRateSentence('again')}
-                                    />
-                                    <Button
-                                        size="md"
-                                        variant="secondary"
-                                        className="justify-center"
-                                        isDisabled={submitting}
-                                        aria-keyshortcuts="2"
-                                        tooltip="2"
-                                        label={t('contextStudio.sentenceRateHesitated', { defaultValue: '有点卡壳' })}
-                                        onClick={() => void handleRateSentence('hard')}
-                                    />
-                                    <Button
-                                        size="md"
-                                        variant="primary"
-                                        className="justify-center"
-                                        isDisabled={submitting}
-                                        aria-keyshortcuts="3"
-                                        tooltip="3"
-                                        label={t('contextStudio.sentenceRateFluent', { defaultValue: '脱口而出' })}
-                                        onClick={() => void handleRateSentence('good')}
-                                    />
+                                <div className="flex flex-col gap-2">
+                                    <span className="text-metadata text-secondary">
+                                        {t('contextStudio.reviewShortcutsHint', {
+                                            defaultValue: '快捷键：Space 揭示/重播 · R 重播 · S 0.8×慢速 · 1-4 评分',
+                                        })}
+                                    </span>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                        {SENTENCE_RATING_OPTIONS.map((opt) => {
+                                            const ratingLabel = t(opt.i18nKey, { defaultValue: opt.defaultLabel });
+                                            const intervalLabel = sentenceIntervalPreviews?.[opt.rating] ?? '';
+                                            return (
+                                                <Button
+                                                    key={opt.rating}
+                                                    size="md"
+                                                    variant={opt.variant}
+                                                    className="justify-center py-1.5"
+                                                    style={{ height: 'auto' }}
+                                                    isDisabled={submitting}
+                                                    aria-keyshortcuts={opt.keyHint}
+                                                    label={ratingLabel}
+                                                    onClick={() => void handleRateSentence(opt.rating)}
+                                                >
+                                                    <span className="flex flex-col items-center gap-0.5 leading-tight">
+                                                        <span className="text-sm font-medium whitespace-nowrap">
+                                                            {`${opt.keyHint} · ${ratingLabel}`}
+                                                        </span>
+                                                        {intervalLabel && (
+                                                            <span
+                                                                data-testid={`interval-preview-${opt.rating}`}
+                                                                className="text-metadata opacity-80 tabular-nums"
+                                                            >
+                                                                {intervalLabel}
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </Button>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
                         )}
@@ -702,6 +982,8 @@ export function ReviewSessionCanvas({
                                     setSentenceIndex(0);
                                     setSentenceRecalled(0);
                                     setSentenceRevealed(false);
+                                    setClipPlaybackRate(1);
+                                    setClipReplaySignal(0);
                                     setReviewMode('sentences');
                                 }}
                             />
@@ -742,7 +1024,11 @@ export function ReviewSessionCanvas({
                             <SegmentedControl
                                 size="sm"
                                 value={reviewMode}
-                                onChange={(val) => setReviewMode(val as 'words' | 'sentences')}
+                                onChange={(val) => {
+                                    setClipPlaybackRate(1);
+                                    setClipReplaySignal(0);
+                                    setReviewMode(val as 'words' | 'sentences');
+                                }}
                                 label={t('contextStudio.reviewModeLabel', { defaultValue: '训练类型' })}
                             >
                                 <SegmentedControlItem
@@ -796,7 +1082,8 @@ export function ReviewSessionCanvas({
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                    <div className="w-36 h-1.5 rounded-full bg-border/40 overflow-hidden">
+                    {autoPlayToggle}
+                    <div className="w-28 h-1.5 rounded-full bg-border/40 overflow-hidden">
                         <div
                             className="h-full bg-accent transition-all duration-300"
                             style={{ width: `${progressPercent}%` }}
@@ -873,13 +1160,13 @@ export function ReviewSessionCanvas({
                             />
                         </div>
 
-                        {/* 真实语境提示区（遮罩模式优先测试回忆，揭示后高亮+附译文） */}
-                        <div className="flex flex-col gap-2">
+                        {/* 真实语境提示区（原片切片 + 遮罩模式优先测试回忆，揭示后高亮+附译文） */}
+                        <div className="flex flex-col gap-2.5">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-metadata font-medium text-secondary">
                                     {t('contextStudio.reviewContextCue', { defaultValue: '真实视频语境' })}
                                 </span>
-                                {primaryContext && (
+                                {primaryContext && !hasWordInlineClip && (
                                     <Button
                                         size="sm"
                                         variant="secondary"
@@ -894,6 +1181,23 @@ export function ReviewSessionCanvas({
                                     />
                                 )}
                             </div>
+
+                            {hasWordInlineClip && primaryContext?.videoPath && primaryContext.startTime !== undefined && (
+                                <InlineMediaClipPlayer
+                                    key={wordClipKey ?? currentCard.word}
+                                    videoPath={primaryContext.videoPath}
+                                    startTime={primaryContext.startTime}
+                                    endTime={primaryContext.endTime}
+                                    autoPlay={autoPlayClip}
+                                    playbackRate={clipPlaybackRate}
+                                    replaySignal={clipReplaySignal}
+                                    onPlaybackRateChange={setClipPlaybackRate}
+                                    onErrorFallback={() => {
+                                        if (!wordClipKey) return;
+                                        setFailedClipKeys((prev) => new Set(prev).add(wordClipKey));
+                                    }}
+                                />
+                            )}
 
                             {primaryContext ? (
                                 <div className="rounded-lg border border-border/40 bg-body/60 p-4 flex flex-col gap-2">
@@ -983,22 +1287,42 @@ export function ReviewSessionCanvas({
 
                                 <div className="flex flex-col gap-2">
                                     <span className="text-metadata font-medium text-secondary">
-                                        {t('contextStudio.reviewPromptDesc', {
-                                            defaultValue: '选择回忆程度，系统会自动安排下次复习（快捷键 1 - 4）',
+                                        {t('contextStudio.reviewShortcutsHint', {
+                                            defaultValue: '快捷键：Space 揭示/重播 · R 重播 · S 0.8×慢速 · 1-4 评分',
                                         })}
                                     </span>
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                        {RATING_OPTIONS.map((opt) => (
-                                            <Button
-                                                key={opt.rating}
-                                                size="md"
-                                                variant={opt.variant}
-                                                isDisabled={submitting}
-                                                className={cn('justify-center')}
-                                                label={`${opt.keyHint} · ${t(`contextStudio.rate${opt.rating[0].toUpperCase()}${opt.rating.slice(1)}`, { defaultValue: opt.defaultLabel })}`}
-                                                onClick={() => void handleRate(opt.rating)}
-                                            />
-                                        ))}
+                                        {WORD_RATING_OPTIONS.map((opt) => {
+                                            const ratingLabel = t(opt.i18nKey, { defaultValue: opt.defaultLabel });
+                                            const intervalLabel = wordIntervalPreviews?.[opt.rating] ?? '';
+                                            return (
+                                                <Button
+                                                    key={opt.rating}
+                                                    size="md"
+                                                    variant={opt.variant}
+                                                    isDisabled={submitting}
+                                                    className={cn('justify-center py-1.5')}
+                                                    style={{ height: 'auto' }}
+                                                    aria-keyshortcuts={opt.keyHint}
+                                                    label={ratingLabel}
+                                                    onClick={() => void handleRate(opt.rating)}
+                                                >
+                                                    <span className="flex flex-col items-center gap-0.5 leading-tight">
+                                                        <span className="text-sm font-medium whitespace-nowrap">
+                                                            {`${opt.keyHint} · ${ratingLabel}`}
+                                                        </span>
+                                                        {intervalLabel && (
+                                                            <span
+                                                                data-testid={`interval-preview-${opt.rating}`}
+                                                                className="text-metadata opacity-80 tabular-nums"
+                                                            >
+                                                                {intervalLabel}
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </Button>
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             </div>

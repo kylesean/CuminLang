@@ -42,10 +42,19 @@ export interface WordPopoverTarget {
 
 export type WordPopoverTriggerMode = 'hover' | 'click' | 'selection';
 
+/** 最近一次单击单词的轻量锚点，用于同句 Shift+Click 2–5 词组块捕获。 */
+export interface LastClickedWordAnchor {
+    sentenceKey: string;
+    partIndex: number;
+    el: HTMLElement | null;
+}
+
 interface WordPopoverState {
     open: boolean;
     mode: WordPopoverTriggerMode;
     target: WordPopoverTarget | null;
+    lastClickedWordAnchor: LastClickedWordAnchor | null;
+    setLastClickedWordAnchor: (anchor: LastClickedWordAnchor | null) => void;
     scheduleHoverOpen: (target: WordPopoverTarget, delayMs?: number) => void;
     cancelHoverOpen: () => void;
     openImmediately: (target: WordPopoverTarget, mode: WordPopoverTriggerMode) => void;
@@ -73,6 +82,11 @@ export const useWordPopoverStore = create<WordPopoverState>((set, get) => ({
     open: false,
     mode: 'hover',
     target: null,
+    lastClickedWordAnchor: null,
+
+    setLastClickedWordAnchor: (anchor) => {
+        set({ lastClickedWordAnchor: anchor });
+    },
 
     scheduleHoverOpen: (target, delayMs = 90) => {
         clearHoverTimer();

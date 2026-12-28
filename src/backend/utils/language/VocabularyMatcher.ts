@@ -1,5 +1,6 @@
 import type { ItsFunction } from 'wink-nlp';
 import { getWinkNlp } from '@/backend/utils/language/winkNlpSingleton';
+import { hasClauseBreakPunctuation } from '@/common/learning/lexicalChunks';
 
 /** 词表匹配输入项。 */
 export interface VocabularyEntry<TPayload> { text: string; payload: TPayload; }
@@ -107,11 +108,22 @@ export class WinkVocabularyMatcher<TPayload> implements VocabularyMatcher<TPaylo
      */
     match(text: string): VocabularyMatch<TPayload>[] {
         if (!text?.trim()) return [];
-        const wordTokens = this.analyze(text).filter((token) => token.type === 'word');
+        const analyzed = this.analyze(text);
+        const wordTokens: Array<{ token: AnalyzedToken; segmentId: number }> = [];
+        let segmentId = 0;
+
+        for (const item of analyzed) {
+            if (item.type === 'word') {
+                wordTokens.push({ token: item, segmentId });
+            } else if (hasClauseBreakPunctuation(item.text)) {
+                segmentId += 1;
+            }
+        }
+
         const matches: VocabularyMatch<TPayload>[] = [];
 
         for (let i = 0; i < wordTokens.length; i += 1) {
-            const token = wordTokens[i];
+            const { token, segmentId: currentSegment } = wordTokens[i];
             const lemma = token.lemma.toLowerCase();
             const surface = token.text.toLowerCase();
 
@@ -120,8 +132,10 @@ export class WinkVocabularyMatcher<TPayload> implements VocabularyMatcher<TPaylo
             if (bucket) {
                 for (const candidate of bucket) {
                     if (i + candidate.lemmas.length > wordTokens.length) continue;
+                    // 连续词之间存在断句标点时，禁止跨逗号/句号/破折号误连多词短语。
+                    if (wordTokens[i + candidate.lemmas.length - 1].segmentId !== currentSegment) continue;
                     const allMatched = candidate.lemmas.every((expectedLemma, offset) => {
-                        const target = wordTokens[i + offset];
+                        const target = wordTokens[i + offset].token;
                         return (
                             target.lemma.toLowerCase() === expectedLemma
                             || target.text.toLowerCase() === candidate.surfaces[offset]
@@ -136,7 +150,7 @@ export class WinkVocabularyMatcher<TPayload> implements VocabularyMatcher<TPaylo
 
             if (matchedPhrase) {
                 const span = matchedPhrase.lemmas.length;
-                const original = wordTokens.slice(i, i + span).map((item) => item.text).join(' ');
+                const original = wordTokens.slice(i, i + span).map((item) => item.token.text).join(' ');
                 matches.push({
                     original,
                     normalized: matchedPhrase.canonical,

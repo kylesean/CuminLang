@@ -130,6 +130,13 @@
         "sentenceRateMiss": "Forgot",
         "sentenceRateHesitated": "Hesitated",
         "sentenceRateFluent": "Fluent",
+        "sentenceRateEasy": "Instant",
+        "autoPlayClip": "Auto-play clip",
+        "clipNativeVideoLabel": "Video clip",
+        "clipNativeAudioLabel": "Audio clip",
+        "clipReplay": "Replay (R)",
+        "clipSlowRate": "0.8× (S)",
+        "reviewShortcutsHint": "Shortcuts: Space reveal/replay · R replay · S 0.8× slow · 1–4 rate",
         "sentenceReviewCompleteTitle": "Sentence recall complete",
         "sentenceReviewCompleteDesc": "Reviewed {{total}} saved sentences ({{recalled}} recalled fluently).",
         "restartSentenceReview": "Practice again",
@@ -158,7 +165,10 @@
         "reviewContextCue": "Video Context",
         "reviewRecallInstruction": "Recall the meaning in context before revealing the answer.",
         "reviewReveal": "Show Answer (Space)",
-        "reviewAnswerLabel": "Definition"
+        "reviewAnswerLabel": "Definition",
+        "exportAnki": "Export Anki",
+        "exportAnkiEmpty": "No items available to export",
+        "exportAnkiSuccess": "Exported Anki cards (.tsv)"
     },
     "scriptReader": {
         "title": "Script Reader",

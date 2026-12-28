@@ -771,22 +771,11 @@ export class VocabularyServiceImpl implements VocabularyService {
     /**
      * 构建单词本释义生成提示词。
      *
-     * @param word 查询单词。
+     * @param word 查询单词或短语。
      * @returns 提示词文本。
      */
     private buildDefinitionPrompt(word: string): string {
-        return [
-            '你是一位专业的英汉词典助手。',
-            `请为英文单词 "${word}" 写一条适合记入单词本的简明中文释义。`,
-            '',
-            '要求：',
-            '1. 覆盖该词最常用的 1-3 个含义；',
-            '2. 每个义项以词性缩写开头（如 n.、v.、adj. 等），义项之间用中文分号分隔；',
-            '3. 总长度不超过 60 个字，语言精炼，不要例句，不要额外解释；',
-            // 提示词必须出现 "JSON" 字样：json_object 模式下部分兼容端点（如 uniapi 的
-            // deepseek-v4-flash）会校验这一点，缺失时直接 400，收藏单词整体失败。
-            '4. 以 JSON 格式输出，结果放入 translate 字段。'
-        ].join('\n');
+        return buildVocabularyDefinitionPrompt(word);
     }
 
     /**
@@ -797,6 +786,40 @@ export class VocabularyServiceImpl implements VocabularyService {
         this.subtitleService.invalidateVocabularyAnalysisCache();
         this.videoLearningService.invalidateClipAnalysisCache();
     }
+}
+
+/**
+ * 构建单词本 AI 释义补全提示词：多词输入按英语固定搭配/短语动词/习语整体释义，避免逐词直译。
+ */
+export function buildVocabularyDefinitionPrompt(word: string): string {
+    const trimmed = word.trim();
+    if (/\s/u.test(trimmed)) {
+        return [
+            '你是一位专业的英汉词典助手。',
+            `请将英文表达 "${trimmed}" 作为一个整体的英语固定搭配、短语动词或习语，写一条适合记入单词本的简明中文释义。`,
+            '',
+            '要求：',
+            '1. 按英语固定搭配/短语动词/习语的整体地道含义释义，严禁逐词拆分直译；',
+            '2. 覆盖最常用的 1-2 个核心含义，以 phr. 开头，义项之间用中文分号分隔；',
+            '3. 总长度不超过 60 个字，语言精炼，不要例句，不要额外解释；',
+            // 提示词必须出现 "JSON" 字样：json_object 模式下部分兼容端点（如 uniapi 的
+            // deepseek-v4-flash）会校验这一点，缺失时直接 400，收藏单词整体失败。
+            '4. 以 JSON 格式输出，结果放入 translate 字段。',
+        ].join('\n');
+    }
+
+    return [
+        '你是一位专业的英汉词典助手。',
+        `请为英文单词 "${trimmed}" 写一条适合记入单词本的简明中文释义。`,
+        '',
+        '要求：',
+        '1. 覆盖该词最常用的 1-3 个含义；',
+        '2. 每个义项以词性缩写开头（如 n.、v.、adj. 等），义项之间用中文分号分隔；',
+        '3. 总长度不超过 60 个字，语言精炼，不要例句，不要额外解释；',
+        // 提示词必须出现 "JSON" 字样：json_object 模式下部分兼容端点（如 uniapi 的
+        // deepseek-v4-flash）会校验这一点，缺失时直接 400，收藏单词整体失败。
+        '4. 以 JSON 格式输出，结果放入 translate 字段。',
+    ].join('\n');
 }
 
 /** 释义生成请求超时时间（毫秒）。 */

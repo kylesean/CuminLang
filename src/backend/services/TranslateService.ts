@@ -21,6 +21,7 @@ import {
     rankDefinitionsByContextPos,
     rankEnglishSensesByContextPos,
 } from '@/backend/utils/dictionary/parseDictionaryTranslation';
+import { lookupBuiltinChunk } from '@/common/learning/lexicalChunks';
 
 export default interface TranslateService {
     transWord(
@@ -90,6 +91,16 @@ const openAIDictionaryCacheSchema = z.object({
  * @returns 提示词文本。
  */
 export const buildDictionaryPrompt = (word: string, context?: string): string => {
+    const isPhrase = /\s/u.test(word.trim());
+    const phraseBlock = isPhrase
+        ? [
+            '',
+            'The input is a multi-word English expression (fixed collocation, phrasal verb, or idiom).',
+            'Explain it holistically as an English fixed collocation / phrasal verb / idiom (英语固定搭配/短语动词/习语), rather than translating each word literally word-by-word.',
+            'Use "phrase" (or "idiom" / "phr. v.") for partOfSpeech.',
+            '',
+        ]
+        : [];
     const contextBlock = context?.trim()
         ? [
             '',
@@ -102,7 +113,10 @@ export const buildDictionaryPrompt = (word: string, context?: string): string =>
         : [];
     return [
         'You are a professional English-Chinese dictionary.',
-        `Provide concise, structured dictionary information for the word "${word}".`,
+        isPhrase
+            ? `Provide concise, structured dictionary information for the English phrase/expression "${word}".`
+            : `Provide concise, structured dictionary information for the word "${word}".`,
+        ...phraseBlock,
         ...contextBlock,
         '',
         'Requirements:',
@@ -110,7 +124,7 @@ export const buildDictionaryPrompt = (word: string, context?: string): string =>
         '2. Structure format:',
         '   - word: The word itself.',
         '   - phonetic: IPA pronunciation (e.g. "/.../"). Empty string if unavailable.',
-        '   - definitions: Array of definitions. Each contains partOfSpeech (e.g. "n.", "v."), meaning (in Simplified Chinese), and 1-2 practical examples.',
+        '   - definitions: Array of definitions. Each contains partOfSpeech (e.g. "n.", "v.", "phrase"), meaning (in Simplified Chinese), and 1-2 practical examples.',
         '   - examples: Array of { sentence, translation } illustrating that definition.',
         '3. If any field is unavailable, provide empty string for text and empty array for lists.',
         '4. Keep content concise, practical, and clear for a quick word popup.',
@@ -323,6 +337,24 @@ export class TranslateServiceImpl implements TranslateService {
             if (builtinResult) {
                 this.logger.info('命中预置词典', { word: str });
                 return builtinResult;
+            }
+            if (/\s/u.test(str.trim())) {
+                const builtinChunk = lookupBuiltinChunk(str);
+                if (builtinChunk) {
+                    this.logger.info('命中内置语块词库', { word: str, phrase: builtinChunk.phrase });
+                    return {
+                        word: builtinChunk.phrase,
+                        phonetic: '',
+                        definitions: [
+                            {
+                                partOfSpeech: 'phrase',
+                                meaning: builtinChunk.meaning,
+                                examples: [],
+                            },
+                        ],
+                        source: 'builtin',
+                    };
+                }
             }
         }
 
