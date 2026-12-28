@@ -442,7 +442,7 @@ const SideSentence = forwardRef<HTMLDivElement, SideSentenceProps>(
                             : 'text-secondary hover:text-primary hover:bg-surface/40'
                     ),
                     // 激活的搜索匹配高亮项
-                    isActiveSearchMatch && 'ring-1 ring-amber-500/80 bg-amber-500/10 shadow-xs',
+                    isActiveSearchMatch && 'ring-1 ring-search-match-ring bg-search-match-row shadow-xs',
                     selectionClass,
                 )}
             >

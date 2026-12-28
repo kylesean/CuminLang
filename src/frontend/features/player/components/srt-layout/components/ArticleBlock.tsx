@@ -163,7 +163,7 @@ const ArticleSentenceZhSpan = ({
                 isCurrent
                     ? 'text-primary font-medium'
                     : 'text-secondary/75 hover:text-primary',
-                isActiveMatch && 'rounded px-0.5 ring-1 ring-amber-500/80 bg-amber-500/15 text-primary',
+                isActiveMatch && 'rounded px-0.5 ring-1 ring-search-match-ring bg-search-match-row text-primary',
             )}
         >
             {highlightSlice(zhText, zhText, 0, searchQuery, isActiveMatch)}{addSpace ? ' ' : ''}
@@ -318,7 +318,7 @@ const ArticleBlock = forwardRef<HTMLDivElement, ArticleBlockProps>(
                                         isCurrent
                                             ? 'text-primary font-medium underline decoration-accent/60 decoration-[1.5px] underline-offset-[5px]'
                                             : 'text-secondary/85 hover:text-primary',
-                                        isActiveMatch && 'rounded px-0.5 ring-1 ring-amber-500/80 bg-amber-500/15 text-primary',
+                                        isActiveMatch && 'rounded px-0.5 ring-1 ring-search-match-ring bg-search-match-row text-primary',
                                     )}
                                 >
                                     {renderSentenceWords(s, isCurrent, isActiveMatch)}

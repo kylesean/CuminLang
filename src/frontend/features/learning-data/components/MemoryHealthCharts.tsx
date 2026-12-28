@@ -162,7 +162,7 @@ export function MemoryHealthCharts({ overview }: MemoryHealthChartsProps) {
                                 x={PAD_LEFT - 4}
                                 y={thresholdY + 3}
                                 textAnchor="end"
-                                className="fill-current text-secondary text-[9px]"
+                                className="fill-current text-secondary text-xs"
                             >
                                 85%
                             </text>
@@ -213,7 +213,7 @@ export function MemoryHealthCharts({ overview }: MemoryHealthChartsProps) {
                                     x={toX(d)}
                                     y={CHART_HEIGHT - 5}
                                     textAnchor="middle"
-                                    className="fill-current text-secondary text-[9px]"
+                                    className="fill-current text-secondary text-xs"
                                 >
                                     {`${d}d`}
                                 </text>
@@ -256,7 +256,7 @@ export function MemoryHealthCharts({ overview }: MemoryHealthChartsProps) {
                                     className="flex-1 flex flex-col items-center justify-end h-full gap-1 min-w-0"
                                     title={`${label}: ${day.dueCount}`}
                                 >
-                                    <span className="text-[10px] leading-none text-secondary tabular-nums">
+                                    <span className="text-xs leading-none text-secondary tabular-nums">
                                         {day.dueCount > 0 ? day.dueCount : ''}
                                     </span>
                                     <div className="w-full flex-1 flex items-end">

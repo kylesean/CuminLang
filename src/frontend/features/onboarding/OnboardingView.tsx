@@ -309,7 +309,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted, onO
                         </span>
 
                         <div className="space-y-2">
-                            <h1 className="text-3xl font-bold tracking-tight">{t('steps.storage.heroTitle')}</h1>
+                            <h1 className="text-3xl font-semibold tracking-tight">{t('steps.storage.heroTitle')}</h1>
                             <p className="text-sm text-secondary leading-relaxed">{t('steps.storage.heroDesc')}</p>
                         </div>
 
@@ -410,7 +410,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted, onO
                             </span>
 
                             <div className="space-y-1.5">
-                                <h1 className="text-2xl font-bold tracking-tight">{t('steps.download.heroTitle')}</h1>
+                                <h1 className="text-2xl font-semibold tracking-tight">{t('steps.download.heroTitle')}</h1>
                                 <p className="text-sm text-secondary">{t('steps.download.heroDesc')}</p>
                             </div>
 
@@ -653,7 +653,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({ onCompleted, onO
                         </div>
 
                         <div className="space-y-2 text-center">
-                            <h1 className="text-2xl font-bold tracking-tight">{t('steps.manual.title')}</h1>
+                            <h1 className="text-2xl font-semibold tracking-tight">{t('steps.manual.title')}</h1>
                             <p className="text-sm text-secondary leading-relaxed">{t('steps.manual.desc')}</p>
                         </div>
 

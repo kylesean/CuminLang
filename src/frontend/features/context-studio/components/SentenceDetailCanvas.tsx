@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { BookmarkMinus, BookOpenText, ExternalLink, Headphones, Mic, Save, Volume2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -254,17 +255,17 @@ export default function SentenceDetailCanvas({
                 <Text type="body" weight="semibold">
                     {t('contextStudio.noteTitle', { defaultValue: '笔记' })}
                 </Text>
-                <textarea
+                <TextArea
+                    label={t('contextStudio.noteTitle', { defaultValue: '笔记' })}
+                    isLabelHidden
                     value={note}
-                    onChange={(e) => setNote(e.target.value)}
+                    onChange={setNote}
                     placeholder={t('contextStudio.notePlaceholder', {
                         defaultValue: '随手记下理解、搭配或句法笔记...',
                     })}
                     rows={4}
-                    className={cn(
-                        'w-full rounded-lg border border-border/60 bg-surface px-3.5 py-2.5 text-sm text-primary',
-                        'placeholder:text-secondary/70 focus:outline-none focus:ring-2 focus:ring-accent/40 resize-y',
-                    )}
+                    width="100%"
+                    containerClassName="[--text-body-size:var(--text-supporting-size)]"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div

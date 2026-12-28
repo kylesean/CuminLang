@@ -539,8 +539,9 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
 
         // 切换到收藏金句后，按来源过滤仅查看播客条目，且纯音频隐藏「跟读练习」展示「播放室精听」
         fireEvent.click(screen.getByRole('button', { name: /收藏金句/i }));
-        const sourceSelect = screen.getByLabelText('按内容来源筛选');
-        fireEvent.change(sourceSelect, { target: { value: 'vid-3' } });
+        const sourceSelect = screen.getByRole('combobox', { name: '按内容来源筛选' });
+        fireEvent.click(sourceSelect);
+        fireEvent.click(screen.getByRole('option', { name: 'Tech Podcast Ep1' }));
 
         expect(screen.queryByText('Stay hungry, stay foolish.')).toBeNull();
         expect(screen.getByText('Think from first principles.')).toBeDefined();

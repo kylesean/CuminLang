@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Info, Plus, RotateCcw } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -189,56 +191,52 @@ function PromptPresetDialogBody({
                             })}
                         </div>
 
-                        <div className="flex flex-col gap-3">
+                        <div className="flex flex-col gap-3 [--text-label-size:var(--text-supporting-size)] [--text-body-size:var(--text-supporting-size)]">
                             <div className="grid grid-cols-2 gap-2.5">
-                                <label className="flex flex-col gap-1">
-                                    <span className="text-sm font-medium text-secondary">
-                                        {t('learning.presetNameLabel', { defaultValue: '预设名称' })}
-                                    </span>
-                                    <input
-                                        type="text"
-                                        value={draftName}
-                                        onChange={(e) => setDraftName(e.target.value)}
-                                        className="rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-sm text-primary outline-none focus:border-accent-bg"
-                                    />
-                                </label>
-                                <label className="flex flex-col gap-1">
-                                    <span className="text-sm font-medium text-secondary">
-                                        {t('learning.presetDescLabel', { defaultValue: '一句话简介' })}
-                                    </span>
-                                    <input
-                                        type="text"
-                                        value={draftDesc}
-                                        onChange={(e) => setDraftDesc(e.target.value)}
-                                        className="rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-sm text-primary outline-none focus:border-accent-bg"
-                                    />
-                                </label>
+                                <TextInput
+                                    label={t('learning.presetNameLabel', { defaultValue: '预设名称' })}
+                                    value={draftName}
+                                    onChange={setDraftName}
+                                    isDisabled={saving}
+                                    size="sm"
+                                    width="100%"
+                                />
+                                <TextInput
+                                    label={t('learning.presetDescLabel', { defaultValue: '一句话简介' })}
+                                    value={draftDesc}
+                                    onChange={setDraftDesc}
+                                    isDisabled={saving}
+                                    size="sm"
+                                    width="100%"
+                                />
                             </div>
 
-                            <label className="flex flex-1 flex-col gap-1">
+                            <div className="flex flex-1 flex-col gap-1.5">
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="text-sm font-medium text-secondary">
                                         {t('learning.presetPromptLabel', { defaultValue: '教学指令正文（System Persona Layer）' })}
                                     </span>
                                     {activeEditing?.isBuiltin && (
-                                        <button
-                                            type="button"
-                                            disabled={saving}
+                                        <Button
+                                            label={t('learning.presetReset', { defaultValue: '恢复内置默认' })}
+                                            variant="ghost"
+                                            size="sm"
+                                            icon={<RotateCcw className="h-3.5 w-3.5" />}
+                                            isDisabled={saving}
                                             onClick={() => void handleResetBuiltin()}
-                                            className="inline-flex items-center gap-1 text-metadata text-secondary hover:text-primary cursor-pointer"
-                                        >
-                                            <RotateCcw className="h-3 w-3" />
-                                            <span>{t('learning.presetReset', { defaultValue: '恢复内置默认' })}</span>
-                                        </button>
+                                        />
                                     )}
                                 </div>
-                                <textarea
+                                <TextArea
+                                    label={t('learning.presetPromptLabel', { defaultValue: '教学指令正文（System Persona Layer）' })}
+                                    isLabelHidden
                                     value={draftPrompt}
-                                    onChange={(e) => setDraftPrompt(e.target.value)}
+                                    onChange={setDraftPrompt}
+                                    isDisabled={saving}
                                     rows={10}
-                                    className="w-full flex-1 resize-none overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full rounded-xl border border-border/70 bg-surface/80 p-3 text-sm leading-relaxed text-primary outline-none focus:border-accent-bg"
+                                    width="100%"
                                 />
-                            </label>
+                            </div>
 
                             <p className="flex items-start gap-1.5 rounded-lg bg-muted/40 px-2.5 py-2 text-metadata text-secondary leading-relaxed">
                                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />

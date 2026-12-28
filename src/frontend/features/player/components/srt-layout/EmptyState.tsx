@@ -100,7 +100,7 @@ const PlaybackEmptyState: React.FC<PlaybackEmptyStateProps> = ({className}) => {
                         </div>
                     </div>
 
-                    <h1 className="text-media-fg font-bold leading-tight text-6xl sm:text-7xl md:text-8xl">
+                    <h1 className="text-media-fg font-semibold leading-tight text-6xl sm:text-7xl md:text-8xl">
                         {t('emptyState.heroTitle')}
                     </h1>
                     <p className="mt-4 text-media-fg/85 leading-snug text-2xl sm:text-3xl md:text-4xl">
@@ -150,7 +150,7 @@ const PlaybackEmptyState: React.FC<PlaybackEmptyStateProps> = ({className}) => {
             {/* 内容区 */}
             <div className="relative flex h-full flex-col justify-end px-6 pb-12 sm:px-8 md:px-12 lg:px-16">
                 <div className="max-w-5xl space-y-6">
-                    <h1 className="line-clamp-2 text-media-fg font-bold leading-tight text-3xl sm:text-4xl md:text-5xl drop-shadow-md">
+                    <h1 className="line-clamp-2 text-media-fg font-semibold leading-tight text-3xl sm:text-4xl md:text-5xl drop-shadow-md">
                         {featured.fileName}
                     </h1>
 

@@ -451,7 +451,7 @@ const PodcastViewer = ({ className }: { className?: string }) => {
                                 {isCurrentRevealed ? (
                                     <>
                                         <TranslatableLinePodcast
-                                            className="text-2xl sm:text-3xl md:text-podcast font-bold leading-relaxed tracking-tight text-primary transition-colors duration-300"
+                                            className="text-2xl sm:text-3xl md:text-podcast font-semibold leading-relaxed tracking-tight text-primary transition-colors duration-300"
                                             adjusted={srtTender.adjusted(current) ?? false}
                                             clearAdjust={clearAdjust}
                                             sentence={sentence}

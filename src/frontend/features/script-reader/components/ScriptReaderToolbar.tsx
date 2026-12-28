@@ -9,11 +9,11 @@ import {
     Plus,
     Search,
     Video,
-    X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@astryxdesign/core/Button';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { ReaderMediaType } from '@/common/types/contextStudio';
 import { cn } from '@/frontend/lib/utils';
@@ -109,25 +109,20 @@ export function ScriptReaderToolbar({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {hasSubtitle && (
                         <>
-                            <div className="relative flex items-center">
-                                <Search className="h-3.5 w-3.5 text-secondary absolute left-2.5 pointer-events-none" />
-                                <input
-                                    type="text"
+                            <div className="[--text-body-size:var(--text-supporting-size)]">
+                                <TextInput
+                                    type="search"
+                                    label={t('scriptReader.searchContent', { defaultValue: '搜文稿/译文...' })}
+                                    isLabelHidden
+                                    aria-label={t('scriptReader.searchContent', { defaultValue: '搜文稿/译文...' })}
                                     value={searchQuery}
-                                    onChange={(e) => onChangeSearchQuery(e.target.value)}
+                                    onChange={onChangeSearchQuery}
                                     placeholder={t('scriptReader.searchContent', { defaultValue: '搜文稿/译文...' })}
-                                    className="w-36 rounded-lg border border-border/50 bg-body pl-8 pr-7 py-1 text-sm text-primary placeholder:text-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
+                                    startIcon={<Search className="h-3.5 w-3.5 shrink-0 text-secondary" />}
+                                    hasClear
+                                    size="sm"
+                                    width={160}
                                 />
-                                {searchQuery && (
-                                    <button
-                                        type="button"
-                                        onClick={() => onChangeSearchQuery('')}
-                                        className="absolute right-2 rounded p-0.5 text-secondary hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                                        aria-label={t('scriptReader.clearSearch', { defaultValue: '清空搜索' })}
-                                    >
-                                        <X className="h-3.5 w-3.5" />
-                                    </button>
-                                )}
                             </div>
 
                             <div className="shrink-0">

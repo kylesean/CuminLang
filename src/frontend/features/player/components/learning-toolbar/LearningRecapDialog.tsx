@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import {
     ArrowRight,
     BookOpen,
@@ -575,21 +576,24 @@ function RecapBody({
                                         {t('spokenTranscript', { text: spokenTranscript })}
                                     </p>
                                 )}
-                                <textarea
+                                <TextArea
+                                    label={t('speakingPlaceholder')}
+                                    isLabelHidden
                                     value={draft}
                                     rows={3}
+                                    width="100%"
                                     data-testid="learning-retell-input"
                                     aria-label={t('speakingPlaceholder')}
                                     aria-describedby={retellError ? 'learning-retell-error' : undefined}
                                     placeholder={t('speakingPlaceholder')}
-                                    onChange={(event) => onDraftChange(event.currentTarget.value)}
+                                    onChange={onDraftChange}
                                     onKeyDown={(event) => {
                                         if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                                             event.preventDefault();
                                             onCheckRetell();
                                         }
                                     }}
-                                    className="mt-2 min-h-20 w-full resize-none rounded-lg border border-border/70 bg-body px-3 py-2 text-sm leading-relaxed text-primary outline-none transition-colors placeholder:text-secondary/70 focus:border-accent-bg/50 focus-visible:ring-2 focus-visible:ring-focus-ring"
+                                    containerClassName="mt-2 [--text-body-size:var(--text-supporting-size)]"
                                 />
                                 <div className="mt-2 flex items-center justify-between gap-3">
                                     <span

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { FileText, Headphones, Loader2, Plus, Search, Video, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@astryxdesign/core/Button';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import type { ReaderDocumentSummary } from '@/common/types/contextStudio';
 import useDpTaskCenter from '@/frontend/app/stores/dpTaskStore';
 import { formatDpTaskProgress } from '@/frontend/i18n/dpTaskProgress';
@@ -96,28 +97,20 @@ export function ScriptDocDrawer({
                     </div>
                 </div>
 
-                <div className="p-3 border-b border-border/35 shrink-0">
-                    <div className="relative flex items-center">
-                        <Search className="h-3.5 w-3.5 text-secondary absolute left-2.5 pointer-events-none" />
-                        <input
-                            type="text"
-                            value={docQuery}
-                            onChange={(e) => onDocQueryChange(e.target.value)}
-                            placeholder={t('scriptReader.searchDocs', { defaultValue: '搜索文稿...' })}
-                            aria-label={t('scriptReader.searchDocs', { defaultValue: '搜索文稿...' })}
-                            className="w-full rounded-lg border border-border/50 bg-body pl-8 pr-8 py-1.5 text-sm text-primary placeholder:text-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
-                        />
-                        {hasSearchQuery && (
-                            <button
-                                type="button"
-                                onClick={() => onDocQueryChange('')}
-                                aria-label={t('scriptReader.clearSearch', { defaultValue: '清空搜索' })}
-                                className="absolute right-2 rounded p-0.5 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
-                            >
-                                <X className="h-3.5 w-3.5" />
-                            </button>
-                        )}
-                    </div>
+                <div className="p-3 border-b border-border/35 shrink-0 [--text-body-size:var(--text-supporting-size)]">
+                    <TextInput
+                        type="search"
+                        label={t('scriptReader.searchDocs', { defaultValue: '搜索文稿...' })}
+                        isLabelHidden
+                        aria-label={t('scriptReader.searchDocs', { defaultValue: '搜索文稿...' })}
+                        value={docQuery}
+                        onChange={onDocQueryChange}
+                        placeholder={t('scriptReader.searchDocs', { defaultValue: '搜索文稿...' })}
+                        startIcon={<Search className="h-3.5 w-3.5 shrink-0 text-secondary" />}
+                        hasClear
+                        size="sm"
+                        width="100%"
+                    />
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-rounded-full p-2 flex flex-col gap-1">

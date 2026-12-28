@@ -16,6 +16,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type {
     SavedSentenceTag,
@@ -219,14 +220,20 @@ function InspectorNoteEditor({
 
     return (
         <>
-            <textarea
+            <TextArea
+                label={t('scriptReader.notePlaceholder', {
+                    defaultValue: '随手记下理解、搭配或句法笔记（保存后自动同步到语境工坊）...',
+                })}
+                isLabelHidden
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={setNote}
                 rows={2}
+                width="100%"
+                isDisabled={saving}
                 placeholder={t('scriptReader.notePlaceholder', {
                     defaultValue: '随手记下理解、搭配或句法笔记（保存后自动同步到语境工坊）...',
                 })}
-                className="w-full rounded-lg border border-border/50 bg-body px-3 py-2 text-sm text-primary placeholder:text-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring resize-y"
+                containerClassName="[--text-body-size:var(--text-supporting-size)]"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">

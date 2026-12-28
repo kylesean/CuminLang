@@ -64,8 +64,10 @@ describe('highlightSlice', () => {
         const { container: inactiveContainer } = render(<div>{inactive}</div>);
         const { container: activeContainer } = render(<div>{active}</div>);
 
-        expect(inactiveContainer.querySelector('mark')?.className).toContain('bg-amber-400/35');
-        expect(activeContainer.querySelector('mark')?.className).toContain('bg-amber-500');
+        expect(inactiveContainer.querySelector('mark')?.className).toContain('bg-search-match-bg');
+        expect(inactiveContainer.querySelector('mark')?.className).toContain('text-primary');
+        expect(activeContainer.querySelector('mark')?.className).toContain('bg-search-match-active-bg');
+        expect(activeContainer.querySelector('mark')?.className).toContain('text-search-match-active-fg');
     });
 
     it('does not duplicate characters when pattern contains repeated characters', () => {

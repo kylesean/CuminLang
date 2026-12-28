@@ -106,10 +106,10 @@ export function highlightSlice(
             <mark
                 key={i}
                 className={cn(
-                    'rounded-[2px] px-0.5 font-medium transition-colors',
+                    'rounded-xs px-0.5 font-medium transition-colors',
                     isActive
-                        ? 'bg-amber-500 text-black dark:text-zinc-950 font-semibold shadow-xs'
-                        : 'bg-amber-400/35 text-amber-950 dark:text-amber-200'
+                        ? 'bg-search-match-active-bg text-search-match-active-fg font-semibold shadow-xs'
+                        : 'bg-search-match-bg text-primary'
                 )}
             >
                 {seg.text}

@@ -6,7 +6,9 @@ import { Virtuoso } from 'react-virtuoso';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Badge } from '@astryxdesign/core/Badge';
 import {
     Bookmark,
@@ -1031,45 +1033,52 @@ export default function ContextStudioPage() {
 
                     {/* 中栏：搜索 + 按篇来源筛选 + 资产卡片流 */}
                     <section className="w-80 shrink-0 border-r border-border/40 flex flex-col min-h-0 bg-body/40">
-                        <div className="p-3 border-b border-border/40 flex flex-col gap-2 shrink-0">
-                            <div className="relative flex items-center">
-                                <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 pointer-events-none" />
-                                <input
-                                    type="text"
-                                    aria-label={t('contextStudio.searchPlaceholder', {
-                                        defaultValue: '搜索词汇、金句或来源...',
-                                    })}
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                    placeholder={t('contextStudio.searchPlaceholder', {
-                                        defaultValue: '搜索词汇、金句或来源...',
-                                    })}
-                                    className="w-full rounded-lg border border-border/50 bg-surface pl-8 pr-3 py-1.5 text-sm text-primary placeholder:text-secondary/70 focus:outline-none focus:ring-2 focus:ring-accent/40"
-                                />
-                            </div>
+                        <div className="p-3 border-b border-border/40 flex flex-col gap-2 shrink-0 [--text-body-size:var(--text-supporting-size)]">
+                            <TextInput
+                                type="search"
+                                label={t('contextStudio.searchPlaceholder', {
+                                    defaultValue: '搜索词汇、金句或来源...',
+                                })}
+                                isLabelHidden
+                                aria-label={t('contextStudio.searchPlaceholder', {
+                                    defaultValue: '搜索词汇、金句或来源...',
+                                })}
+                                size="sm"
+                                width="100%"
+                                hasClear
+                                startIcon={<Search className="h-3.5 w-3.5 shrink-0 text-secondary" />}
+                                value={searchTerm}
+                                onChange={setSearchTerm}
+                                placeholder={t('contextStudio.searchPlaceholder', {
+                                    defaultValue: '搜索词汇、金句或来源...',
+                                })}
+                            />
                             {activeFilter === 'sentences' && sentenceSources.length > 1 && (
-                                <select
-                                    aria-label={t('contextStudio.filterSourceLabel', { defaultValue: '按内容来源筛选' })}
+                                <Selector
+                                    label={t('contextStudio.filterSourceLabel', { defaultValue: '按内容来源筛选' })}
+                                    isLabelHidden
+                                    size="sm"
+                                    width="100%"
                                     value={effectiveSourceId}
-                                    onChange={(e) => {
+                                    onChange={(nextSourceId) => {
                                         stopSentencePlaylist();
                                         setExplicitSelection(null);
-                                        setSelectedSourceId(e.target.value);
+                                        setSelectedSourceId(nextSourceId);
                                     }}
-                                    className="w-full rounded-lg border border-border/50 bg-surface px-2.5 py-1 text-metadata text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
-                                >
-                                    <option value="all">
-                                        {t('contextStudio.allSourcesOption', {
-                                            count: sentenceSources.length,
-                                            defaultValue: `全部来源 (${sentenceSources.length})`,
-                                        })}
-                                    </option>
-                                    {sentenceSources.map((src) => (
-                                        <option key={src.videoId} value={src.videoId}>
-                                            {src.title}
-                                        </option>
-                                    ))}
-                                </select>
+                                    options={[
+                                        {
+                                            value: 'all',
+                                            label: t('contextStudio.allSourcesOption', {
+                                                count: sentenceSources.length,
+                                                defaultValue: `全部来源 (${sentenceSources.length})`,
+                                            }),
+                                        },
+                                        ...sentenceSources.map((src) => ({
+                                            value: src.videoId,
+                                            label: src.title,
+                                        })),
+                                    ]}
+                                />
                             )}
                             {activeFilter === 'due' && dueTotalCount > counts.dueWordsCount && (
                                 <div className="rounded-md bg-warning/10 px-2.5 py-1.5 text-metadata text-secondary">
