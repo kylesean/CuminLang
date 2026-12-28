@@ -6,7 +6,6 @@ import { usePlaybackSession } from '@/frontend/features/player/playbackSessionSt
 import ProjectListCard from '@/frontend/features/file-browser/components/project-list-card';
 import ProjectListItem from '@/frontend/features/file-browser/components/project-list-item';
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
 import { Layout, LayoutContent, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 import { TITLE_BAR_HEIGHT } from '@/frontend/components/layout/TitleBar/titleBarMetrics';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -244,13 +243,13 @@ const HomePage = () => {
                         </Center>
                     ) : hasHistory ? (
                         <VStack gap={6} width="100%">
-                            {/* 顶部快速打开区域：紧凑工具条 */}
-                            <Card variant="default" padding={3}>
-                                <HStack vAlign="center" hAlign="between" gap={4} width="100%">
-                                    <Text type="body" weight="semibold">
+                            {/* 顶部操作保持轻量克制，让下方今日学习主线卡片成为首页唯一视觉焦点 */}
+                            <VStack gap={4} width="100%">
+                                <div className="flex w-full flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-3">
+                                    <Text type="supporting" weight="medium" color="secondary">
                                         {tc('quickStartTitle')}
                                     </Text>
-                                    <HStack vAlign="center" gap={3}>
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <div className="w-36">
                                             <FileSelector
                                                 onSelected={FileAction.playerAction2(navigate)}
@@ -265,15 +264,15 @@ const HomePage = () => {
                                             />
                                         </div>
                                         <YoutubeImportButton />
-                                    </HStack>
-                                </HStack>
-                            </Card>
+                                    </div>
+                                </div>
 
-                            <DailyStudySessionCard
-                                latestVideo={vps?.[0]}
-                                onOpenVideo={(videoId) => { void handleClickById(videoId); }}
-                                onOpenFolder={handleOpenFolder}
-                            />
+                                <DailyStudySessionCard
+                                    latestVideo={vps?.[0]}
+                                    onOpenVideo={(videoId) => { void handleClickById(videoId); }}
+                                    onOpenFolder={handleOpenFolder}
+                                />
+                            </VStack>
 
                             {/* 最近观看区 */}
                             <VStack gap={3} width="100%">
@@ -357,7 +356,7 @@ const HomePage = () => {
                             <Center height="100%" minHeight={420}>
                                 <VStack gap={4} hAlign="center" width="100%" maxWidth={560}>
                                     <YoutubeImportHero />
-                                    <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-card/75 px-4 py-3">
+                                    <div className="flex w-full flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-card/75 px-4 py-3">
                                         <div className="flex min-w-0 flex-1 items-start gap-2.5">
                                             <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-muted text-accent">
                                                 <Headphones className="h-4 w-4" />

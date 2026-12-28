@@ -135,7 +135,7 @@ describe('DailyStudySessionCard', () => {
         expect(screen.getByTestId('location-probe').textContent).toBe('/reader/vid-reader');
     });
 
-    it('无到期复习时主按钮按顺位 ② 直达续看上次视频', async () => {
+    it('无到期复习时第 1 步展示清零鼓励态，主按钮平滑聚焦到继续观看最近视频', async () => {
         mockGetDailySessionPlan.mockResolvedValue({
             goalMinutes: 10,
             dueWordCount: 0,
@@ -162,8 +162,46 @@ describe('DailyStudySessionCard', () => {
         );
 
         await screen.findByTestId('daily-study-session-card');
-        fireEvent.click(screen.getByTestId('daily-session-primary-cta'));
+        const reviewStep = screen.getByTestId('daily-session-step-review');
+        const continueStep = screen.getByTestId('daily-session-step-continue');
+        const primaryCta = screen.getByTestId('daily-session-primary-cta');
+
+        expect(reviewStep.textContent).toContain('今日复习已清零');
+        expect(reviewStep.textContent).toContain('节奏很稳，继续看片保持语感吧');
+        expect(screen.getByRole('img', { name: '今日复习已清零' })).toBeDefined();
+        expect(continueStep.getAttribute('aria-current')).toBe('step');
+        expect(reviewStep.className).toContain('duration-150');
+        expect(reviewStep.className).toContain('motion-reduce:transition-none');
+
+        expect(primaryCta.textContent).toContain('继续观看《TED_Talk_2026》');
+        fireEvent.click(primaryCta);
         expect(onOpenVideo).toHaveBeenCalledWith('vid-latest');
+    });
+
+    it('超长视频标题在清零态主按钮中截断省略，避免窄视口横向溢出', async () => {
+        mockGetDailySessionPlan.mockResolvedValue({
+            goalMinutes: 10,
+            dueWordCount: 0,
+            dueSentenceCount: 0,
+            stuckSentences: [],
+            latestReader: null,
+        });
+        const longTitleVideo = {
+            ...sampleVideo,
+            id: 'vid-long',
+            fileName: 'An_Extremely_Long_English_Lecture_Title_For_Overflow_Guard.mp4',
+        } as unknown as WatchHistoryVO;
+
+        render(
+            <SWRConfig value={{ provider: () => new Map() }}>
+                <MemoryRouter>
+                    <DailyStudySessionCard latestVideo={longTitleVideo} />
+                </MemoryRouter>
+            </SWRConfig>,
+        );
+
+        await screen.findByTestId('daily-study-session-card');
+        expect(screen.getByTestId('daily-session-primary-cta').textContent).toContain('继续观看《An_Extremely_Lon…》');
     });
 
     it('无到期复习且无最近视频时主按钮按顺位 ③ 直达卡壳句跟读', async () => {

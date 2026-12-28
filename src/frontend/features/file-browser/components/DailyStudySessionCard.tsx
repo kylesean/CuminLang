@@ -1,10 +1,11 @@
 import useSWR from 'swr';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { BookOpen, Brain, ListChecks, Mic, Play } from 'lucide-react';
+import { BookOpen, Brain, CheckCircle2, ListChecks, Mic, Play } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import type { DailySessionPlanVO } from '@/common/contracts/daily-session-plan';
 import type WatchHistoryVO from '@/common/types/WatchHistoryVO';
@@ -24,6 +25,16 @@ export interface DailyStudySessionCardProps {
 }
 
 type DailyStepId = 'review' | 'continue' | 'stuck';
+
+const CTA_TITLE_MAX_CHARS = 16;
+
+function formatTitleForCta(title: string): string {
+    const chars = Array.from(title.trim());
+    if (chars.length <= CTA_TITLE_MAX_CHARS) {
+        return chars.join('');
+    }
+    return `${chars.slice(0, CTA_TITLE_MAX_CHARS).join('')}…`;
+}
 
 async function fetchDailySessionPlan(): Promise<DailySessionPlanVO | null> {
     if (typeof learningDataApi?.getDailySessionPlan !== 'function') {
@@ -61,6 +72,8 @@ export function DailyStudySessionCard({
     const dueWordCount = plan?.dueWordCount ?? 0;
     const dueSentenceCount = plan?.dueSentenceCount ?? 0;
     const totalDue = dueWordCount + dueSentenceCount;
+    const isReviewCleared = totalDue <= 0;
+    const hasClearedWithRecentVideo = isReviewCleared && Boolean(latestVideo);
     const topStuck = plan?.stuckSentences?.[0] ?? null;
 
     const savedReaderProgress = getLatestSavedReaderProgress();
@@ -136,6 +149,15 @@ export function DailyStudySessionCard({
     const latestVideoTitle = latestVideo
         ? MediaUtil.formatDisplayTitle(latestVideo.displayFileName ?? latestVideo.fileName)
         : '';
+    const primaryCtaLabel = primaryStep === 'continue' && latestVideoTitle
+        ? t('dailySession.startContinueVideo', {
+            title: formatTitleForCta(latestVideoTitle),
+            defaultValue: '继续观看《{{title}}》',
+        })
+        : t('dailySession.startPrimary', { defaultValue: '开始今日学习' });
+    const headerSubtitle = hasClearedWithRecentVideo
+        ? t('dailySession.subtitleReviewClear', { defaultValue: '今日复习已清零，直接续看保持语感' })
+        : t('dailySession.subtitle', { defaultValue: '按顺位一步开练，5 秒进入状态' });
     const latestVideoProgressText = (() => {
         if (!latestVideo) {
             return t('dailySession.stepContinueEmpty', { defaultValue: '暂无最近播放记录' });
@@ -166,14 +188,27 @@ export function DailyStudySessionCard({
         return t('dailySession.reasonFrequentReplay', { defaultValue: '高频回放句' });
     })();
 
-    const stepCardClass = (step: DailyStepId, interactive: boolean) => cn(
-        'flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors',
+    const stepCardClass = (step: DailyStepId, interactive: boolean, completed = false) => cn(
+        'flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors duration-150 motion-reduce:transition-none',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-body',
         primaryStep === step
             ? 'border-accent/45 bg-accent-muted/30'
-            : 'border-border/60 bg-surface/60',
-        interactive ? 'cursor-pointer hover:border-border hover:bg-surface' : 'opacity-70 cursor-default',
+            : completed
+                ? 'border-success/30 bg-success/5'
+                : 'border-border/60 bg-surface/60',
+        interactive
+            ? primaryStep === step
+                ? 'cursor-pointer hover:border-accent/70 hover:bg-accent-muted/45 focus-visible:border-accent/75 focus-visible:bg-accent-muted/45'
+                : completed
+                    ? 'cursor-pointer hover:border-success/50 hover:bg-success/10 focus-visible:border-success/60 focus-visible:bg-success/10'
+                    : 'cursor-pointer hover:border-border-strong/70 hover:bg-surface focus-visible:border-accent/60 focus-visible:bg-surface'
+            : 'opacity-70 cursor-default',
     );
+
+    const reviewClearLabel = t('dailySession.stepReviewClear', { defaultValue: '今日复习已清零' });
+    const reviewClearSubtext = hasClearedWithRecentVideo
+        ? t('dailySession.stepReviewClearEncourage', { defaultValue: '节奏很稳，继续看片保持语感吧' })
+        : t('dailySession.stepReviewClearIdle', { defaultValue: '保持得很好，随时可回工坊温故' });
 
     return (
         <Card variant="default" padding={4}>
@@ -191,7 +226,7 @@ export function DailyStudySessionCard({
                                 })}
                             </Heading>
                             <Text type="supporting" color="secondary">
-                                {t('dailySession.subtitle', { defaultValue: '按顺位一步开练，5 秒进入状态' })}
+                                {headerSubtitle}
                             </Text>
                         </div>
                     </div>
@@ -211,7 +246,7 @@ export function DailyStudySessionCard({
                             size="sm"
                             variant="primary"
                             icon={<Play className="h-3.5 w-3.5 fill-current" />}
-                            label={t('dailySession.startPrimary', { defaultValue: '开始今日学习' })}
+                            label={primaryCtaLabel}
                             onClick={handlePrimaryStart}
                         />
                     </div>
@@ -222,25 +257,34 @@ export function DailyStudySessionCard({
                     <button
                         type="button"
                         data-testid="daily-session-step-review"
-                        className={stepCardClass('review', true)}
+                        aria-current={primaryStep === 'review' ? 'step' : undefined}
+                        className={stepCardClass('review', true, isReviewCleared)}
                         onClick={openReview}
                     >
                         <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-primary whitespace-nowrap">
-                                <Brain className="h-3.5 w-3.5 text-accent shrink-0" />
+                                {isReviewCleared ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-success-text shrink-0" aria-hidden="true" />
+                                ) : (
+                                    <Brain className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
+                                )}
                                 <span>{t('dailySession.stepReviewTitle', { defaultValue: '原声闪卡复习' })}</span>
                             </span>
-                            <span className="rounded-md bg-muted px-1.5 py-0.5 text-metadata font-medium text-secondary tabular-nums">
-                                1
-                            </span>
+                            {isReviewCleared ? (
+                                <StatusDot variant="success" label={reviewClearLabel} />
+                            ) : (
+                                <span className="rounded-md bg-muted px-1.5 py-0.5 text-metadata font-medium text-secondary tabular-nums">
+                                    1
+                                </span>
+                            )}
                         </div>
-                        <p className="text-sm text-primary truncate">
+                        <p className={cn('text-sm truncate', isReviewCleared ? 'font-medium text-success-text' : 'text-primary')}>
                             {totalDue > 0
                                 ? t('dailySession.stepReviewDueTotal', {
                                     count: totalDue,
                                     defaultValue: `共 ${totalDue} 项到期`,
                                 })
-                                : t('dailySession.stepReviewClear', { defaultValue: '今日待复习已清空' })}
+                                : reviewClearLabel}
                         </p>
                         <p className="text-metadata text-secondary truncate">
                             {totalDue > 0
@@ -249,7 +293,7 @@ export function DailyStudySessionCard({
                                     sentences: dueSentenceCount,
                                     defaultValue: `${dueWordCount} 词 · ${dueSentenceCount} 金句待复习`,
                                 })
-                                : t('dailySession.stepReviewClear', { defaultValue: '今日待复习已清空' })}
+                                : reviewClearSubtext}
                         </p>
                     </button>
 
@@ -257,13 +301,14 @@ export function DailyStudySessionCard({
                     <button
                         type="button"
                         data-testid="daily-session-step-continue"
+                        aria-current={primaryStep === 'continue' ? 'step' : undefined}
                         className={stepCardClass('continue', Boolean(latestVideo))}
                         disabled={!latestVideo}
                         onClick={openLatestVideo}
                     >
                         <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-primary whitespace-nowrap">
-                                <Play className="h-3.5 w-3.5 text-accent shrink-0" />
+                                <Play className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
                                 <span>{t('dailySession.stepContinueTitle', { defaultValue: '续看上次视频' })}</span>
                             </span>
                             <span className="rounded-md bg-muted px-1.5 py-0.5 text-metadata font-medium text-secondary tabular-nums">
@@ -284,12 +329,13 @@ export function DailyStudySessionCard({
                     <button
                         type="button"
                         data-testid="daily-session-step-stuck"
+                        aria-current={primaryStep === 'stuck' ? 'step' : undefined}
                         className={stepCardClass('stuck', Boolean(topStuck))}
                         onClick={openStuckPractice}
                     >
                         <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-primary whitespace-nowrap">
-                                <Mic className="h-3.5 w-3.5 text-accent shrink-0" />
+                                <Mic className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
                                 <span>{t('dailySession.stepStuckTitle', { defaultValue: '卡壳句跟读' })}</span>
                             </span>
                             <span className="rounded-md bg-muted px-1.5 py-0.5 text-metadata font-medium text-secondary tabular-nums">
