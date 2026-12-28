@@ -546,6 +546,7 @@ const ShortcutSetting: React.FC = () => {
                 { key: 'volumeDown', title: t('shortcut.items.volumeDown.title'), description: t('shortcut.items.volumeDown.description') },
                 { key: 'repeatSentence', title: t('shortcut.items.repeatSentence.title'), description: t('shortcut.items.repeatSentence.description') },
                 { key: 'repeatSingleSentence', title: t('shortcut.items.repeatSingleSentence.title'), description: t('shortcut.items.repeatSingleSentence.description') },
+                { key: 'slowReplaySentence', title: t('shortcut.items.slowReplaySentence.title'), description: t('shortcut.items.slowReplaySentence.description') },
                 { key: 'autoPause', title: t('shortcut.items.autoPause.title'), description: t('shortcut.items.autoPause.description') },
                 { key: 'nextPlaybackRate', title: t('shortcut.items.nextPlaybackRate.title'), description: t('shortcut.items.nextPlaybackRate.description') },
             ],
@@ -560,6 +561,7 @@ const ShortcutSetting: React.FC = () => {
                 { key: 'toggleChineseDisplay', title: t('shortcut.items.toggleChineseDisplay.title'), description: t('shortcut.items.toggleChineseDisplay.description') },
                 { key: 'toggleBilingualDisplay', title: t('shortcut.items.toggleBilingualDisplay.title'), description: t('shortcut.items.toggleBilingualDisplay.description') },
                 { key: 'toggleWordLevelDisplay', title: t('shortcut.items.toggleWordLevelDisplay.title'), description: t('shortcut.items.toggleWordLevelDisplay.description') },
+                { key: 'peekSubtitle', title: t('shortcut.items.peekSubtitle.title'), description: t('shortcut.items.peekSubtitle.description') },
             ],
         },
         {

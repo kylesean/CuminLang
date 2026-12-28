@@ -34,7 +34,7 @@ describe('PlayerSettingsPopover', () => {
         vi.clearAllMocks();
     });
 
-    it('renders the 3-line quick remote controls and opens popover', () => {
+    it('renders high-frequency remote controls and hides moved global policies', () => {
         render(<PlayerSettingsPopover tone="panel" popoverOffset={8} />);
         const trigger = screen.getByRole('button', { name: /controlBox\.title/i });
         expect(trigger).toBeDefined();
@@ -42,7 +42,36 @@ describe('PlayerSettingsPopover', () => {
         fireEvent.click(trigger);
         expect(screen.queryByTestId('player-setting-sentence-block')).toBeNull();
         expect(screen.getByTestId('player-setting-pause-on-hover')).toBeDefined();
-        expect(screen.getByTestId('player-setting-auto-play-next')).toBeDefined();
+        expect(screen.queryByTestId('player-setting-auto-play-next')).toBeNull();
+        expect(screen.queryByTestId('player-setting-scene-cues')).toBeNull();
+    });
+
+    it('exposes chunk highlight levels and persists changes through runtime settings', async () => {
+        const { default: useSetting } = await import('@/frontend/features/settings/settingsStore');
+        const setSettingSpy = vi.fn().mockResolvedValue(undefined);
+        const prevSetSetting = useSetting.getState().setSetting;
+        useSetting.setState({
+            values: new Map([['player.chunkHighlight', 'subtle']]),
+            setSetting: setSettingSpy,
+        });
+
+        try {
+            render(<PlayerSettingsPopover tone="panel" popoverOffset={8} />);
+            fireEvent.click(screen.getByRole('button', { name: /controlBox\.title/i }));
+
+            for (const key of [
+                'controlBox.chunkHighlightOff',
+                'controlBox.chunkHighlightSubtle',
+                'controlBox.chunkHighlightActive',
+            ]) {
+                expect(screen.getByText(key)).toBeDefined();
+            }
+
+            fireEvent.click(screen.getByRole('radio', { name: 'controlBox.chunkHighlightActive' }));
+            expect(setSettingSpy).toHaveBeenCalledWith('player.chunkHighlight', 'active');
+        } finally {
+            useSetting.setState({ setSetting: prevSetSetting });
+        }
     });
 
     it('exposes all four vocabulary guidance levels including intensive', () => {
@@ -92,14 +121,14 @@ describe('PlayerSettingsPopover', () => {
         expect(usePlayerUi.getState().subtitleContext).toBe('sentence');
     });
 
-    it('navigates to full settings when clicking bottom entry', () => {
+    it('navigates to learning settings when clicking bottom entry', () => {
         render(<PlayerSettingsPopover tone="panel" popoverOffset={8} />);
         const trigger = screen.getByRole('button', { name: /controlBox\.title/i });
         fireEvent.click(trigger);
 
-        const allSettingsBtn = screen.getByRole('button', { name: /外观与界面设置/i });
+        const allSettingsBtn = screen.getByRole('button', { name: /更多学习与播放设置/i });
         fireEvent.click(allSettingsBtn);
-        expect(mockNavigate).toHaveBeenCalledWith('/settings/appearance');
+        expect(mockNavigate).toHaveBeenCalledWith('/settings/learning');
     });
 
     it('renders podcast mode switch', () => {
@@ -137,10 +166,11 @@ describe('PlayerSettingsPopover', () => {
 
         expect(screen.getByTestId('player-subtitle-track-section')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /subtitleOrigin\.regenerate/i })).toBeInTheDocument();
+        expect(screen.queryByTestId('player-setting-auto-refine-subtitle')).toBeNull();
         usePlaybackSession.getState().clear();
     });
 
-    it('全屏 overlay 控制条宿主下隐藏重复播客开关与不生效的场景路标开关', () => {
+    it('全屏 overlay 控制条宿主下隐藏重复播客开关', () => {
         render(<PlayerSettingsPopover tone="overlay" popoverOffset={44} />);
         fireEvent.click(screen.getByRole('button', { name: /controlBox\.title/i }));
 

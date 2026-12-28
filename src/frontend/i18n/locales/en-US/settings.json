@@ -32,6 +32,7 @@
     "sections": {
         "shortcut": "Shortcuts",
         "appearance": "Appearance",
+        "learning": "Learning & Playback",
         "resources": "Services & Resources",
         "storage": "Storage",
         "proxy": "Network Proxy",
@@ -83,6 +84,66 @@
             "interface": "Interface & Text",
             "interfaceDesc": "Language, text size, and script panel position"
         }
+    },
+    "learning": {
+        "title": "Learning & Playback",
+        "description": "Subtitle experience, listening drills, pronunciation coaching, and daily goals",
+        "sections": {
+            "playback": "Subtitles & Playback",
+            "playbackDesc": "Subtitle cues, lookup behavior, and playback continuity",
+            "training": "Listening Drills & Pronunciation",
+            "trainingDesc": "Slow replay, pronunciation coaching depth, and listening drill defaults",
+            "recap": "End-of-Video Recap & Daily Goal",
+            "recapDesc": "Post-video recap behavior and daily study duration target"
+        },
+        "autoPlayNextTitle": "Auto-play next video",
+        "autoPlayNextDescription": "Automatically play the next video in folder mode when the current one ends",
+        "pauseOnWordHoverTitle": "Pause on word hover",
+        "pauseOnWordHoverDescription": "Pause playback when hovering over a subtitle word; Alt-hover or click still pauses when off",
+        "vocabularyGuidanceTitle": "Vocabulary guidance",
+        "vocabularyGuidanceDescription": "Controls in-text vocabulary marks and per-sentence contextual suggestion density",
+        "vocabularyGuidanceOff": "Off",
+        "vocabularyGuidanceCalm": "Calm",
+        "vocabularyGuidanceCoach": "Coach",
+        "vocabularyGuidanceIntensive": "Intensive",
+        "adaptiveChineseTitle": "Adaptive Chinese dimming",
+        "adaptiveChineseDescription": "Dims Chinese subtitles on easier lines (hover to reveal); turn off to always show full Chinese",
+        "chunkHighlightTitle": "Chunk highlighting",
+        "chunkHighlightDescription": "Highlights natural phrases and collocations in English subtitles for chunk-based reading",
+        "chunkHighlightOff": "Off",
+        "chunkHighlightSubtle": "Subtle",
+        "chunkHighlightActive": "Active",
+        "sceneCuesTitle": "Speaker & scene cues",
+        "sceneCuesDescription": "Shows speaker change hints above subtitles and scene/topic dividers in the transcript",
+        "autoRefineWithLocalAsrTitle": "Auto-refine subtitles in background",
+        "autoRefineWithLocalAsrDescription": "Quietly generates aligned local ASR subtitles when playing videos with external captions",
+        "slowReplayRateTitle": "Slow-replay speed",
+        "slowReplayRateDescription": "Target playback rate when triggering slow replay for the current sentence",
+        "coachLevelTitle": "Pronunciation coach level",
+        "coachLevelDescription": "Basic scores word accuracy; Phoneme coach pinpoints weak or mispronounced IPA phonemes",
+        "coachLevelBasic": "Basic",
+        "coachLevelPhoneme": "Phoneme",
+        "connectedSpeechHintsTitle": "Connected speech hints",
+        "connectedSpeechHintsDescription": "Highlights linking, reduction, and elision patterns during shadowing practice",
+        "shadowingRatioTitle": "Shadowing pause ratio",
+        "shadowingRatioDescription": "Pause duration after each line = sentence length × {{ratio}}, synced with player training controls",
+        "repeatTimesTitle": "Sentence repeat count",
+        "repeatTimesDescription": "Number of consecutive plays per sentence in repeat training mode",
+        "repeatTimesOption": "{{count}}×",
+        "skipGapTitle": "Skip gaps between sentences",
+        "skipGapDescription": "Jump straight to the next sentence start after each line ends",
+        "rewindOnResumeTitle": "Rewind to sentence start on resume",
+        "rewindOnResumeDescription": "Restart the current sentence from the beginning when resuming playback",
+        "phonemeGopHint": "Phoneme coaching requires the offline Wav2Vec2 GOP model (~230 MB); falls back to basic word scoring when not installed.",
+        "openResourcesAction": "Models",
+        "endRecapModeTitle": "End-of-video recap",
+        "endRecapModeDescription": "How to present your session recap of words and sentences when a video finishes",
+        "endRecapModeBanner": "Banner",
+        "endRecapModeAuto": "Auto open",
+        "endRecapModeOff": "Off",
+        "dailyGoalMinutesTitle": "Daily study goal",
+        "dailyGoalMinutesDescription": "Drives the daily progress ring and study streak cadence on Home",
+        "dailyGoalMinutesOption": "{{minutes}} min"
     },
     "proxy": {
         "title": "Network Proxy",
@@ -290,6 +351,14 @@
             "seekForward": {
                 "title": "Seek Forward",
                 "description": "Jump forward by a fixed duration (default 5s)."
+            },
+            "peekSubtitle": {
+                "title": "Hold to Peek Subtitles",
+                "description": "Hold while blind-listening or dictating to temporarily reveal the current line."
+            },
+            "slowReplaySentence": {
+                "title": "Slow-Replay Current Line",
+                "description": "Replay the current sentence immediately at your slow-replay speed."
             }
         },
         "rerecord": "Record again",

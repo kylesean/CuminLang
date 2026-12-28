@@ -22,6 +22,8 @@ export const SettingKeyObj = {
     'shortcut.volumeDown': '[',
     'shortcut.seekBackward': 'j',
     'shortcut.seekForward': 'k',
+    'shortcut.peekSubtitle': '\\',
+    'shortcut.slowReplaySentence': 'q',
     'userSelect.playbackRateStack':'',
     'apiKeys.openAi.providerKeys': '',
     'transcription.engine': 'whisper-cpp',
@@ -48,6 +50,12 @@ export const SettingKeyObj = {
     'player.vocabularyGuidance': 'calm',
     'player.adaptiveChinese': 'true',
     'player.sceneCues': 'false',
+    'player.chunkHighlight': 'subtle',
+    'player.slowReplayRate': '0.8',
+    'pronunciation.coachLevel': 'phoneme',
+    'pronunciation.connectedSpeechHints': 'true',
+    'learning.endRecapMode': 'banner',
+    'learning.dailyGoalMinutes': '10',
     /**
      * 离线朗读音色标识（见 SHERPA_TTS_VOICES）。
      * 默认取高拟真 Kokoro 美音女声（Bella），自然度与呼吸感远超早期 Piper；

@@ -32,6 +32,7 @@ export const SETTINGS_SIDEBAR_TESTID = 'settings-sidebar';
 export const SETTINGS_NAV_TESTIDS = {
     shortcut: 'settings-nav-shortcut',
     appearance: 'settings-nav-appearance',
+    learning: 'settings-nav-learning',
     resources: 'settings-nav-resources',
     storage: 'settings-nav-storage',
     proxy: 'settings-nav-proxy',

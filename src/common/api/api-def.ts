@@ -87,7 +87,10 @@ import type {
     ContentCompassStatsParams,
     ContentCompassStatsVO,
     ContentCompassVO,
+    VideoComprehensionBadgeVO,
+    VideoComprehensionBatchParams,
 } from '@/common/types/contentCompass';
+import type { DailySessionPlanVO } from '@/common/contracts/daily-session-plan';
 import type {
     LearningDataExportResultVO,
     LearningDataImportResultVO,
@@ -119,6 +122,7 @@ import type {
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
 import type { TranscriptionEngine } from '@/common/contracts/transcription-engine';
 import type { ShortcutSettingDetailVO, ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
+import type { LearningSettingDetailVO, LearningSettingSaveVO } from '@/common/types/vo/learning-setting-vo';
 import type {
     ProxyConnectivityTestResult,
     ProxySettingDetailVO,
@@ -465,6 +469,8 @@ interface SettingsDef {
     'settings/shortcuts/save': { params: ShortcutSettingSaveVO, return: void };
     'settings/appearance/detail': { params: void, return: AppearanceSettingVO };
     'settings/appearance/save': { params: AppearanceSettingVO, return: void };
+    'settings/learning/detail': { params: void, return: LearningSettingDetailVO };
+    'settings/learning/save': { params: LearningSettingSaveVO, return: void };
     'settings/storage/detail': { params: void, return: StorageSettingVO };
     'settings/storage/save': { params: StorageSettingVO, return: void };
     'settings/proxy/detail': { params: void, return: ProxySettingDetailVO };
@@ -677,6 +683,11 @@ interface LearningDataDef {
         params: LearningMetricsParams,
         return: LearningMetricsVO
     };
+    /** 首页每日学习主线聚合视图（纯 SQLite，零磁盘扫描）。 */
+    'learning-data/daily-session-plan': {
+        params: void,
+        return: DailySessionPlanVO
+    };
 }
 
 interface ContentCompassDef {
@@ -699,6 +710,11 @@ interface ContentCompassDef {
     'content-compass/attribution': {
         params: { days?: number },
         return: AttributionVO
+    };
+    /** 批量异步估算视频前置 i+1 可理解度徽标（单批最多 24 个）。 */
+    'content-compass/video-comprehension': {
+        params: VideoComprehensionBatchParams,
+        return: Record<string, VideoComprehensionBadgeVO>
     };
 }
 
@@ -866,6 +882,7 @@ export const API_ROUTE_KEYS = [
     'content-compass/list',
     'content-compass/stats',
     'content-compass/attribution',
+    'content-compass/video-comprehension',
     'context-studio/export-reader-markdown',
     'context-studio/get-word-contexts',
     'context-studio/list-reader-documents',
@@ -892,6 +909,7 @@ export const API_ROUTE_KEYS = [
     'dictionary/set-enabled',
     'dp-task/cancel',
     'dp-task/detail',
+    'learning-data/daily-session-plan',
     'learning-data/export',
     'learning-data/import',
     'learning-data/memory-map',
@@ -938,6 +956,8 @@ export const API_ROUTE_KEYS = [
     'settings/appearance/save',
     'settings/engine-selection/detail',
     'settings/engine-selection/save',
+    'settings/learning/detail',
+    'settings/learning/save',
     'settings/mobile-access/detail',
     'settings/mobile-access/regenerate-token',
     'settings/mobile-access/save',

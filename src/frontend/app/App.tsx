@@ -51,6 +51,7 @@ const ShortcutSetting = lazy(() => import('@/frontend/features/settings/Shortcut
 const StorageSetting = lazy(() => import('@/frontend/features/settings/StorageSetting'));
 const AboutSetting = lazy(() => import('@/frontend/features/settings/AboutSetting'));
 const AppearanceSetting = lazy(() => import('@/frontend/features/settings/AppearanceSetting'));
+const LearningPlaybackSetting = lazy(() => import('@/frontend/features/settings/LearningPlaybackSetting'));
 const ProxySetting = lazy(() => import('@/frontend/features/settings/ProxySetting'));
 const MobileAccessSetting = lazy(() => import('@/frontend/features/settings/MobileAccessSetting'));
 const YoutubeImportSetting = lazy(() => import('@/frontend/features/settings/YoutubeImportSetting'));
@@ -364,6 +365,10 @@ export const App = () => {
                                         <Route
                                             path="appearance"
                                             element={<Eb key="appearance"><AppearanceSetting /></Eb>}
+                                        />
+                                        <Route
+                                            path="learning"
+                                            element={<Eb key="learning"><LearningPlaybackSetting /></Eb>}
                                         />
                                         <Route
                                             path="proxy"

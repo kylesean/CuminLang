@@ -5,6 +5,7 @@ import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selectio
 import type { ServiceCredentialSettingSaveVO } from '@/common/types/vo/service-credentials-setting-vo';
 import type { TranscriptionEngine } from '@/common/contracts/transcription-engine';
 import type { ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
+import type { LearningSettingSaveVO } from '@/common/types/vo/learning-setting-vo';
 import type { MobileAccessSettingSaveVO } from '@/common/contracts/mobile-access-setting-vo';
 import { backendClient } from '@/frontend/infrastructure/electron/backendClient';
 import type { SWRConfiguration } from 'swr';
@@ -91,6 +92,21 @@ export const settingsApi = {
      * @returns 保存完成后结束。
      */
     saveAppearance: (settings: AppearanceSettingVO) => backendClient.call('settings/appearance/save', settings),
+
+    /**
+     * 查询学习与播放设置。
+     *
+     * @returns 当前学习与播放设置。
+     */
+    getLearning: () => backendClient.call('settings/learning/detail'),
+
+    /**
+     * 保存学习与播放设置。
+     *
+     * @param settings 待保存的学习与播放设置。
+     * @returns 保存完成后结束。
+     */
+    saveLearning: (settings: LearningSettingSaveVO) => backendClient.call('settings/learning/save', settings),
 
     /**
      * 查询应用版本。

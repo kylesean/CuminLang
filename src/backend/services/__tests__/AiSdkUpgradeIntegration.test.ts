@@ -128,6 +128,8 @@ const runTests = (): void => {
                     saveShortcutSettings: vi.fn(),
                     getAppearanceSettingDetail: vi.fn(),
                     saveAppearanceSettings: vi.fn(),
+                    getLearningDetail: vi.fn(),
+                    saveLearning: vi.fn(),
                     getStorageSettingDetail: vi.fn(),
                     saveStorageSettings: vi.fn(),
                     getProxySettingDetail: vi.fn(),

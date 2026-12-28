@@ -51,6 +51,10 @@ export interface ShortcutSettingDetailVO {
     seekBackward: string;
     /** 快进快捷键。 */
     seekForward: string;
+    /** 按住偷看字幕快捷键。 */
+    peekSubtitle: string;
+    /** 慢速回弹当前句快捷键。 */
+    slowReplaySentence: string;
 }
 
 /**

@@ -3,6 +3,7 @@ import registerRoute from '@/backend/controllers/ipc/registerRoute';
 import {
     appearanceSettingSchema,
     engineSelectionSaveSchema,
+    learningSettingSaveSchema,
     mobileAccessSettingSaveSchema,
     proxySettingSaveSchema,
     runtimeSettingSaveSchema,
@@ -28,6 +29,7 @@ import type {
 } from '@/common/types/vo/service-credentials-setting-vo';
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
 import type { ShortcutSettingDetailVO, ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
+import type { LearningSettingDetailVO, LearningSettingSaveVO } from '@/common/types/vo/learning-setting-vo';
 import type {
     ProxyConnectivityTestResult,
     ProxySettingDetailVO,
@@ -187,6 +189,20 @@ export default class SettingsController implements Controller {
     }
 
     /**
+     * 获取学习与播放设置详情。
+     */
+    public async getLearningDetail(): Promise<LearningSettingDetailVO> {
+        return this.settingService.getLearningDetail();
+    }
+
+    /**
+     * 保存学习与播放设置。
+     */
+    public async saveLearning(settings: LearningSettingSaveVO): Promise<void> {
+        await this.settingService.saveLearning(settings);
+    }
+
+    /**
      * 获取存储设置详情。
      */
     public async getStorageSettingDetail(): Promise<StorageSettingVO> {
@@ -287,6 +303,11 @@ export default class SettingsController implements Controller {
         registerRoute('settings/appearance/detail', () => this.getAppearanceSettingDetail());
         registerRoute('settings/appearance/save', (p) => this.saveAppearanceSettings(p), {
             schema: appearanceSettingSchema,
+            broadcastError: false,
+        });
+        registerRoute('settings/learning/detail', () => this.getLearningDetail());
+        registerRoute('settings/learning/save', (p) => this.saveLearning(p), {
+            schema: learningSettingSaveSchema,
             broadcastError: false,
         });
         registerRoute('settings/storage/detail', () => this.getStorageSettingDetail());

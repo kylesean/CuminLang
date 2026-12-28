@@ -9,6 +9,7 @@ import {
     Info,
     Palette,
     Settings,
+    SlidersHorizontal,
     Smartphone,
     SquarePlay,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import { SETTINGS_NAV_TESTIDS, SETTINGS_SIDEBAR_TESTID } from '@/common/constant
 /** 设置页面各分区键名联合类型。 */
 export type SettingType =
     | 'appearance'
+    | 'learning'
     | 'shortcut'
     | 'resources'
     | 'import'
@@ -62,6 +64,7 @@ const SETTING_GROUPS: SettingNavGroup[] = [
         defaultTitle: '常用偏好',
         items: [
             { key: 'appearance', icon: Palette, labelKey: 'sections.appearance' },
+            { key: 'learning', icon: SlidersHorizontal, labelKey: 'sections.learning' },
             { key: 'shortcut', icon: Command, labelKey: 'sections.shortcut' },
         ],
     },

@@ -32,6 +32,7 @@
     "sections": {
         "shortcut": "快捷键",
         "appearance": "外观",
+        "learning": "学习与播放",
         "resources": "服务与资源",
         "storage": "存储",
         "proxy": "网络代理",
@@ -83,6 +84,66 @@
             "interface": "界面与文字",
             "interfaceDesc": "语言、字号与剧本面板位置"
         }
+    },
+    "learning": {
+        "title": "学习与播放",
+        "description": "字幕体验、听觉训练、发音私教与每日学习节奏",
+        "sections": {
+            "playback": "字幕与播放体验",
+            "playbackDesc": "字幕辅助标注、查词交互与播放连贯策略",
+            "training": "听觉训练与发音私教",
+            "trainingDesc": "慢速回弹、发音纠错深度与精听训练默认参数",
+            "recap": "片尾战报与每日主线",
+            "recapDesc": "看完后的复盘节奏与每日学习时长目标"
+        },
+        "autoPlayNextTitle": "自动连播下一集",
+        "autoPlayNextDescription": "文件夹播放模式下，当前视频结束后自动播放下一个视频",
+        "pauseOnWordHoverTitle": "悬停查词自动暂停",
+        "pauseOnWordHoverDescription": "鼠标移到字幕单词上时自动暂停视频；关闭时按住 Alt 或点击仍会暂停",
+        "vocabularyGuidanceTitle": "生词引导强度",
+        "vocabularyGuidanceDescription": "控制正文词汇标注与每句最多 1 条的语境推荐密度",
+        "vocabularyGuidanceOff": "关闭",
+        "vocabularyGuidanceCalm": "安静",
+        "vocabularyGuidanceCoach": "教练",
+        "vocabularyGuidanceIntensive": "强化",
+        "adaptiveChineseTitle": "自适应中文弱化",
+        "adaptiveChineseDescription": "句子理解度高时弱化中文译文，悬停可临时查看；关闭后始终完整显示",
+        "chunkHighlightTitle": "语块高亮强度",
+        "chunkHighlightDescription": "在英文字幕中标出高频词组与地道搭配，帮助按意群吸收",
+        "chunkHighlightOff": "关闭",
+        "chunkHighlightSubtle": "柔和",
+        "chunkHighlightActive": "醒目",
+        "sceneCuesTitle": "换人与场景路标",
+        "sceneCuesDescription": "在主字幕上方提示换人说话，并在右侧文稿标记场景与话题分割线",
+        "autoRefineWithLocalAsrTitle": "后台自动精修字幕",
+        "autoRefineWithLocalAsrDescription": "播放仅有外部字幕的视频时，若本地识别模型就绪则静默生成对齐字幕",
+        "slowReplayRateTitle": "慢速回弹倍速",
+        "slowReplayRateDescription": "按下慢速回弹快捷键时重听当前句的目标语速",
+        "coachLevelTitle": "发音私教深度",
+        "coachLevelDescription": "基础模式仅评词级准确度；音素私教额外定位偏弱或错读的 IPA 音素",
+        "coachLevelBasic": "基础",
+        "coachLevelPhoneme": "音素私教",
+        "connectedSpeechHintsTitle": "连读与弱读提示",
+        "connectedSpeechHintsDescription": "跟读练习时提示原声中的连读、弱读与吞音现象",
+        "shadowingRatioTitle": "影子跟读留白倍率",
+        "shadowingRatioDescription": "句末暂停留白时长 = 原句时长 × {{ratio}}，与播放页训练参数实时同步",
+        "repeatTimesTitle": "每句重复遍数",
+        "repeatTimesDescription": "开启每句重复训练模式时，每句连续播放的次数",
+        "repeatTimesOption": "{{count}} 遍",
+        "skipGapTitle": "跳过句间空隙",
+        "skipGapDescription": "句末结束后立即跳到下一句开头，提升精听密度",
+        "rewindOnResumeTitle": "暂停后回退句首",
+        "rewindOnResumeDescription": "暂停后恢复播放时自动回到当前句开头重新听",
+        "phonemeGopHint": "音素私教需先安装离线 Wav2Vec2 音素 GOP 模型（约 230 MB）；未安装时自动回退为基础词级评分。",
+        "openResourcesAction": "管理模型",
+        "endRecapModeTitle": "片尾学习战报",
+        "endRecapModeDescription": "视频播放结束时如何展示本次遇见的生词与金句复盘",
+        "endRecapModeBanner": "轻提示条",
+        "endRecapModeAuto": "自动展开",
+        "endRecapModeOff": "关闭",
+        "dailyGoalMinutesTitle": "每日主线目标",
+        "dailyGoalMinutesDescription": "用于驱动首页每日进度环与连续学习节律",
+        "dailyGoalMinutesOption": "{{minutes}} 分钟"
     },
     "proxy": {
         "title": "网络代理",
@@ -290,6 +351,14 @@
             "seekForward": {
                 "title": "前进快进",
                 "description": "前进跳过固定时长（默认 5 秒）"
+            },
+            "peekSubtitle": {
+                "title": "按住偷看字幕",
+                "description": "盲听或听写遮罩下按住临时查看当前句，松开自动隐藏"
+            },
+            "slowReplaySentence": {
+                "title": "慢速回弹当前句",
+                "description": "以设定的慢速倍速立即重听当前句子"
             }
         },
         "rerecord": "重新录制",

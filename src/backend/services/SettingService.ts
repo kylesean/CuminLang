@@ -30,6 +30,7 @@ import {
 import type { StorageSettingVO } from '@/common/contracts/storage-setting-vo';
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
 import type { ShortcutSettingDetailVO, ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
+import type { LearningSettingDetailVO, LearningSettingSaveVO } from '@/common/types/vo/learning-setting-vo';
 import type { ProxySettingDetailVO, ProxySettingSaveVO } from '@/common/contracts/proxy-setting-vo';
 import { validateCustomProxyUrl } from '@/common/utils/proxy-url';
 import {
@@ -41,6 +42,11 @@ import { readSystemProxy } from '@/backend/infrastructure/system/proxy/readSyste
 import { AI_API_FORMATS } from '@/common/utils/cloud-ai-api-format';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import {
+    CHUNK_HIGHLIGHT_MODES,
+    DAILY_GOAL_MINUTES_OPTIONS,
+    END_RECAP_MODES,
+    PRONUNCIATION_COACH_LEVELS,
+    SLOW_REPLAY_RATES,
     isRuntimeSettingKey,
     runtimeSettingKeys,
     type RuntimeSettingSaveRequest,
@@ -86,6 +92,8 @@ export default interface SettingService {
     saveShortcutSettings(settings: ShortcutSettingSaveVO): Promise<void>;
     getAppearanceSettingDetail(): Promise<AppearanceSettingVO>;
     saveAppearanceSettings(settings: AppearanceSettingVO): Promise<void>;
+    getLearningDetail(): Promise<LearningSettingDetailVO>;
+    saveLearning(settings: LearningSettingSaveVO): Promise<void>;
     getStorageSettingDetail(): Promise<StorageSettingVO>;
     saveStorageSettings(settings: StorageSettingVO): Promise<void>;
     getProxySettingDetail(): Promise<ProxySettingDetailVO>;
@@ -268,7 +276,26 @@ export class SettingServiceImpl implements SettingService {
             VOCABULARY_GUIDANCE_LEVELS,
             'player.vocabularyGuidance',
         );
+        this.warnInvalidEnum(values['player.adaptiveChinese'], ['true', 'false'] as const, 'player.adaptiveChinese');
         this.warnInvalidEnum(values['player.sceneCues'], ['true', 'false'] as const, 'player.sceneCues');
+        this.warnInvalidEnum(values['player.chunkHighlight'], CHUNK_HIGHLIGHT_MODES, 'player.chunkHighlight');
+        this.warnInvalidEnum(values['player.slowReplayRate'], SLOW_REPLAY_RATES, 'player.slowReplayRate');
+        this.warnInvalidEnum(
+            values['pronunciation.coachLevel'],
+            PRONUNCIATION_COACH_LEVELS,
+            'pronunciation.coachLevel',
+        );
+        this.warnInvalidEnum(
+            values['pronunciation.connectedSpeechHints'],
+            ['true', 'false'] as const,
+            'pronunciation.connectedSpeechHints',
+        );
+        this.warnInvalidEnum(values['learning.endRecapMode'], END_RECAP_MODES, 'learning.endRecapMode');
+        this.warnInvalidEnum(
+            values['learning.dailyGoalMinutes'],
+            DAILY_GOAL_MINUTES_OPTIONS,
+            'learning.dailyGoalMinutes',
+        );
         this.warnInvalidEnum(
             values['subtitle.autoRefineWithLocalAsr'],
             ['true', 'false'] as const,
@@ -310,11 +337,27 @@ export class SettingServiceImpl implements SettingService {
             case 'player.pauseOnWordHover':
             case 'player.adaptiveChinese':
             case 'player.sceneCues':
+            case 'pronunciation.connectedSpeechHints':
             case 'subtitle.autoRefineWithLocalAsr':
                 value = this.requireBooleanString(value, request.key) ? 'true' : 'false';
                 break;
             case 'player.vocabularyGuidance':
                 value = this.requireEnumValue(value, VOCABULARY_GUIDANCE_LEVELS, request.key);
+                break;
+            case 'player.chunkHighlight':
+                value = this.requireEnumValue(value, CHUNK_HIGHLIGHT_MODES, request.key);
+                break;
+            case 'player.slowReplayRate':
+                value = this.requireEnumValue(value, SLOW_REPLAY_RATES, request.key);
+                break;
+            case 'pronunciation.coachLevel':
+                value = this.requireEnumValue(value, PRONUNCIATION_COACH_LEVELS, request.key);
+                break;
+            case 'learning.endRecapMode':
+                value = this.requireEnumValue(value, END_RECAP_MODES, request.key);
+                break;
+            case 'learning.dailyGoalMinutes':
+                value = this.requireEnumValue(value, DAILY_GOAL_MINUTES_OPTIONS, request.key);
                 break;
             case 'providers.embedding':
                 value = this.requireEnumValue(value, EMBEDDING_ENGINES, request.key);
@@ -693,6 +736,8 @@ export class SettingServiceImpl implements SettingService {
             volumeDown: this.getValue('shortcut.volumeDown'),
             seekBackward: this.getValue('shortcut.seekBackward'),
             seekForward: this.getValue('shortcut.seekForward'),
+            peekSubtitle: this.getValue('shortcut.peekSubtitle'),
+            slowReplaySentence: this.getValue('shortcut.slowReplaySentence'),
         };
     }
 
@@ -731,6 +776,120 @@ export class SettingServiceImpl implements SettingService {
         await this.setValue('shortcut.volumeDown', settings.volumeDown);
         await this.setValue('shortcut.seekBackward', settings.seekBackward);
         await this.setValue('shortcut.seekForward', settings.seekForward);
+        await this.setValue('shortcut.peekSubtitle', settings.peekSubtitle);
+        await this.setValue('shortcut.slowReplaySentence', settings.slowReplaySentence);
+    }
+
+    /**
+     * 查询学习与播放设置详情，严格校验存储值。
+     */
+    public async getLearningDetail(): Promise<LearningSettingDetailVO> {
+        return {
+            autoPlayNext: this.requireBooleanString(this.getValue('player.autoPlayNext'), 'player.autoPlayNext'),
+            pauseOnWordHover: this.requireBooleanString(
+                this.getValue('player.pauseOnWordHover'),
+                'player.pauseOnWordHover',
+            ),
+            vocabularyGuidance: this.requireEnumValue(
+                this.getValue('player.vocabularyGuidance'),
+                VOCABULARY_GUIDANCE_LEVELS,
+                'player.vocabularyGuidance',
+            ),
+            adaptiveChinese: this.requireBooleanString(
+                this.getValue('player.adaptiveChinese'),
+                'player.adaptiveChinese',
+            ),
+            sceneCues: this.requireBooleanString(this.getValue('player.sceneCues'), 'player.sceneCues'),
+            autoRefineWithLocalAsr: this.requireBooleanString(
+                this.getValue('subtitle.autoRefineWithLocalAsr'),
+                'subtitle.autoRefineWithLocalAsr',
+            ),
+            chunkHighlight: this.requireEnumValue(
+                this.getValue('player.chunkHighlight'),
+                CHUNK_HIGHLIGHT_MODES,
+                'player.chunkHighlight',
+            ),
+            slowReplayRate: this.requireEnumValue(
+                this.getValue('player.slowReplayRate'),
+                SLOW_REPLAY_RATES,
+                'player.slowReplayRate',
+            ),
+            coachLevel: this.requireEnumValue(
+                this.getValue('pronunciation.coachLevel'),
+                PRONUNCIATION_COACH_LEVELS,
+                'pronunciation.coachLevel',
+            ),
+            connectedSpeechHints: this.requireBooleanString(
+                this.getValue('pronunciation.connectedSpeechHints'),
+                'pronunciation.connectedSpeechHints',
+            ),
+            endRecapMode: this.requireEnumValue(
+                this.getValue('learning.endRecapMode'),
+                END_RECAP_MODES,
+                'learning.endRecapMode',
+            ),
+            dailyGoalMinutes: this.requireEnumValue(
+                this.getValue('learning.dailyGoalMinutes'),
+                DAILY_GOAL_MINUTES_OPTIONS,
+                'learning.dailyGoalMinutes',
+            ),
+        };
+    }
+
+    /**
+     * 保存学习与播放设置；先整体校验枚举再落盘，避免部分写入。
+     */
+    public async saveLearning(settings: LearningSettingSaveVO): Promise<void> {
+        const vocabularyGuidance = this.requireEnumValue(
+            settings.vocabularyGuidance,
+            VOCABULARY_GUIDANCE_LEVELS,
+            'player.vocabularyGuidance',
+        );
+        const chunkHighlight = this.requireEnumValue(
+            settings.chunkHighlight,
+            CHUNK_HIGHLIGHT_MODES,
+            'player.chunkHighlight',
+        );
+        const slowReplayRate = this.requireEnumValue(
+            settings.slowReplayRate,
+            SLOW_REPLAY_RATES,
+            'player.slowReplayRate',
+        );
+        const coachLevel = this.requireEnumValue(
+            settings.coachLevel,
+            PRONUNCIATION_COACH_LEVELS,
+            'pronunciation.coachLevel',
+        );
+        const endRecapMode = this.requireEnumValue(
+            settings.endRecapMode,
+            END_RECAP_MODES,
+            'learning.endRecapMode',
+        );
+        const dailyGoalMinutes = this.requireEnumValue(
+            settings.dailyGoalMinutes,
+            DAILY_GOAL_MINUTES_OPTIONS,
+            'learning.dailyGoalMinutes',
+        );
+        this.logger.info('update learning settings', {
+            vocabularyGuidance,
+            chunkHighlight,
+            slowReplayRate,
+            coachLevel,
+            endRecapMode,
+            dailyGoalMinutes,
+        });
+        await this.setValue('player.autoPlayNext', settings.autoPlayNext ? 'true' : 'false');
+        await this.setValue('player.pauseOnWordHover', settings.pauseOnWordHover ? 'true' : 'false');
+        await this.setValue('player.vocabularyGuidance', vocabularyGuidance);
+        await this.setValue('player.adaptiveChinese', settings.adaptiveChinese ? 'true' : 'false');
+        await this.setValue('player.sceneCues', settings.sceneCues ? 'true' : 'false');
+        await this.setValue('subtitle.autoRefineWithLocalAsr', settings.autoRefineWithLocalAsr ? 'true' : 'false');
+        await this.setValue('player.chunkHighlight', chunkHighlight);
+        await this.setValue('player.slowReplayRate', slowReplayRate);
+        await this.setValue('pronunciation.coachLevel', coachLevel);
+        await this.setValue('pronunciation.connectedSpeechHints', settings.connectedSpeechHints ? 'true' : 'false');
+        await this.setValue('learning.endRecapMode', endRecapMode);
+        await this.setValue('learning.dailyGoalMinutes', dailyGoalMinutes);
     }
 
     /**

@@ -1,3 +1,5 @@
+import type { VideoComprehensionBadgeVO } from '@/common/types/contentCompass';
+
 /**
  * YouTube 导入设置详情。
  */
@@ -41,4 +43,6 @@ export interface YoutubeImportTaskResult {
     fileName: string;
     /** 已挂载的英语字幕文件名；视频无字幕时为 null。 */
     attachedSrtFileName: string | null;
+    /** 导入完成时 30 句抽样估算的前置 i+1 可理解度预览；无字幕或估算失败时省略。 */
+    comprehensionPreview?: VideoComprehensionBadgeVO;
 }

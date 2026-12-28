@@ -65,6 +65,7 @@ describe('SettingLayout', () => {
             .map((el) => el.getAttribute('data-testid'));
         expect(navIds).toEqual([
             SETTINGS_NAV_TESTIDS.appearance,
+            SETTINGS_NAV_TESTIDS.learning,
             SETTINGS_NAV_TESTIDS.shortcut,
             SETTINGS_NAV_TESTIDS.resources,
             SETTINGS_NAV_TESTIDS.import,

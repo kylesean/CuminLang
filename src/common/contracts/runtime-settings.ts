@@ -1,5 +1,25 @@
 import type { SettingKey } from '@/common/types/store_schema';
 
+/** 字幕语块高亮强度枚举。 */
+export const CHUNK_HIGHLIGHT_MODES = ['off', 'subtle', 'active'] as const;
+export type ChunkHighlightMode = (typeof CHUNK_HIGHLIGHT_MODES)[number];
+
+/** 慢速回弹当前句的目标倍速枚举。 */
+export const SLOW_REPLAY_RATES = ['0.7', '0.75', '0.8', '0.85'] as const;
+export type SlowReplayRate = (typeof SLOW_REPLAY_RATES)[number];
+
+/** 跟读发音私教反馈级别枚举。 */
+export const PRONUNCIATION_COACH_LEVELS = ['basic', 'phoneme'] as const;
+export type PronunciationCoachLevel = (typeof PRONUNCIATION_COACH_LEVELS)[number];
+
+/** 片尾学习战报触发方式枚举。 */
+export const END_RECAP_MODES = ['banner', 'auto', 'off'] as const;
+export type EndRecapMode = (typeof END_RECAP_MODES)[number];
+
+/** 每日学习目标时长（分钟）枚举。 */
+export const DAILY_GOAL_MINUTES_OPTIONS = ['5', '10', '15', '20'] as const;
+export type DailyGoalMinutes = (typeof DAILY_GOAL_MINUTES_OPTIONS)[number];
+
 /**
  * 渲染进程运行时确实需要读取的非敏感设置键。
  */
@@ -27,11 +47,15 @@ export const runtimeSettingKeys = [
     'shortcut.volumeDown',
     'shortcut.seekBackward',
     'shortcut.seekForward',
+    'shortcut.peekSubtitle',
+    'shortcut.slowReplaySentence',
     'userSelect.playbackRateStack',
     'providers.subtitleTranslation',
     'providers.dictionary',
     'providers.embedding',
     'learning.activePromptPresetId',
+    'learning.endRecapMode',
+    'learning.dailyGoalMinutes',
     'appearance.theme',
     'appearance.themeFamily',
     'appearance.fontSize',
@@ -42,6 +66,10 @@ export const runtimeSettingKeys = [
     'player.vocabularyGuidance',
     'player.adaptiveChinese',
     'player.sceneCues',
+    'player.chunkHighlight',
+    'player.slowReplayRate',
+    'pronunciation.coachLevel',
+    'pronunciation.connectedSpeechHints',
     'subtitle.autoRefineWithLocalAsr',
 ] as const satisfies readonly SettingKey[];
 
@@ -62,6 +90,12 @@ export type RuntimeWritableSettingKey =
     | 'player.vocabularyGuidance'
     | 'player.adaptiveChinese'
     | 'player.sceneCues'
+    | 'player.chunkHighlight'
+    | 'player.slowReplayRate'
+    | 'pronunciation.coachLevel'
+    | 'pronunciation.connectedSpeechHints'
+    | 'learning.endRecapMode'
+    | 'learning.dailyGoalMinutes'
     | 'subtitle.autoRefineWithLocalAsr'
     | 'userSelect.playbackRateStack'
     | 'providers.embedding'

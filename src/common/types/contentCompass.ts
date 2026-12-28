@@ -102,3 +102,24 @@ export interface ContentCompassStatsVO {
     /** 进入复习次数 / 含到期词的曝光次数；没有样本时为 null。不代表复习完成。 */
     reviewRate: number | null;
 }
+
+/**
+ * 单个视频的前置 i+1 可理解度徽标数据（首页封面 & YouTube 导入完成态共用）。
+ */
+export interface VideoComprehensionBadgeVO {
+    /** 本地 30 句抽样估算的整片理解度 0-1。 */
+    comprehension: number;
+    /** 理解度区间（high / medium / low）。 */
+    comprehensionBand: ComprehensionBand;
+    /** 抽样估算的未知/待学生词数量。 */
+    estimatedUnknownCount: number;
+    /** 是否处于 i+1 黄金精听区（75%–95%）。 */
+    isSweetSpot: boolean;
+}
+
+/**
+ * 批量查询视频前置可理解度徽标入参（单批最多 24 个）。
+ */
+export interface VideoComprehensionBatchParams {
+    videoIds: string[];
+}

@@ -7,7 +7,14 @@ import type { SimpleClipQuery } from '@/common/api/dto';import {
 } from '@/common/contracts/appearance-setting-vo';
 import type { MobileAccessSettingSaveVO } from '@/common/contracts/mobile-access-setting-vo';
 import type { ProxySettingSaveVO } from '@/common/contracts/proxy-setting-vo';
-import type { RuntimeSettingSaveRequest } from '@/common/contracts/runtime-settings';
+import {
+    CHUNK_HIGHLIGHT_MODES,
+    DAILY_GOAL_MINUTES_OPTIONS,
+    END_RECAP_MODES,
+    PRONUNCIATION_COACH_LEVELS,
+    SLOW_REPLAY_RATES,
+    type RuntimeSettingSaveRequest,
+} from '@/common/contracts/runtime-settings';
 import type {
     SentencePracticeDictationParams,
     SentencePracticeShadowingParams,
@@ -34,8 +41,10 @@ import { SentenceStudyCardSchema } from '@/common/types/aiRes/AiUnifiedAnalysisR
 import { ClipSrtLineSchema } from '@/common/types/clipMeta/ClipMetaDataV1';
 import type { WindowState } from '@/common/types/Types';
 import type { EngineSelectionSettingVO } from '@/common/types/vo/engine-selection-setting-vo';
+import type { LearningSettingSaveVO } from '@/common/types/vo/learning-setting-vo';
 import type { ServiceCredentialSettingSaveVO } from '@/common/types/vo/service-credentials-setting-vo';
 import type { ShortcutSettingSaveVO } from '@/common/types/vo/shortcut-setting-vo';
+import { VOCABULARY_GUIDANCE_LEVELS } from '@/common/types/vocabulary';
 import { AI_API_FORMATS, type AiApiFormat } from '@/common/utils/cloud-ai-api-format';
 import { validateCustomProxyUrl } from '@/common/utils/proxy-url';
 
@@ -75,6 +84,12 @@ export const runtimeSettingSaveSchema: z.ZodType<RuntimeSettingSaveRequest> = z.
         'player.vocabularyGuidance',
         'player.adaptiveChinese',
         'player.sceneCues',
+        'player.chunkHighlight',
+        'player.slowReplayRate',
+        'pronunciation.coachLevel',
+        'pronunciation.connectedSpeechHints',
+        'learning.endRecapMode',
+        'learning.dailyGoalMinutes',
         'subtitle.autoRefineWithLocalAsr',
         'userSelect.playbackRateStack',
         'providers.embedding',
@@ -157,6 +172,24 @@ export const shortcutSettingSaveSchema: z.ZodType<ShortcutSettingSaveVO> = z.obj
     volumeDown: z.string(),
     seekBackward: z.string(),
     seekForward: z.string(),
+    peekSubtitle: z.string(),
+    slowReplaySentence: z.string(),
+});
+
+/** 学习与播放设置保存请求校验架构。 */
+export const learningSettingSaveSchema: z.ZodType<LearningSettingSaveVO> = z.object({
+    autoPlayNext: z.boolean(),
+    pauseOnWordHover: z.boolean(),
+    vocabularyGuidance: z.enum(VOCABULARY_GUIDANCE_LEVELS),
+    adaptiveChinese: z.boolean(),
+    sceneCues: z.boolean(),
+    autoRefineWithLocalAsr: z.boolean(),
+    chunkHighlight: z.enum(CHUNK_HIGHLIGHT_MODES),
+    slowReplayRate: z.enum(SLOW_REPLAY_RATES),
+    coachLevel: z.enum(PRONUNCIATION_COACH_LEVELS),
+    connectedSpeechHints: z.boolean(),
+    endRecapMode: z.enum(END_RECAP_MODES),
+    dailyGoalMinutes: z.enum(DAILY_GOAL_MINUTES_OPTIONS),
 });
 
 /** 外观设置保存请求校验架构。 */
