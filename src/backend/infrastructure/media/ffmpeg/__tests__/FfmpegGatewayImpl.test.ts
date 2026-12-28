@@ -51,6 +51,7 @@ function createGateway(probeStdout = JSON.stringify({ format: { duration: 66.6 }
         buildThumbnail: vi.fn(() => ['-thumbnail']),
         buildExtractSubtitle: vi.fn(() => ['-extract-sub']),
         buildConvertToWav: vi.fn(() => ['-to-wav']),
+        buildExtractFrames: vi.fn(() => ['-extract-frames']),
     } as unknown as FfmpegCommandBuilder;
 
     const cancelMock = vi.fn();
@@ -236,5 +237,23 @@ describe('FfmpegGatewayImpl', () => {
         );
     });
 
+    it('extractFrames 传入 inputDurationSecond 时跳过重复 ffprobe 且过滤空帧文件', async () => {
+        const { gateway, deps } = createGateway();
+        const outFrame = path.join(workDir, 'frame_single.jpg');
+        fs.writeFileSync(outFrame, 'jpeg-bytes');
+
+        const frames = await gateway.extractFrames(
+            {
+                inputFile: inputFilePath,
+                outputFilePattern: outFrame,
+                timeSeconds: [100],
+                width: 480,
+            },
+            { inputDurationSecond: 50 },
+        );
+
+        expect(deps.runMock).not.toHaveBeenCalled();
+        expect(frames).toEqual([{ time: 49.9, path: outFrame }]);
+    });
 
 });

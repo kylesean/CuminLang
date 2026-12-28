@@ -174,4 +174,36 @@ describe('播放字幕解析：自动升级到作者轨', () => {
             },
         ]);
     });
+
+    it('传入共享 dirFilesCache 时，同目录多集并发构建仅触发一次 listFileNames', async () => {
+        const fs = new MemoryFileSystemGateway();
+        for (const name of ['ep1.mp4', 'ep2.mp4', 'ep3.mp4', 'ep1.srt', 'ep2.srt', 'ep3.srt']) {
+            fs.files.set(path.normalize(path.join(FOLDER, name)), 'data');
+        }
+        const listSpy = vi.spyOn(fs, 'listFileNames');
+        const builder = new WatchHistoryViewBuilder(
+            { duration: vi.fn().mockResolvedValue(60) } as never,
+            { findByWatchHistoryId: vi.fn().mockResolvedValue(null) } as never,
+            { ensurePathAccessPermissionIfExists: vi.fn().mockResolvedValue(undefined) } as never,
+            fs,
+        );
+
+        const dirFilesCache = new Map<string, Promise<string[]>>();
+        const records = ['ep1.mp4', 'ep2.mp4', 'ep3.mp4'].map((fileName, idx) => ({
+            ...record(null),
+            id: `wh-${idx + 1}`,
+            file_name: fileName,
+        }));
+
+        const results = await Promise.all(
+            records.map((item) => builder.buildFull(item, null, dirFilesCache)),
+        );
+
+        expect(listSpy).toHaveBeenCalledTimes(1);
+        expect(results.map((item) => item?.srtFile)).toEqual([
+            path.join(FOLDER, 'ep1.srt'),
+            path.join(FOLDER, 'ep2.srt'),
+            path.join(FOLDER, 'ep3.srt'),
+        ]);
+    });
 });

@@ -6,6 +6,7 @@ import { MemoryFileSystemGateway } from '@/test/memory-file-system-gateway';
 import WatchHistoryLibrary from '@/backend/services/WatchHistoryLibrary';
 import WatchHistoryRepositoryImpl from '@/backend/infrastructure/db/repositories/WatchHistoryRepositoryImpl';
 import WatchHistoryExtRepositoryImpl from '@/backend/infrastructure/db/repositories/WatchHistoryExtRepositoryImpl';
+import { WatchHistoryProjectType } from '@/backend/services/repositories/WatchHistoryRepository';
 import { watchHistory } from '@/backend/infrastructure/db/tables/watchHistory';
 import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
@@ -86,5 +87,60 @@ describe('WatchHistoryLibrary 同步并发', () => {
 
         expect(first).toEqual(second);
         expect(await countRecords()).toBe(1);
+    });
+
+    it('cleanDeletedRecords 以有界并发（concurrency = 8）探测缺失文件并批量清理已删记录与扩展表', async () => {
+        const repo = new WatchHistoryRepositoryImpl(memoryDb.db);
+        const extRepo = new WatchHistoryExtRepositoryImpl(memoryDb.db);
+
+        for (let i = 0; i < 16; i++) {
+            const fileName = `item-${i}.mp4`;
+            if (i % 2 === 0) {
+                await gateway.writeTextFile(path.join(VIDEOS, fileName), 'bytes');
+            }
+            const inserted = await repo.insert({
+                id: `id-${i}`,
+                base_path: VIDEOS,
+                file_name: fileName,
+                project_type: WatchHistoryProjectType.FILE,
+                current_position: 0,
+                updated_at: '2026-01-01T00:00:00.000Z',
+            });
+            await extRepo.upsert(inserted.id, {
+                podcast_mode_user_set: true,
+                podcast_mode_manual: true,
+            });
+        }
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const originalPathIsMissing = gateway.pathIsMissing.bind(gateway);
+        const gates: Array<() => void> = [];
+        vi.spyOn(gateway, 'pathIsMissing').mockImplementation(async (targetPath: string) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise<void>((resolve) => {
+                gates.push(resolve);
+            });
+            inFlight -= 1;
+            return originalPathIsMissing(targetPath);
+        });
+
+        const cleanPromise = library.cleanDeletedRecords();
+        await vi.waitFor(() => expect(gates).toHaveLength(8));
+        expect(maxInFlight).toBe(8);
+
+        // 放行前 8 个后应接力派发后 8 个
+        gates.splice(0).forEach((release) => release());
+        await vi.waitFor(() => expect(gates).toHaveLength(8));
+        expect(maxInFlight).toBe(8);
+        gates.splice(0).forEach((release) => release());
+
+        await cleanPromise;
+
+        // 8 个存在的保留，8 个缺失的被清理（含扩展记录）
+        expect(await countRecords()).toBe(8);
+        expect(await extRepo.findByWatchHistoryId('id-1')).toBeNull();
+        expect(await extRepo.findByWatchHistoryId('id-0')).not.toBeNull();
     });
 });

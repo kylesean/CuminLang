@@ -9,6 +9,7 @@ vi.mock('@/backend/infrastructure/logger', () => ({
 
 import type DpTaskService from '@/backend/services/DpTaskService';
 import type FfmpegService from '@/backend/services/FfmpegService';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAssetMigrationService';
 import {
     ASR_BATCH_SIZE,
@@ -52,6 +53,8 @@ function createHarness(options?: {
     videoPath?: string;
     duration?: number;
     asrCacheRepo?: AsrCacheRepository;
+    sharedMediaWavProvider?: SharedMediaWavProvider;
+    tempDir?: string;
     transcribe?: (request: { audioPath: string }) => Promise<SpeechRecognitionResult>;
     transcribeBatch?: (request: SpeechRecognitionBatchRequest) => Promise<SpeechRecognitionResult[]>;
 }) {
@@ -128,7 +131,7 @@ function createHarness(options?: {
     } as unknown as TranscriptionEngineSelector;
 
     const storageDirectoryProvider = {
-        provideDirectory: vi.fn(async () => '/tmp/app'),
+        provideDirectory: vi.fn(async () => options?.tempDir ?? '/tmp/app'),
     } as unknown as StorageDirectoryProvider;
 
     const fileSystemGateway = {
@@ -222,6 +225,7 @@ function createHarness(options?: {
         parakeetModelService,
         whisperCppModelService,
         options?.asrCacheRepo,
+        options?.sharedMediaWavProvider,
     );
 
     return {
@@ -851,5 +855,107 @@ describe('SubtitleGenerationService cache, progressive preview, checkpoint & saf
         expect(finalSrt).toContain('TailChunk resumed.');
         expect(harness.files.has(partialSrtPath)).toBe(false);
         expect(harness.files.has(checkpointKey!)).toBe(false);
+    });
+
+    const buildPcm16kMonoWav = (durationSeconds: number, withExtraListChunk = false): Buffer => {
+        const sampleRate = 16000;
+        const totalSamples = Math.round(durationSeconds * sampleRate);
+        const pcmData = Buffer.alloc(totalSamples * 2);
+        for (let i = 0; i < totalSamples; i++) {
+            pcmData.writeInt16LE(i % 32000, i * 2);
+        }
+        const extraChunk = withExtraListChunk
+            ? Buffer.concat([Buffer.from('LIST', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.from('INFO', 'ascii')])
+            : Buffer.alloc(0);
+        const riffSize = 4 + 24 + extraChunk.length + 8 + pcmData.length;
+        const header = Buffer.alloc(12 + 24);
+        header.write('RIFF', 0, 'ascii');
+        header.writeUInt32LE(riffSize, 4);
+        header.write('WAVE', 8, 'ascii');
+        header.write('fmt ', 12, 'ascii');
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20);
+        header.writeUInt16LE(1, 22);
+        header.writeUInt32LE(sampleRate, 24);
+        header.writeUInt32LE(sampleRate * 2, 28);
+        header.writeUInt16LE(2, 32);
+        header.writeUInt16LE(16, 34);
+        const dataHeader = Buffer.alloc(8);
+        dataHeader.write('data', 0, 'ascii');
+        dataHeader.writeUInt32LE(pcmData.length, 4);
+        return Buffer.concat([header, extraChunk, dataHeader, pcmData]);
+    };
+
+    it('注入 SharedMediaWavProvider 且全片 WAV 有效时，直接在 Node 按偏移切分片且跳过 ffmpeg 分片转码', async () => {
+        const videoPath = await createRealVideo('shared-slice.mp4', 'shared-wav-video');
+        const fullWavPath = path.join(path.dirname(videoPath), 'shared-full.wav');
+        await fs.writeFile(fullWavPath, buildPcm16kMonoWav(60, true));
+
+        const release = vi.fn(async () => undefined);
+        const acquireWav = vi.fn(async () => ({ wavPath: fullWavPath, release }));
+        const sharedMediaWavProvider = { acquireWav } as unknown as SharedMediaWavProvider;
+
+        const observedSizes: number[] = [];
+        const harness = createHarness({
+            videoPath,
+            duration: 60, // 3 分片：0..25.5 (25.5s), 22.5..49.5 (27s), 46.5..60 (13.5s)
+            activeSubtitlePath: '',
+            tempDir: path.join(path.dirname(videoPath), 'tmp-slices'),
+            sharedMediaWavProvider,
+            transcribe: async (request) => {
+                const raw = await fs.readFile(request.audioPath);
+                expect(raw.toString('ascii', 0, 4)).toBe('RIFF');
+                expect(raw.toString('ascii', 8, 12)).toBe('WAVE');
+                expect(raw.readUInt32LE(24)).toBe(16000);
+                expect(raw.readUInt16LE(22)).toBe(1);
+                observedSizes.push(raw.readUInt32LE(40));
+                return {
+                    text: 'Sliced chunk speech.',
+                    tokens: [
+                        { text: ' Sliced', start: 3.0 },
+                        { text: ' chunk', start: 3.4 },
+                        { text: ' speech.', start: 3.8 },
+                    ],
+                };
+            },
+        });
+
+        await harness.service.start('video-shared-slice');
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(acquireWav).toHaveBeenCalledWith(videoPath);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(harness.createRecognitionWavChunks).not.toHaveBeenCalled();
+        expect(observedSizes).toEqual([
+            25.5 * 16000 * 2,
+            27 * 16000 * 2,
+            13.5 * 16000 * 2,
+        ]);
+    });
+
+    it('共享 WAV 格式异常或不存在时自动释放句柄并回退到 ffmpeg createRecognitionWavChunks', async () => {
+        const videoPath = await createRealVideo('shared-fallback.mp4', 'shared-wav-fallback');
+        const badWavPath = path.join(path.dirname(videoPath), 'invalid.wav');
+        await fs.writeFile(badWavPath, Buffer.from('not-a-valid-wav'));
+
+        const release = vi.fn(async () => undefined);
+        const acquireWav = vi.fn(async () => ({ wavPath: badWavPath, release }));
+        const sharedMediaWavProvider = { acquireWav } as unknown as SharedMediaWavProvider;
+
+        const harness = createHarness({
+            videoPath,
+            duration: 50,
+            activeSubtitlePath: '',
+            tempDir: path.join(path.dirname(videoPath), 'tmp-fallback'),
+            sharedMediaWavProvider,
+        });
+
+        await harness.service.start('video-shared-fallback');
+        await harness.onAllFinished;
+
+        expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(harness.createRecognitionWavChunks).toHaveBeenCalledTimes(1);
     });
 });

@@ -6,7 +6,7 @@ import type SettingService from '@/backend/services/SettingService';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 import type StorageDirectoryProvider from '@/backend/services/gateways/storage/StorageDirectoryProvider';
 import { StorageDirectoryTarget } from '@/backend/services/gateways/storage/StorageDirectoryProvider';
-import { resolveSherpaTtsVoice } from '@/backend/services/models/sherpaTtsModel';
+import { resolveSherpaTtsVoice, type SherpaTtsVoice } from '@/backend/services/models/sherpaTtsModel';
 import {
     extractSingleEnglishWord,
     fetchDictionaryPronunciation,
@@ -32,6 +32,8 @@ export default interface AiFuncService {
 @injectable()
 export class AiFuncServiceImpl implements AiFuncService {
     private readonly logger = getMainLogger('AiFuncService');
+    /** 相同音色与文本的在途 TTS 单飞表，防止双击连点重复拉起词典请求或本地 TTS 进程。 */
+    private readonly inFlightTts = new Map<string, Promise<string>>();
 
     constructor(
         @inject(TYPES.LocalTtsService) private readonly localTtsService: LocalTtsService,
@@ -47,6 +49,22 @@ export class AiFuncServiceImpl implements AiFuncService {
         }
 
         const voice = resolveSherpaTtsVoice(this.settingService.getSherpaTtsVoice());
+        const inFlightKey = `${voice.id}\0${normalized}`;
+        const existing = this.inFlightTts.get(inFlightKey);
+        if (existing) {
+            return existing;
+        }
+
+        const task = this.resolveOrSynthesizeAudio(normalized, voice).finally(() => {
+            if (this.inFlightTts.get(inFlightKey) === task) {
+                this.inFlightTts.delete(inFlightKey);
+            }
+        });
+        this.inFlightTts.set(inFlightKey, task);
+        return task;
+    }
+
+    private async resolveOrSynthesizeAudio(normalized: string, voice: SherpaTtsVoice): Promise<string> {
         const cacheDir = await this.resolveCacheDir();
         const textHash = crypto.createHash('sha1').update(normalized).digest('hex');
 

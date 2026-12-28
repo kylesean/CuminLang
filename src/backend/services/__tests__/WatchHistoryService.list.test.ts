@@ -40,6 +40,7 @@ describe('WatchHistoryService 批量读取与列表归并', () => {
     let gateway: MemoryFileSystemGateway;
     let watchHistoryRepo: WatchHistoryRepositoryImpl;
     let watchHistoryExtRepo: WatchHistoryExtRepositoryImpl;
+    let mediaDurationMock: ReturnType<typeof vi.fn>;
     let service: WatchHistoryServiceImpl;
 
     beforeEach(async () => {
@@ -48,8 +49,9 @@ describe('WatchHistoryService 批量读取与列表归并', () => {
         watchHistoryRepo = new WatchHistoryRepositoryImpl(memoryDb.db);
         watchHistoryExtRepo = new WatchHistoryExtRepositoryImpl(memoryDb.db);
 
+        mediaDurationMock = vi.fn(async () => 120);
         const mediaService = {
-            duration: vi.fn(async () => 120),
+            duration: mediaDurationMock,
         } as unknown as MediaService;
         const rendererGateway = {
             send: vi.fn(),
@@ -176,5 +178,78 @@ describe('WatchHistoryService 批量读取与列表归并', () => {
 
         expect(items.map((item) => item.id)).toEqual(['c-a', 'c-b']);
         expect(items[0].podcastModeManual).toBe(true);
+    });
+
+    it('list(folder) 同目录多集共享单次目录读取并以有界并发（concurrency = 5）探测时长且保序', async () => {
+        const folder = path.join(LIBRARY_ROOT, 'season-1');
+        await gateway.ensureDirectory(folder);
+        const episodeCount = 12;
+        for (let i = 1; i <= episodeCount; i++) {
+            const ep = `ep${String(i).padStart(2, '0')}`;
+            await gateway.writeTextFile(path.join(folder, `${ep}.mp4`), 'v');
+            await gateway.writeTextFile(path.join(folder, `${ep}.srt`), '1\n00:00:01,000 --> 00:00:02,000\nhi\n');
+            await watchHistoryRepo.insert({
+                id: ep,
+                base_path: folder,
+                file_name: `${ep}.mp4`,
+                project_type: WatchHistoryProjectType.DIRECTORY,
+                current_position: 0,
+                updated_at: `2026-01-${String(i).padStart(2, '0')}T10:00:00.000Z`,
+            });
+        }
+
+        const listFileNamesSpy = vi.spyOn(gateway, 'listFileNames');
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const gates: Array<() => void> = [];
+        mediaDurationMock.mockImplementation(async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise<void>((resolve) => {
+                gates.push(resolve);
+            });
+            inFlight -= 1;
+            return 120;
+        });
+
+        const listPromise = service.list(folder);
+
+        // 等待首批 5 个并发任务全部进入 duration
+        await vi.waitFor(() => expect(gates).toHaveLength(5));
+        expect(maxInFlight).toBe(5);
+        while (gates.length > 0) {
+            gates.splice(0).forEach((release) => release());
+            await Promise.resolve();
+        }
+        // 持续放行剩余批次直至全部完成
+        const drain = async (): Promise<void> => {
+            while (gates.length > 0) {
+                gates.splice(0).forEach((release) => release());
+                await Promise.resolve();
+            }
+        };
+        const items = await Promise.race([
+            listPromise,
+            (async () => {
+                for (let step = 0; step < 30; step++) {
+                    await drain();
+                    await new Promise<void>((resolve) => setImmediate(resolve));
+                }
+                return listPromise;
+            })(),
+        ]);
+
+        expect(maxInFlight).toBe(5);
+        expect(items).toHaveLength(episodeCount);
+        expect(items.map((item) => item.id)).toEqual(
+            Array.from({ length: episodeCount }, (_, idx) => `ep${String(idx + 1).padStart(2, '0')}`),
+        );
+        expect(items.every((item) => item.srtFile.endsWith('.srt'))).toBe(true);
+
+        // folder 目录扫描次数：scanFolder 1 次 + buildItems 请求级缓存 1 次 = 共 2 次（而非 1 + 12 = 13 次）。
+        const folderCalls = listFileNamesSpy.mock.calls.filter(
+            ([dir]) => path.normalize(dir) === path.normalize(folder),
+        );
+        expect(folderCalls).toHaveLength(2);
     });
 });

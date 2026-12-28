@@ -50,8 +50,9 @@ export default class WatchHistoryViewBuilder {
     public async buildFull(
         history: WatchHistoryRecord,
         preloadedExt?: WatchHistoryExtRecord | null,
+        dirFilesCache?: Map<string, Promise<string[]>>,
     ): Promise<WatchHistoryVO | null> {
-        const resolution = await this.resolveSubtitleForPlayback(history);
+        const resolution = await this.resolveSubtitleForPlayback(history, dirFilesCache);
         if (resolution === null) {
             return null;
         }
@@ -135,7 +136,11 @@ export default class WatchHistoryViewBuilder {
      * @param videoPath 视频文件路径。
      * @returns 字幕解析结论；未匹配到字幕时 `subtitlePath` 为空字符串。
      */
-    private async resolveSubtitle(history: WatchHistoryRecord, videoPath: string): Promise<SubtitleResolution> {
+    private async resolveSubtitle(
+        history: WatchHistoryRecord,
+        videoPath: string,
+        dirFilesCache?: Map<string, Promise<string[]>>,
+    ): Promise<SubtitleResolution> {
         const configuredSubtitle = history.srt_file;
         if (StrUtil.isNotBlank(configuredSubtitle)) {
             await this.storageDirectoryProvider.ensurePathAccessPermissionIfExists(configuredSubtitle);
@@ -149,7 +154,7 @@ export default class WatchHistoryViewBuilder {
                   这里做「ASR → 作者轨」的单向升级；升级结果通过
                   `upgradedFrom` 告知调用方，由它决定是否回写数据库。
                 */
-                const upgraded = await this.findUpgradedSubtitle(configuredSubtitle);
+                const upgraded = await this.findUpgradedSubtitle(configuredSubtitle, dirFilesCache);
                 return {
                     subtitlePath: upgraded ?? configuredSubtitle,
                     mismatchSuspected: false,
@@ -158,7 +163,7 @@ export default class WatchHistoryViewBuilder {
             }
         }
 
-        const subtitleFiles = await this.listSubtitleFiles(history.base_path);
+        const subtitleFiles = await this.listSubtitleFiles(history.base_path, dirFilesCache);
         const detail = MatchSrt.matchOneDetail(videoPath, subtitleFiles);
         if (detail === null) {
             return { subtitlePath: '', mismatchSuspected: false };
@@ -174,10 +179,13 @@ export default class WatchHistoryViewBuilder {
      * @param currentSubtitlePath 当前挂载的字幕绝对路径。
      * @returns 更优字幕的绝对路径；无需升级时返回 null。
      */
-    private async findUpgradedSubtitle(currentSubtitlePath: string): Promise<string | null> {
+    private async findUpgradedSubtitle(
+        currentSubtitlePath: string,
+        dirFilesCache?: Map<string, Promise<string[]>>,
+    ): Promise<string | null> {
         try {
             const folder = path.dirname(currentSubtitlePath);
-            const names = await this.fileSystemGateway.listFileNames(folder);
+            const names = await this.listDirectoryFileNames(folder, dirFilesCache);
             const better = findBetterEnglishSubtitle(path.basename(currentSubtitlePath), names);
             return better ? path.join(folder, better) : null;
         } catch {
@@ -195,13 +203,16 @@ export default class WatchHistoryViewBuilder {
      * @param history 观看历史数据库记录。
      * @returns 字幕解析结论或媒体不存在时的 `null`。
      */
-    public async resolveSubtitleForPlayback(history: WatchHistoryRecord): Promise<SubtitleResolution | null> {
+    public async resolveSubtitleForPlayback(
+        history: WatchHistoryRecord,
+        dirFilesCache?: Map<string, Promise<string[]>>,
+    ): Promise<SubtitleResolution | null> {
         const videoPath = path.join(history.base_path, history.file_name);
         await this.storageDirectoryProvider.ensurePathAccessPermissionIfExists(videoPath);
         if (!await this.fileSystemGateway.fileExists(videoPath)) {
             return null;
         }
-        return this.resolveSubtitle(history, videoPath);
+        return this.resolveSubtitle(history, videoPath, dirFilesCache);
     }
 
     /**
@@ -274,9 +285,11 @@ export default class WatchHistoryViewBuilder {
      * @param folder 视频所在目录。
      * @returns 字幕文件绝对路径列表。
      */
-    private async listSubtitleFiles(folder: string): Promise<string[]> {
-        await this.storageDirectoryProvider.ensurePathAccessPermissionIfExists(folder);
-        const fileNames = await this.fileSystemGateway.listFileNames(folder);
+    private async listSubtitleFiles(
+        folder: string,
+        dirFilesCache?: Map<string, Promise<string[]>>,
+    ): Promise<string[]> {
+        const fileNames = await this.listDirectoryFileNames(folder, dirFilesCache);
         const subtitlePaths = fileNames
             .filter((fileName) => MediaUtil.isSubtitle(fileName))
             .map((fileName) => path.join(folder, fileName));
@@ -284,5 +297,35 @@ export default class WatchHistoryViewBuilder {
         const srtFiles = subtitlePaths.filter((subtitlePath) => MediaUtil.isSrt(subtitlePath));
         const otherSubtitleFiles = subtitlePaths.filter((subtitlePath) => !MediaUtil.isSrt(subtitlePath));
         return [...srtFiles, ...otherSubtitleFiles];
+    }
+
+    /**
+     * 读取目录普通文件名；传入请求级缓存时按规范化目录路径单飞复用，避免同目录多集重复 readdir。
+     */
+    private listDirectoryFileNames(
+        folder: string,
+        dirFilesCache?: Map<string, Promise<string[]>>,
+    ): Promise<string[]> {
+        if (!dirFilesCache) {
+            return this.readDirectoryFileNames(folder);
+        }
+        const key = path.normalize(folder);
+        const cached = dirFilesCache.get(key);
+        if (cached) {
+            return cached;
+        }
+        const task = this.readDirectoryFileNames(folder).catch((error) => {
+            if (dirFilesCache.get(key) === task) {
+                dirFilesCache.delete(key);
+            }
+            throw error;
+        });
+        dirFilesCache.set(key, task);
+        return task;
+    }
+
+    private async readDirectoryFileNames(folder: string): Promise<string[]> {
+        await this.storageDirectoryProvider.ensurePathAccessPermissionIfExists(folder);
+        return this.fileSystemGateway.listFileNames(folder);
     }
 }

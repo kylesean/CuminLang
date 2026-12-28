@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import * as path from 'path';
 import { inject, injectable } from 'inversify';
 import { WithSemaphore } from '@/backend/utils/concurrency/decorators';
@@ -29,15 +30,26 @@ export default interface LocalTtsService {
      * 解析当前实际可用（已安装）的音色 id，用于上层音频缓存键精确匹配。
      */
     resolveActiveVoiceId?(): Promise<string | null>;
+
+    /**
+     * 清空已探测的可用音色缓存（模型下载/删除或外部音色状态变化时调用）。
+     */
+    invalidateVoiceCache?(): void;
 }
 
-
+interface UsableVoiceCacheEntry {
+    modelsRoot: string;
+    selectedVoiceId: string;
+    modelsDirMtimeMs: number | null;
+    voice: SherpaTtsVoice;
+}
 
 /**
  * 使用本地 Sherpa-ONNX Piper 模型生成语音。
  */
 @injectable()
 export class LocalTtsServiceImpl implements LocalTtsService {
+    private usableVoiceCache: UsableVoiceCacheEntry | null = null;
     constructor(
         @inject(TYPES.StorageDirectoryProvider) private readonly storageDirectoryProvider: StorageDirectoryProvider,
         @inject(TYPES.SherpaOnnxTtsCli) private readonly cli: SherpaOnnxTtsCli,
@@ -64,16 +76,22 @@ export class LocalTtsServiceImpl implements LocalTtsService {
         const outputDir = path.join(tempRoot, 'tts');
         await this.fileSystemGateway.ensureDirectory(outputDir);
         const outputPath = path.join(outputDir, `${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
-        return this.cli.run({
-            engine: voice.engine,
-            modelPath: path.join(modelDir, voice.modelFileName),
-            tokensPath: path.join(modelDir, 'tokens.txt'),
-            dataDir: path.join(modelDir, 'espeak-ng-data'),
-            voicesPath: voice.voicesFileName ? path.join(modelDir, voice.voicesFileName) : undefined,
-            speakerId: voice.speakerId,
-            outputPath,
-            text: text.trim(),
-        });
+        try {
+            return await this.cli.run({
+                engine: voice.engine,
+                modelPath: path.join(modelDir, voice.modelFileName),
+                tokensPath: path.join(modelDir, 'tokens.txt'),
+                dataDir: path.join(modelDir, 'espeak-ng-data'),
+                voicesPath: voice.voicesFileName ? path.join(modelDir, voice.voicesFileName) : undefined,
+                speakerId: voice.speakerId,
+                outputPath,
+                text: text.trim(),
+            });
+        } catch (error) {
+            // 若模型文件在缓存生效期间被移除或损坏，清空缓存以便下次重新探测可用音色。
+            this.invalidateVoiceCache();
+            throw error;
+        }
     }
 
     /** @inheritdoc */
@@ -82,6 +100,20 @@ export class LocalTtsServiceImpl implements LocalTtsService {
             const modelsRoot = await this.storageDirectoryProvider.provideDirectory(StorageDirectoryTarget.MODELS);
             const voice = await this.resolveUsableVoice(modelsRoot);
             return voice.id;
+        } catch {
+            return null;
+        }
+    }
+
+    /** @inheritdoc */
+    public invalidateVoiceCache(): void {
+        this.usableVoiceCache = null;
+    }
+
+    private async readModelsDirMtimeMs(modelsRoot: string): Promise<number | null> {
+        try {
+            const stat = await fs.stat(modelsRoot);
+            return stat.isDirectory() ? stat.mtimeMs : null;
         } catch {
             return null;
         }
@@ -102,7 +134,24 @@ export class LocalTtsServiceImpl implements LocalTtsService {
      */
     private async resolveUsableVoice(modelsRoot: string): Promise<SherpaTtsVoice> {
         const selected = resolveSherpaTtsVoice(this.settingService.getSherpaTtsVoice());
+        const modelsDirMtimeMs = await this.readModelsDirMtimeMs(modelsRoot);
+        const cached = this.usableVoiceCache;
+        if (
+            cached
+            && cached.modelsRoot === modelsRoot
+            && cached.selectedVoiceId === selected.id
+            && cached.modelsDirMtimeMs === modelsDirMtimeMs
+        ) {
+            return cached.voice;
+        }
+
         if (await this.isVoiceInstalled(modelsRoot, selected)) {
+            this.usableVoiceCache = {
+                modelsRoot,
+                selectedVoiceId: selected.id,
+                modelsDirMtimeMs,
+                voice: selected,
+            };
             return selected;
         }
         // 选中音色未装：按「同口音优先 → 其余」且同档内优先选更高音质（high > medium > low）。
@@ -114,9 +163,16 @@ export class LocalTtsServiceImpl implements LocalTtsService {
         ];
         for (const voice of candidates) {
             if (await this.isVoiceInstalled(modelsRoot, voice)) {
+                this.usableVoiceCache = {
+                    modelsRoot,
+                    selectedVoiceId: selected.id,
+                    modelsDirMtimeMs,
+                    voice,
+                };
                 return voice;
             }
         }
+        this.usableVoiceCache = null;
         throw new Error('Sherpa TTS 模型尚未下载，请先到设置中心下载模型');
     }
 

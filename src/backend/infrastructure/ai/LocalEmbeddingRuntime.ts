@@ -46,6 +46,9 @@ const EMBEDDING_DIMENSION = LOCAL_EMBEDDING_DIMENSION;
 /** 单次请求最多提交的文本条数，避免一次把整部字幕塞进上下文。 */
 const MAX_BATCH_SIZE = 32;
 
+/** 图像向量请求的有界并发度，避免并发过多撑爆本地显存/内存。 */
+const IMAGE_EMBEDDING_CONCURRENCY = 3;
+
 /** 单条文本最大字符数，超长文本截断而不是让服务端报错。 */
 const MAX_TEXT_LENGTH = 512;
 
@@ -741,15 +744,48 @@ export class LocalEmbeddingRuntime {
             return null;
         }
         this.touch();
-        const results: number[][] = [];
-        for (const image of images) {
-            const vector = await this.requestImageEmbedding(endpoint, image);
-            if (!vector) {
-                return null;
+        const results = new Array<number[] | null>(images.length).fill(null);
+        let cursor = 0;
+        let failed = false;
+        let hasError = false;
+        let firstError: unknown = null;
+        const workerCount = Math.min(IMAGE_EMBEDDING_CONCURRENCY, images.length);
+
+        const runWorker = async (): Promise<void> => {
+            while (!failed && !hasError) {
+                if (this.endpoint !== endpoint) {
+                    failed = true;
+                    return;
+                }
+                const index = cursor++;
+                if (index >= images.length) {
+                    return;
+                }
+                try {
+                    const vector = await this.requestImageEmbedding(endpoint, images[index]);
+                    if (!vector) {
+                        failed = true;
+                        return;
+                    }
+                    results[index] = vector;
+                } catch (error) {
+                    if (!hasError) {
+                        hasError = true;
+                        firstError = error;
+                    }
+                    return;
+                }
             }
-            results.push(vector);
+        };
+
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+        if (hasError) {
+            throw firstError;
         }
-        return results;
+        if (failed || this.endpoint !== endpoint) {
+            return null;
+        }
+        return results as number[][];
     }
 
     private async terminateChildProcess(child: ChildProcess, exited: Promise<void> | null): Promise<void> {

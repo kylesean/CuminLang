@@ -103,6 +103,8 @@ export default interface FfmpegService {
 }
 
 
+const EXTRACT_FRAMES_CONCURRENCY = 4;
+
 /**
  * FFmpeg 业务服务实现。
  */
@@ -373,10 +375,12 @@ export class FfmpegServiceImpl implements FfmpegService {
     /**
      * 按给定时间点抽取画面帧。
      *
+     * 按单帧获取并释放 `ffmpeg` 信号量且以有界并发（concurrency = 4）执行，
+     * 既充分利用并发池加速 60 帧批量抽帧，又为缩略图/裁切任务保留空闲槽位。
+     *
      * @param args 输入视频、抽帧时间点与输出目录。
      * @returns 与输入时间点顺序一致的帧文件路径；无帧的时间点被跳过。
      */
-    @WithSemaphore('ffmpeg')
     public async extractFrames(args: {
         inputFile: string;
         times: readonly number[];
@@ -389,13 +393,55 @@ export class FfmpegServiceImpl implements FfmpegService {
         }
         await this.storageDirectoryProvider.ensurePathAccessPermissionIfExists(args.inputFile);
         await this.fileSystemGateway.ensureDirectory(args.outputFolder);
+
+        const duration = typeof this.ffmpegGateway.duration === 'function'
+            ? await this.duration(args.inputFile)
+            : undefined;
+        const width = args.width ?? 480;
+        const results = new Array<Array<{ time: number; path: string }>>(args.times.length);
+        let cursor = 0;
+        const workerCount = Math.min(EXTRACT_FRAMES_CONCURRENCY, args.times.length);
+
+        const runWorker = async (): Promise<void> => {
+            while (true) {
+                const index = cursor++;
+                if (index >= args.times.length) {
+                    return;
+                }
+                const outputFile = path.join(args.outputFolder, `frame_${String(index + 1).padStart(4, '0')}.jpg`);
+                results[index] = await this.extractSingleFrame({
+                    inputFile: args.inputFile,
+                    outputFile,
+                    timeSecond: args.times[index],
+                    width,
+                    duration,
+                    job: args.job,
+                });
+            }
+        };
+
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+        return results.flat();
+    }
+
+    @WithSemaphore('ffmpeg')
+    private async extractSingleFrame(args: {
+        inputFile: string;
+        outputFile: string;
+        timeSecond: number;
+        width: number;
+        duration?: number;
+        job?: string;
+    }): Promise<Array<{ time: number; path: string }>> {
         return await this.ffmpegGateway.extractFrames({
             inputFile: args.inputFile,
-            // 输出名带索引占位，由网关替换为 4 位序号；调用方只关心返回顺序。
-            outputFilePattern: path.join(args.outputFolder, 'frame_*.jpg'),
-            timeSeconds: args.times,
-            width: args.width ?? 480,
-        }, { job: args.job });
+            outputFilePattern: args.outputFile,
+            timeSeconds: [args.timeSecond],
+            width: args.width,
+        }, {
+            job: args.job,
+            inputDurationSecond: args.duration,
+        });
     }
 
     /**

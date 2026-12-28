@@ -120,7 +120,35 @@ export default WatchHistoryService;
 type WatchHistoryItemBuilder = (
     history: WatchHistoryRecord,
     preloadedExt?: WatchHistoryExtRecord | null,
+    dirFilesCache?: Map<string, Promise<string[]>>,
 ) => Promise<WatchHistoryVO | null>;
+
+/** 列表项并行构建并发度：与底层 ffprobe 5 并发信号量池匹配。 */
+const LIST_BUILD_CONCURRENCY = 5;
+
+async function mapWithConcurrency<T, R>(
+    items: readonly T[],
+    concurrencyLimit: number,
+    worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+    if (items.length === 0) {
+        return [];
+    }
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
+    const runWorker = async (): Promise<void> => {
+        while (true) {
+            const index = cursor++;
+            if (index >= items.length) {
+                return;
+            }
+            results[index] = await worker(items[index], index);
+        }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return results;
+}
 
 /**
  * 编排观看历史相关的用户动作。
@@ -193,6 +221,9 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
         buildItem: WatchHistoryItemBuilder,
         refreshFolder: boolean,
     ): Promise<WatchHistoryVO[]> {
+        // 单次列表请求级目录文件缓存：同目录 20~50 集共享一次 readdir，请求结束即释放。
+        const dirFilesCache = new Map<string, Promise<string[]>>();
+
         if (StrUtil.isNotBlank(basePath)) {
             const folderPath = await this.resolveFolderPath(basePath);
             if (!folderPath) {
@@ -215,7 +246,7 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
             }
 
             const extMap = await this.watchHistoryExtRepository.findByWatchHistoryIds(records.map((r) => r.id));
-            const items = await this.buildItems(records, buildItem, extMap);
+            const items = await this.buildItems(records, buildItem, extMap, dirFilesCache);
             const merged = mergeHtml5Variants(items);
             merged.sort((a, b) => (
                 (a.displayFileName ?? a.fileName).localeCompare(b.displayFileName ?? b.fileName)
@@ -230,7 +261,7 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
         const extMap = await this.watchHistoryExtRepository.findByWatchHistoryIds(
             [...files, ...directoryRecords].map((r) => r.id),
         );
-        const fileItems = await this.buildItems(files, buildItem, extMap);
+        const fileItems = await this.buildItems(files, buildItem, extMap, dirFilesCache);
 
         const historiesByFolder = new Map<string, WatchHistoryRecord[]>();
         for (const record of directoryRecords) {
@@ -243,9 +274,14 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
         }
 
         const singleFileKeys = new Set(fileItems.map((f) => `${f.basePath}\0${f.fileName}`));
+        const folderGroups = Array.from(historiesByFolder.values());
+        const builtFolderItems = await mapWithConcurrency(
+            folderGroups,
+            LIST_BUILD_CONCURRENCY,
+            (folderHistories) => this.buildFolderItem(folderHistories, buildItem, extMap, dirFilesCache),
+        );
         const folderItems: WatchHistoryVO[] = [];
-        for (const folderHistories of historiesByFolder.values()) {
-            const item = await this.buildFolderItem(folderHistories, buildItem, extMap);
+        for (const item of builtFolderItems) {
             if (item && !singleFileKeys.has(`${item.basePath}\0${item.fileName}`)) {
                 // 如果当前目录项展示的代表性视频（及其路径）已经在单文件列表 fileItems 中单独存在，
                 // 则不应在同一最近列表中展示重合项，避免同一视频的单文件和所属文件夹同时并排挤在最近列表中
@@ -264,15 +300,17 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
      * @param histories 按更新时间倒序排列的目录视频记录。
      * @param buildItem 单条视频记录的构建方式。
      * @param extMap 预加载的扩展字段映射。
+     * @param dirFilesCache 请求级目录文件名缓存。
      * @returns 目录展示项；没有可展示的视频时返回 `null`。
      */
     private async buildFolderItem(
         histories: WatchHistoryRecord[],
         buildItem: WatchHistoryItemBuilder,
         extMap: Map<string, WatchHistoryExtRecord>,
+        dirFilesCache: Map<string, Promise<string[]>>,
     ): Promise<WatchHistoryVO | null> {
         for (const history of histories) {
-            const item = await buildItem(history, extMap.get(history.id) ?? null);
+            const item = await buildItem(history, extMap.get(history.id) ?? null, dirFilesCache);
             if (item) {
                 const folderName = path.basename(history.base_path.replace(/[\\/]+$/, ''));
                 return {
@@ -314,25 +352,26 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
     }
 
     /**
-     * 按顺序构建文件记录，忽略已经不存在的文件。
+     * 并发构建文件记录（保持原顺序），忽略已经不存在的文件。
      *
      * @param histories 待构建的数据库记录。
      * @param buildItem 单条记录的构建方式。
+     * @param extMap 预加载的扩展字段映射。
+     * @param dirFilesCache 请求级目录文件名缓存。
      * @returns 成功构建的展示项。
      */
     private async buildItems(
         histories: WatchHistoryRecord[],
         buildItem: WatchHistoryItemBuilder,
         extMap: Map<string, WatchHistoryExtRecord>,
+        dirFilesCache: Map<string, Promise<string[]>>,
     ): Promise<WatchHistoryVO[]> {
-        const items: WatchHistoryVO[] = [];
-        for (const history of histories) {
-            const item = await buildItem(history, extMap.get(history.id) ?? null);
-            if (item) {
-                items.push(item);
-            }
-        }
-        return items;
+        const built = await mapWithConcurrency(
+            histories,
+            LIST_BUILD_CONCURRENCY,
+            (history) => buildItem(history, extMap.get(history.id) ?? null, dirFilesCache),
+        );
+        return built.filter((item): item is WatchHistoryVO => item !== null);
     }
 
     /**
@@ -345,7 +384,9 @@ export class WatchHistoryServiceImpl implements WatchHistoryService {
         await this.watchHistoryLibrary.sync();
         const items = await this.listItems(
             basePath,
-            (history, preloadedExt) => this.watchHistoryViewBuilder.buildFull(history, preloadedExt),
+            (history, preloadedExt, dirFilesCache) => (
+                this.watchHistoryViewBuilder.buildFull(history, preloadedExt, dirFilesCache)
+            ),
             true,
         );
         for (const item of items) {

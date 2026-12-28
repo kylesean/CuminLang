@@ -115,3 +115,67 @@ describe('FfmpegServiceImpl.createRecognitionWavChunks', () => {
         expect(convertToWav).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('FfmpegServiceImpl.extractFrames', () => {
+    it('按单帧有界并发（concurrency = 4）抽帧、仅探测一次时长并严格保持输入顺序', async () => {
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const gates = new Map<number, () => void>();
+
+        const durationMock = vi.fn(async () => 120);
+        const extractFramesMock = vi.fn(async (args: {
+            timeSeconds: readonly number[];
+            outputFilePattern: string;
+        }) => {
+            const time = args.timeSeconds[0];
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise<void>((resolve) => {
+                gates.set(time, resolve);
+            });
+            inFlight -= 1;
+            return [{ time, path: args.outputFilePattern }];
+        });
+
+        const service = new FfmpegServiceImpl(
+            {
+                duration: durationMock,
+                extractFrames: extractFramesMock,
+            } as unknown as FfmpegGateway,
+            {
+                ensurePathAccessPermissionIfExists: vi.fn(async () => undefined),
+            } as unknown as StorageDirectoryProvider,
+            {
+                ensureDirectory: vi.fn(async () => undefined),
+            } as unknown as FileSystemGateway,
+        );
+
+        const times = [10, 20, 30, 40, 50, 60];
+        const task = service.extractFrames({
+            inputFile: '/media/scene.mp4',
+            times,
+            outputFolder: '/tmp/frames',
+            job: 'visual:test',
+        });
+
+        await vi.waitFor(() => expect(gates.size).toBe(4));
+        expect(maxInFlight).toBe(4);
+        // 故意倒序放行前 4 帧，验证返回结果仍严格按输入顺序排列。
+        gates.get(40)?.();
+        gates.get(30)?.();
+        gates.get(20)?.();
+        gates.get(10)?.();
+
+        await vi.waitFor(() => expect(gates.size).toBe(6));
+        expect(maxInFlight).toBe(4);
+        gates.get(60)?.();
+        gates.get(50)?.();
+
+        const frames = await task;
+        expect(durationMock).toHaveBeenCalledTimes(1);
+        expect(frames).toEqual(times.map((time, idx) => ({
+            time,
+            path: path.join('/tmp/frames', `frame_${String(idx + 1).padStart(4, '0')}.jpg`),
+        })));
+    });
+});

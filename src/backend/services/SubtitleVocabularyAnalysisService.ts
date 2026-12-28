@@ -116,6 +116,9 @@ export interface SubtitleVocabularyAnalysisService {
     onInvalidate?(listener: () => void): () => void;
 }
 
+/** 共享字幕生词分析状态缓存上限（LRU 淘汰最久未访问字幕，防止长时间使用内存持续增长）。 */
+const MAX_ANALYSIS_STATES = 16;
+
 /**
  * 共享字幕生词分析服务实现。
  */
@@ -171,6 +174,7 @@ export class SubtitleVocabularyAnalysisServiceImpl implements SubtitleVocabulary
             && existingState.vocabularyRevision === vocabularyRevision
             && existingState.result
         ) {
+            this.touchState(fileHash, existingState);
             return existingState.result;
         }
         if (isCurrent && !isCurrent()) {
@@ -180,6 +184,7 @@ export class SubtitleVocabularyAnalysisServiceImpl implements SubtitleVocabulary
             this.activeAnalysis?.fileHash === fileHash
             && existingState?.vocabularyRevision === vocabularyRevision
         ) {
+            this.touchState(fileHash, existingState);
             const subscriber: AnalysisSubscriber = { onProgress, isCurrent, active: true };
             this.activeAnalysis.subscribers.push(subscriber);
             const result = await this.activeAnalysis.promise;
@@ -208,7 +213,7 @@ export class SubtitleVocabularyAnalysisServiceImpl implements SubtitleVocabulary
         state.progress = canResume && state.totalChunks > 0
             ? Math.min(99, Math.round((state.chunks.size / state.totalChunks) * 100))
             : 0;
-        this.states.set(fileHash, state);
+        this.touchState(fileHash, state);
 
         const previousAnalysis = this.activeAnalysis;
         if (previousAnalysis) {
@@ -230,6 +235,7 @@ export class SubtitleVocabularyAnalysisServiceImpl implements SubtitleVocabulary
             subscribers: [initialSubscriber],
         };
         this.activeAnalysis = run;
+        this.evictExcessStates();
         run.promise = this.runAnalysis(fileHash, texts, state, run);
         const result = await run.promise;
         if (initialSubscriber.isCurrent && !initialSubscriber.isCurrent()) {
@@ -265,6 +271,29 @@ export class SubtitleVocabularyAnalysisServiceImpl implements SubtitleVocabulary
 
     public isActive(fileHash: string): boolean {
         return this.activeAnalysis?.fileHash === fileHash;
+    }
+
+    /** 刷新 LRU 顺序（Map 尾部表示最近使用）。 */
+    private touchState(fileHash: string, state: AnalysisState): void {
+        this.states.delete(fileHash);
+        this.states.set(fileHash, state);
+    }
+
+    /** 超出上限时按 LRU 淘汰最久未用字幕状态，但绝不驱逐当前活跃分析任务。 */
+    private evictExcessStates(): void {
+        if (this.states.size <= MAX_ANALYSIS_STATES) {
+            return;
+        }
+        const activeHash = this.activeAnalysis?.fileHash;
+        for (const key of this.states.keys()) {
+            if (this.states.size <= MAX_ANALYSIS_STATES) {
+                break;
+            }
+            if (key === activeHash) {
+                continue;
+            }
+            this.states.delete(key);
+        }
     }
 
     /**

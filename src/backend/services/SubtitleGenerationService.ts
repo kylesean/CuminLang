@@ -6,6 +6,7 @@ import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
 import type DpTaskService from '@/backend/services/DpTaskService';
 import type FfmpegService from '@/backend/services/FfmpegService';
+import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
 import type SubtitleAssetMigrationService from '@/backend/services/SubtitleAssetMigrationService';
 import type WatchHistoryService from '@/backend/services/WatchHistoryService';
 import type TranscriptionEngineSelector from '@/backend/services/TranscriptionEngineSelector';
@@ -58,6 +59,127 @@ const CHECKPOINT_FILE_NAME = 'checkpoint.json';
 const ASR_CACHE_MAX_ENTRIES = 200;
 /** 单进程批量推理分片上限：兼顾 ~8x 摊薄模型加载开销、每批落盘 `.partial` 渐进预览与快速取消响应。 */
 export const ASR_BATCH_SIZE = 8;
+/** 期望用于内存偏移切分的标准 WAV 音频参数（16kHz 单声道 16-bit PCM）。 */
+const EXPECTED_WAV_SAMPLE_RATE = 16000;
+const EXPECTED_WAV_CHANNELS = 1;
+const EXPECTED_WAV_BITS_PER_SAMPLE = 16;
+const WAV_PCM_HEADER_BYTES = 44;
+
+interface PcmWavLayout {
+    sampleRate: number;
+    channels: number;
+    bitsPerSample: number;
+    blockAlign: number;
+    dataOffset: number;
+    dataSize: number;
+}
+
+/**
+ * 解析 16kHz 单声道 16-bit PCM WAV 文件的 RIFF 块布局，定位 `data` 负载偏移与字节长度。
+ *
+ * 跳过 ffmpeg 可能写入的 `LIST`/`INFO` 等附加元信息块；格式不符或损坏时返回 `null`，
+ * 由调用方回退到 ffmpeg 分片转码路径。
+ */
+async function readStandardPcmWavLayout(handle: fs.FileHandle, fileSize: number): Promise<PcmWavLayout | null> {
+    if (fileSize < WAV_PCM_HEADER_BYTES) {
+        return null;
+    }
+    const riffHeader = Buffer.alloc(12);
+    const riffRead = await handle.read(riffHeader, 0, 12, 0);
+    if (
+        riffRead.bytesRead < 12
+        || riffHeader.toString('ascii', 0, 4) !== 'RIFF'
+        || riffHeader.toString('ascii', 8, 12) !== 'WAVE'
+    ) {
+        return null;
+    }
+
+    let offset = 12;
+    let fmtValid = false;
+    let sampleRate = 0;
+    let channels = 0;
+    let bitsPerSample = 0;
+    let blockAlign = 0;
+    let dataOffset = -1;
+    let dataSize = 0;
+    const chunkHeader = Buffer.alloc(8);
+
+    while (offset + 8 <= fileSize) {
+        const read = await handle.read(chunkHeader, 0, 8, offset);
+        if (read.bytesRead < 8) {
+            break;
+        }
+        const chunkId = chunkHeader.toString('ascii', 0, 4);
+        const chunkSize = chunkHeader.readUInt32LE(4);
+        const payloadOffset = offset + 8;
+
+        if (chunkId === 'fmt ') {
+            if (chunkSize < 16 || payloadOffset + 16 > fileSize) {
+                return null;
+            }
+            const fmtBuf = Buffer.alloc(16);
+            const fmtRead = await handle.read(fmtBuf, 0, 16, payloadOffset);
+            if (fmtRead.bytesRead < 16) {
+                return null;
+            }
+            const audioFormat = fmtBuf.readUInt16LE(0);
+            channels = fmtBuf.readUInt16LE(2);
+            sampleRate = fmtBuf.readUInt32LE(4);
+            blockAlign = fmtBuf.readUInt16LE(12);
+            bitsPerSample = fmtBuf.readUInt16LE(14);
+            fmtValid = audioFormat === 1
+                && channels === EXPECTED_WAV_CHANNELS
+                && sampleRate === EXPECTED_WAV_SAMPLE_RATE
+                && bitsPerSample === EXPECTED_WAV_BITS_PER_SAMPLE
+                && blockAlign === (channels * bitsPerSample) / 8;
+        } else if (chunkId === 'data') {
+            dataOffset = payloadOffset;
+            const availableBytes = Math.max(0, fileSize - payloadOffset);
+            // ffmpeg 流式写 WAV 时可能将 data 块大小占位为 0xFFFFFFFF，按实际文件尾部钳制。
+            dataSize = chunkSize === 0xffffffff ? availableBytes : Math.min(chunkSize, availableBytes);
+            if (fmtValid) {
+                break;
+            }
+        }
+
+        // RIFF 子块按偶数字节对齐。
+        const paddedSize = chunkSize + (chunkSize % 2);
+        const nextOffset = payloadOffset + paddedSize;
+        if (nextOffset <= offset) {
+            break;
+        }
+        offset = nextOffset;
+    }
+
+    if (!fmtValid || dataOffset < 0 || dataSize <= 0) {
+        return null;
+    }
+    return { sampleRate, channels, bitsPerSample, blockAlign, dataOffset, dataSize };
+}
+
+function writePcmWavHeader(
+    target: Buffer,
+    dataSize: number,
+    sampleRate: number,
+    channels: number,
+    bitsPerSample: number,
+): void {
+    const blockAlign = (channels * bitsPerSample) / 8;
+    const byteRate = sampleRate * blockAlign;
+    target.write('RIFF', 0, 'ascii');
+    target.writeUInt32LE(36 + dataSize, 4);
+    target.write('WAVE', 8, 'ascii');
+    target.write('fmt ', 12, 'ascii');
+    target.writeUInt32LE(16, 16);
+    target.writeUInt16LE(1, 20);
+    target.writeUInt16LE(channels, 22);
+    target.writeUInt32LE(sampleRate, 24);
+    target.writeUInt32LE(byteRate, 28);
+    target.writeUInt16LE(blockAlign, 32);
+    target.writeUInt16LE(bitsPerSample, 34);
+    target.write('data', 36, 'ascii');
+    target.writeUInt32LE(dataSize, 40);
+}
 
 interface VideoFileMeta {
     size: number;
@@ -253,6 +375,8 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
         private readonly whisperCppModelService?: LocalModelService,
         @optional() @inject(TYPES.AsrCacheRepository)
         private readonly asrCacheRepo?: AsrCacheRepository,
+        @optional() @inject(TYPES.SharedMediaWavProvider)
+        private readonly sharedMediaWavProvider?: SharedMediaWavProvider,
     ) {}
 
     /**
@@ -791,6 +915,125 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
     }
 
     /**
+     * 优先从共享全片 16kHz 单声道 PCM WAV 按字节偏移直切待识别分片（1 次 ffmpeg 替代上百次）；
+     * 若共享 WAV 不可用、不存在或非标准 PCM 格式，则返回 `null` 回退到逐片转码。
+     */
+    private async slicePendingChunksFromSharedWav(args: {
+        taskId: number;
+        videoPath: string;
+        ranges: ReadonlyArray<{ start: number; end: number }>;
+        pendingIndices: readonly number[];
+        tempFolder: string;
+        job: string;
+    }): Promise<Map<number, string> | null> {
+        if (!this.sharedMediaWavProvider) {
+            return null;
+        }
+        if (this.cancelledTasks.has(args.taskId)) {
+            throw new CancelByUserError();
+        }
+
+        let acquired: Awaited<ReturnType<SharedMediaWavProvider['acquireWav']>> | null = null;
+        try {
+            acquired = await this.sharedMediaWavProvider.acquireWav(args.videoPath);
+        } catch (error) {
+            if (error instanceof CancelByUserError) {
+                throw error;
+            }
+            this.logger.warn('shared full wav acquire failed, falling back to ffmpeg chunking', {
+                job: args.job,
+                error: error instanceof Error ? error.message : String(error),
+            });
+            return null;
+        }
+
+        try {
+            if (this.cancelledTasks.has(args.taskId)) {
+                throw new CancelByUserError();
+            }
+            const stat = await fs.stat(acquired.wavPath).catch(() => null);
+            if (!stat || !stat.isFile()) {
+                return null;
+            }
+
+            const handle = await fs.open(acquired.wavPath, 'r');
+            try {
+                const layout = await readStandardPcmWavLayout(handle, stat.size);
+                if (!layout) {
+                    return null;
+                }
+                const totalSamples = Math.floor(layout.dataSize / layout.blockAlign);
+                if (totalSamples <= 0) {
+                    return null;
+                }
+
+                await fs.mkdir(args.tempFolder, { recursive: true });
+                const wavByIndex = new Map<number, string>();
+                for (const idx of args.pendingIndices) {
+                    if (this.cancelledTasks.has(args.taskId)) {
+                        throw new CancelByUserError();
+                    }
+                    const range = args.ranges[idx];
+                    const startSample = Math.max(0, Math.min(totalSamples, Math.floor(range.start * layout.sampleRate)));
+                    const endSample = Math.max(startSample, Math.min(totalSamples, Math.ceil(range.end * layout.sampleRate)));
+                    const sliceBytes = (endSample - startSample) * layout.blockAlign;
+                    if (sliceBytes <= 0) {
+                        // 全片 WAV 长度不足覆盖目标区间，回退到 ffmpeg 避免送入空分片。
+                        return null;
+                    }
+
+                    const wavBuffer = Buffer.allocUnsafe(WAV_PCM_HEADER_BYTES + sliceBytes);
+                    const fileReadOffset = layout.dataOffset + startSample * layout.blockAlign;
+                    let totalRead = 0;
+                    while (totalRead < sliceBytes) {
+                        const { bytesRead } = await handle.read(
+                            wavBuffer,
+                            WAV_PCM_HEADER_BYTES + totalRead,
+                            sliceBytes - totalRead,
+                            fileReadOffset + totalRead,
+                        );
+                        if (bytesRead <= 0) {
+                            break;
+                        }
+                        totalRead += bytesRead;
+                    }
+                    const alignedRead = totalRead - (totalRead % layout.blockAlign);
+                    if (alignedRead <= 0) {
+                        return null;
+                    }
+                    writePcmWavHeader(
+                        wavBuffer,
+                        alignedRead,
+                        layout.sampleRate,
+                        layout.channels,
+                        layout.bitsPerSample,
+                    );
+                    const outputPath = path.join(args.tempFolder, `parakeet_${String(idx + 1).padStart(3, '0')}.wav`);
+                    await fs.writeFile(
+                        outputPath,
+                        alignedRead === sliceBytes ? wavBuffer : wavBuffer.subarray(0, WAV_PCM_HEADER_BYTES + alignedRead),
+                    );
+                    wavByIndex.set(idx, outputPath);
+                }
+                return wavByIndex;
+            } finally {
+                await handle.close();
+            }
+        } catch (error) {
+            if (error instanceof CancelByUserError) {
+                throw error;
+            }
+            this.logger.warn('shared full wav slice failed, falling back to ffmpeg chunking', {
+                job: args.job,
+                error: error instanceof Error ? error.message : String(error),
+            });
+            return null;
+        } finally {
+            await acquired.release();
+        }
+    }
+
+    /**
      * 任务主体：预读取参考轨 → 内容指纹缓存命中 → 断点续跑分片识别与渐进预览 → 音文对账 → 意群分句 → 资产迁移 → 落盘并挂载。
      */
     private async run(
@@ -917,17 +1160,31 @@ export class SubtitleGenerationServiceImpl implements SubtitleGenerationService 
 
             const wavByIndex = new Map<number, string>();
             if (pendingIndices.length > 0) {
-                const pendingRanges = pendingIndices.map((idx) => ranges[idx]);
-                const wavPaths = await this.ffmpegService.createRecognitionWavChunks({
-                    inputFile: videoPath,
-                    ranges: pendingRanges,
-                    outputFolder: tempFolder,
+                const slicedFromShared = await this.slicePendingChunksFromSharedWav({
+                    taskId,
+                    videoPath,
+                    ranges,
+                    pendingIndices,
+                    tempFolder,
                     job,
-                    isCancelled: () => this.cancelledTasks.has(taskId),
-                    registerCancel: (cancel) => this.dpTaskService.registerTask(taskId, { cancel }),
                 });
-                for (let i = 0; i < pendingIndices.length; i++) {
-                    wavByIndex.set(pendingIndices[i], wavPaths[i]);
+                if (slicedFromShared) {
+                    for (const [idx, wavPath] of slicedFromShared.entries()) {
+                        wavByIndex.set(idx, wavPath);
+                    }
+                } else {
+                    const pendingRanges = pendingIndices.map((idx) => ranges[idx]);
+                    const wavPaths = await this.ffmpegService.createRecognitionWavChunks({
+                        inputFile: videoPath,
+                        ranges: pendingRanges,
+                        outputFolder: tempFolder,
+                        job,
+                        isCancelled: () => this.cancelledTasks.has(taskId),
+                        registerCancel: (cancel) => this.dpTaskService.registerTask(taskId, { cancel }),
+                    });
+                    for (let i = 0; i < pendingIndices.length; i++) {
+                        wavByIndex.set(pendingIndices[i], wavPaths[i]);
+                    }
                 }
             }
 

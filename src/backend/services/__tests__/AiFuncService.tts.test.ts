@@ -98,4 +98,50 @@ describe('DictionaryPronunciationFetcher & AiFuncService 语音路由', () => {
         expect(url).toContain('tts-kokoro-en-US-bella-');
         expect(url).toContain('.wav');
     });
+
+    it('并发重复点击相同文本走单飞去重，只拉起一次 TTS，失败后释放允许重试', async () => {
+        const fsGateway = new MemoryFileSystemGateway();
+        await fsGateway.ensureDirectory('/temp/tts');
+        const wavPath = path.join('/temp/tts', 'singleflight.wav');
+        await fsGateway.writeTextFile(wavPath, 'RIFF....');
+
+        let releaseFirst!: () => void;
+        const synthesize = vi.fn()
+            .mockImplementationOnce(async () => {
+                await new Promise<void>((resolve) => {
+                    releaseFirst = resolve;
+                });
+                return wavPath;
+            })
+            .mockRejectedValueOnce(new Error('transient tts failure'))
+            .mockResolvedValueOnce(wavPath);
+
+        const localTtsService: LocalTtsService = {
+            synthesize,
+            resolveActiveVoiceId: vi.fn().mockResolvedValue('kokoro-en-US-bella'),
+        };
+
+        const service = new AiFuncServiceImpl(
+            localTtsService,
+            { getSherpaTtsVoice: () => 'kokoro-en-US-bella' } as never,
+            { provideDirectory: async () => '/temp' } as never,
+            fsGateway,
+        );
+
+        const p1 = service.tts('This is a sentence.');
+        const p2 = service.tts('  This is a sentence.  ');
+        await vi.waitFor(() => expect(releaseFirst).toBeTypeOf('function'));
+        releaseFirst();
+
+        const [url1, url2] = await Promise.all([p1, p2]);
+        expect(url1).toBe(url2);
+        expect(synthesize).toHaveBeenCalledTimes(1);
+
+        // 失败不会污染单飞表：后续重试能够正常再次触发合成。
+        await expect(service.tts('Another sentence.')).rejects.toThrow('transient tts failure');
+        await fsGateway.writeTextFile(wavPath, 'RIFF....');
+        const retryUrl = await service.tts('Another sentence.');
+        expect(retryUrl).toContain('.wav');
+        expect(synthesize).toHaveBeenCalledTimes(3);
+    });
 });

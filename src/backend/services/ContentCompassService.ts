@@ -1,8 +1,10 @@
+import fs from 'node:fs/promises';
 import path from 'path';
 import { inject, injectable } from 'inversify';
 
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
+import { concurrency } from '@/backend/utils/concurrency';
 import type { Word } from '@/backend/infrastructure/db/tables/words';
 import { resolveDictionaryDifficulty } from '@/backend/services/dictionaryDifficulty';
 import type BuiltinDictionaryStore from '@/backend/services/gateways/translate/BuiltinDictionaryStore';
@@ -17,7 +19,7 @@ import {
 } from '@/backend/services/repositories/WatchHistoryRepository';
 import MatchSrt from '@/backend/utils/MatchSrt';
 import { ObjUtil } from '@/backend/utils/ObjUtil';
-import { analyzeWords } from '@/backend/utils/language/VocabularyMatcher';
+import { analyzeWords, type AnalyzedToken } from '@/backend/utils/language/VocabularyMatcher';
 import {
     aggregateInterestScore,
     rankContentCompassCandidates,
@@ -40,7 +42,6 @@ import {
 import {
     parseAss,
     parseSrt,
-    type SrtLine,
 } from '@/common/utils/subtitle';
 import MediaUtil from '@/common/utils/MediaUtil';
 import TimeUtil from '@/common/utils/TimeUtil';
@@ -78,10 +79,51 @@ const MAX_SAMPLE_LINES = 30;
 const MAX_SCAN_LINES = 6000;
 const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
 const MAX_ANALYSIS_CACHE_ENTRIES = 64;
+const MAX_DICTIONARY_CACHE_ENTRIES = 5000;
+const MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES = 256;
+const DIRECTORY_SUBTITLE_CACHE_TTL_MS = 30_000;
+const CANDIDATE_CONCURRENCY = 4;
+const YIELD_LINE_INTERVAL = 50;
 const MAX_REASON_WORDS = 4;
 const DEFAULT_STATS_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLAUSE_PATTERN = /[,;:—–]|\b(?:because|although|though|while|whereas|unless|if|which|whose)\b/gi;
+
+function setLruEntry<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
+    cache.delete(key);
+    cache.set(key, value);
+    while (cache.size > maxEntries) {
+        const oldest = cache.keys().next();
+        if (oldest.done) {
+            break;
+        }
+        cache.delete(oldest.value);
+    }
+}
+
+async function mapWithConcurrency<T, R>(
+    items: readonly T[],
+    concurrencyLimit: number,
+    worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+    if (items.length === 0) {
+        return [];
+    }
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
+    const runWorker = async (): Promise<void> => {
+        while (true) {
+            const index = cursor++;
+            if (index >= items.length) {
+                return;
+            }
+            results[index] = await worker(items[index], index);
+        }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return results;
+}
 
 /**
  * 内容指南针服务契约。
@@ -152,9 +194,16 @@ interface TopicVectorSpace {
 @injectable()
 export class ContentCompassServiceImpl implements ContentCompassService {
     private readonly logger = getMainLogger('ContentCompassService');
+    private readonly scheduler = concurrency.scheduler('default');
     private readonly analysisCache = new Map<string, SubtitleAnalysis>();
+    private readonly statAnalysisCache = new Map<string, {
+        size: number;
+        mtimeMs: number;
+        analysis: SubtitleAnalysis;
+    }>();
     private readonly dictionaryCache = new Map<string, ComprehensionDifficulty>();
-    private readonly directorySubtitleCache = new Map<string, string[]>();
+    private readonly directorySubtitleCache = new Map<string, { paths: string[]; expiresAt: number }>();
+    private readonly directorySubtitleInFlight = new Map<string, Promise<string[]>>();
 
     constructor(
         @inject(TYPES.WatchHistoryRepository) private readonly watchHistoryRepository: WatchHistoryRepository,
@@ -203,23 +252,25 @@ export class ContentCompassServiceImpl implements ContentCompassService {
                 .filter((lemma) => activeLemmas.has(lemma)),
         );
 
-        const candidateDetails: Array<{
-            candidate: CandidateRecord;
-            analysis: SubtitleAnalysis;
-        }> = [];
-        for (const candidate of candidates) {
-            try {
-                const analysis = await this.analyzeSubtitle(candidate.subtitlePath);
-                if (analysis) {
-                    candidateDetails.push({ candidate, analysis });
+        const analyzedCandidates = await mapWithConcurrency(
+            candidates,
+            CANDIDATE_CONCURRENCY,
+            async (candidate) => {
+                try {
+                    const analysis = await this.analyzeSubtitle(candidate.subtitlePath);
+                    return analysis ? { candidate, analysis } : null;
+                } catch (error) {
+                    this.logger.warn('content compass candidate skipped', {
+                        video: candidate.record.file_name,
+                        error: this.errorMessage(error),
+                    });
+                    return null;
                 }
-            } catch (error) {
-                this.logger.warn('content compass candidate skipped', {
-                    video: candidate.record.file_name,
-                    error: this.errorMessage(error),
-                });
-            }
-        }
+            },
+        );
+        const candidateDetails = analyzedCandidates.filter(
+            (item): item is { candidate: CandidateRecord; analysis: SubtitleAnalysis } => item !== null,
+        );
         if (candidateDetails.length === 0) {
             return { generatedAt: new Date().toISOString(), items: [] };
         }
@@ -520,23 +571,38 @@ export class ContentCompassServiceImpl implements ContentCompassService {
         limit = MAX_CANDIDATES,
     ): Promise<CandidateRecord[]> {
         const resolved: CandidateRecord[] = [];
-        for (const candidate of candidates) {
-            if (resolved.length >= limit) {
-                break;
-            }
-            try {
-                if (!await this.fileSystemGateway.fileExists(candidate.videoPath)) {
-                    continue;
+        let offset = 0;
+        // 分波次有界并发解析，既保持候选优先级顺序，又在凑足 limit 后立即止损不扫多余候选。
+        while (offset < candidates.length && resolved.length < limit) {
+            const batchSize = Math.max(CANDIDATE_CONCURRENCY, limit - resolved.length);
+            const batch = candidates.slice(offset, offset + batchSize);
+            offset += batch.length;
+            const batchResults = await mapWithConcurrency(
+                batch,
+                CANDIDATE_CONCURRENCY,
+                async (candidate): Promise<CandidateRecord | null> => {
+                    try {
+                        if (!await this.fileSystemGateway.fileExists(candidate.videoPath)) {
+                            return null;
+                        }
+                        const subtitlePath = await this.resolveSubtitlePath(candidate.record, candidate.videoPath);
+                        return subtitlePath ? { ...candidate, subtitlePath } : null;
+                    } catch (error) {
+                        this.logger.warn('content compass subtitle resolve failed', {
+                            video: candidate.record.file_name,
+                            error: this.errorMessage(error),
+                        });
+                        return null;
+                    }
+                },
+            );
+            for (const item of batchResults) {
+                if (item) {
+                    resolved.push(item);
+                    if (resolved.length >= limit) {
+                        break;
+                    }
                 }
-                const subtitlePath = await this.resolveSubtitlePath(candidate.record, candidate.videoPath);
-                if (subtitlePath) {
-                    resolved.push({ ...candidate, subtitlePath });
-                }
-            } catch (error) {
-                this.logger.warn('content compass subtitle resolve failed', {
-                    video: candidate.record.file_name,
-                    error: this.errorMessage(error),
-                });
             }
         }
         return resolved;
@@ -561,32 +627,88 @@ export class ContentCompassServiceImpl implements ContentCompassService {
     }
 
     private async listSubtitlePaths(directory: string): Promise<string[]> {
+        const now = Date.now();
         const cached = this.directorySubtitleCache.get(directory);
         if (cached) {
-            return cached;
+            if (now < cached.expiresAt) {
+                setLruEntry(this.directorySubtitleCache, directory, cached, MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES);
+                return cached.paths;
+            }
+            this.directorySubtitleCache.delete(directory);
         }
+        const inFlight = this.directorySubtitleInFlight.get(directory);
+        if (inFlight) {
+            return inFlight;
+        }
+        const scanTask = (async (): Promise<string[]> => {
+            try {
+                const fileNames = await this.fileSystemGateway.listFileNames(directory);
+                const subtitlePaths = fileNames
+                    .filter((fileName) => MediaUtil.isSubtitle(fileName))
+                    .map((fileName) => path.join(directory, fileName));
+                setLruEntry(
+                    this.directorySubtitleCache,
+                    directory,
+                    { paths: subtitlePaths, expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS },
+                    MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES,
+                );
+                return subtitlePaths;
+            } catch (error) {
+                this.logger.warn('content compass subtitle directory scan failed', {
+                    directory,
+                    error: this.errorMessage(error),
+                });
+                setLruEntry(
+                    this.directorySubtitleCache,
+                    directory,
+                    { paths: [], expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS },
+                    MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES,
+                );
+                return [];
+            }
+        })().finally(() => {
+            if (this.directorySubtitleInFlight.get(directory) === scanTask) {
+                this.directorySubtitleInFlight.delete(directory);
+            }
+        });
+        this.directorySubtitleInFlight.set(directory, scanTask);
+        return scanTask;
+    }
+
+    private async readSubtitleStat(subtitlePath: string): Promise<{ size: number; mtimeMs: number } | null> {
         try {
-            const fileNames = await this.fileSystemGateway.listFileNames(directory);
-            const subtitlePaths = fileNames
-                .filter((fileName) => MediaUtil.isSubtitle(fileName))
-                .map((fileName) => path.join(directory, fileName));
-            this.directorySubtitleCache.set(directory, subtitlePaths);
-            return subtitlePaths;
-        } catch (error) {
-            this.logger.warn('content compass subtitle directory scan failed', {
-                directory,
-                error: this.errorMessage(error),
-            });
-            this.directorySubtitleCache.set(directory, []);
-            return [];
+            const stat = await fs.stat(subtitlePath);
+            if (!stat.isFile()) {
+                return null;
+            }
+            return { size: stat.size, mtimeMs: stat.mtimeMs };
+        } catch {
+            return null;
         }
     }
 
     private async analyzeSubtitle(subtitlePath: string): Promise<SubtitleAnalysis | null> {
-        const fileSize = await this.fileSystemGateway.getFileSize(subtitlePath);
-        if (fileSize <= 0 || fileSize > MAX_SUBTITLE_BYTES) {
-            return null;
+        const statMeta = await this.readSubtitleStat(subtitlePath);
+        if (statMeta) {
+            if (statMeta.size <= 0 || statMeta.size > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
+            const fastCached = this.statAnalysisCache.get(subtitlePath);
+            if (
+                fastCached
+                && fastCached.size === statMeta.size
+                && fastCached.mtimeMs === statMeta.mtimeMs
+            ) {
+                setLruEntry(this.statAnalysisCache, subtitlePath, fastCached, MAX_ANALYSIS_CACHE_ENTRIES);
+                return fastCached.analysis;
+            }
+        } else {
+            const fileSize = await this.fileSystemGateway.getFileSize(subtitlePath);
+            if (fileSize <= 0 || fileSize > MAX_SUBTITLE_BYTES) {
+                return null;
+            }
         }
+
         const content = await this.fileSystemGateway.readTextFile(subtitlePath);
         const cacheKey = ObjUtil.hash({
             content,
@@ -594,25 +716,39 @@ export class ContentCompassServiceImpl implements ContentCompassService {
         });
         const cached = this.analysisCache.get(cacheKey);
         if (cached) {
-            // 刷新 LRU 顺序。
-            this.analysisCache.delete(cacheKey);
-            this.analysisCache.set(cacheKey, cached);
+            setLruEntry(this.analysisCache, cacheKey, cached, MAX_ANALYSIS_CACHE_ENTRIES);
+            if (statMeta) {
+                setLruEntry(
+                    this.statAnalysisCache,
+                    subtitlePath,
+                    { size: statMeta.size, mtimeMs: statMeta.mtimeMs, analysis: cached },
+                    MAX_ANALYSIS_CACHE_ENTRIES,
+                );
+            }
             return cached;
         }
         const lines = MediaUtil.isAss(subtitlePath) ? parseAss(content) : parseSrt(content);
         const usable = lines
             .filter((line) => line.contentEn.trim().length > 0)
             .slice(0, MAX_SCAN_LINES);
-        const sampled = this.sampleLines(usable);
-        if (sampled.length === 0) {
+        const sampledIndices = this.sampleLineIndices(usable.length);
+        if (sampledIndices.size === 0) {
             return null;
         }
 
+        // 单遍扫描同时完成全量词集合收集与抽样句分析，避免对同一抽样句重复调用 3 次 winkNLP。
         // 词集合走全量：它直接决定「这部视频里有多少到期词 / 学习词会复现」，
         // 抽样会把集合交集算成一个与真实值无关的数字。
         const contentLemmas = new Set<string>();
-        for (const line of usable) {
-            for (const token of analyzeWords(line.contentEn)) {
+        const sentences: AnalyzedSentence[] = [];
+        const frequencies = new Map<string, number>();
+        let totalContentTokens = 0;
+
+        this.scheduler.beginFrame();
+        for (let index = 0; index < usable.length; index++) {
+            const line = usable[index];
+            const tokens = analyzeWords(line.contentEn);
+            for (const token of tokens) {
                 if (token.type !== 'word') {
                     continue;
                 }
@@ -621,28 +757,27 @@ export class ContentCompassServiceImpl implements ContentCompassService {
                     contentLemmas.add(lemma);
                 }
             }
-        }
 
-        // 句级难度与主题词频只用于打分，抽样即可。
-        const sentences: AnalyzedSentence[] = [];
-        const frequencies = new Map<string, number>();
-        let totalContentTokens = 0;
-        for (const line of sampled) {
-            const analyzed = this.analyzeSentence(line.contentEn);
-            if (analyzed.words.length === 0) {
-                continue;
+            if (sampledIndices.has(index)) {
+                const analyzed = this.analyzeSentence(line.contentEn, tokens);
+                if (analyzed.words.length > 0) {
+                    sentences.push(analyzed);
+                    for (const token of tokens) {
+                        if (token.type !== 'word') {
+                            continue;
+                        }
+                        const lemma = token.lemma.toLowerCase();
+                        if (!isContentLemma(lemma)) {
+                            continue;
+                        }
+                        frequencies.set(lemma, (frequencies.get(lemma) ?? 0) + 1);
+                        totalContentTokens += 1;
+                    }
+                }
             }
-            sentences.push(analyzed);
-            for (const token of analyzeWords(line.contentEn)) {
-                if (token.type !== 'word') {
-                    continue;
-                }
-                const lemma = token.lemma.toLowerCase();
-                if (!isContentLemma(lemma)) {
-                    continue;
-                }
-                frequencies.set(lemma, (frequencies.get(lemma) ?? 0) + 1);
-                totalContentTokens += 1;
+
+            if ((index + 1) % YIELD_LINE_INTERVAL === 0) {
+                await this.scheduler.yieldIfNeeded();
             }
         }
         if (sentences.length === 0) {
@@ -657,40 +792,45 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             normalizedFrequency,
             sentences,
         };
-        this.analysisCache.set(cacheKey, analysis);
-        while (this.analysisCache.size > MAX_ANALYSIS_CACHE_ENTRIES) {
-            const oldest = this.analysisCache.keys().next();
-            if (oldest.done) {
-                break;
-            }
-            this.analysisCache.delete(oldest.value);
+        setLruEntry(this.analysisCache, cacheKey, analysis, MAX_ANALYSIS_CACHE_ENTRIES);
+        if (statMeta) {
+            setLruEntry(
+                this.statAnalysisCache,
+                subtitlePath,
+                { size: statMeta.size, mtimeMs: statMeta.mtimeMs, analysis },
+                MAX_ANALYSIS_CACHE_ENTRIES,
+            );
         }
         return analysis;
     }
 
     /**
-     * 均匀抽样，只用于「平均值」类打分（理解度、主题词频）。
+     * 均匀抽样行索引，只用于「平均值」类打分（理解度、主题词频）。
      *
      * 不要用它算集合类指标（例如到期词复现数）：抽样下的交集没有统计意义。
      *
-     * @param usable 已过滤空行并截断到扫描上限的字幕行。
-     * @returns 抽样后的行；不足上限时原样返回。
+     * @param totalLines 已过滤空行并截断到扫描上限的字幕总行数。
+     * @returns 抽样行索引集合。
      */
-    private sampleLines(usable: SrtLine[]): SrtLine[] {
-        if (usable.length <= MAX_SAMPLE_LINES) {
-            return usable;
+    private sampleLineIndices(totalLines: number): Set<number> {
+        const indices = new Set<number>();
+        if (totalLines <= MAX_SAMPLE_LINES) {
+            for (let index = 0; index < totalLines; index++) {
+                indices.add(index);
+            }
+            return indices;
         }
-        const step = usable.length / MAX_SAMPLE_LINES;
-        return Array.from({ length: MAX_SAMPLE_LINES }, (_, index) =>
-            usable[Math.min(usable.length - 1, Math.floor(index * step))],
-        );
+        const step = totalLines / MAX_SAMPLE_LINES;
+        for (let index = 0; index < MAX_SAMPLE_LINES; index++) {
+            indices.add(Math.min(totalLines - 1, Math.floor(index * step)));
+        }
+        return indices;
     }
 
-    private analyzeSentence(text: string): AnalyzedSentence {
+    private analyzeSentence(text: string, tokens: readonly AnalyzedToken[]): AnalyzedSentence {
         const words: AnalyzedSentence['words'] = [];
         let wordCount = 0;
         let longWordCount = 0;
-        const tokens = analyzeWords(text);
         tokens.forEach((token, index) => {
             if (token.type !== 'word') {
                 return;
@@ -723,19 +863,20 @@ export class ContentCompassServiceImpl implements ContentCompassService {
     private resolveDictionary(lemma: string, surface: string): ComprehensionDifficulty {
         const cached = this.dictionaryCache.get(lemma);
         if (cached) {
+            setLruEntry(this.dictionaryCache, lemma, cached, MAX_DICTIONARY_CACHE_ENTRIES);
             return cached;
         }
         try {
             const entry = this.dictionaryStore.lookup(lemma) ?? this.dictionaryStore.lookup(surface);
             const difficulty = resolveDictionaryDifficulty(entry);
-            this.dictionaryCache.set(lemma, difficulty);
+            setLruEntry(this.dictionaryCache, lemma, difficulty, MAX_DICTIONARY_CACHE_ENTRIES);
             return difficulty;
         } catch (error) {
             this.logger.warn('content compass dictionary lookup failed', {
                 lemma,
                 error: this.errorMessage(error),
             });
-            this.dictionaryCache.set(lemma, 'unknown');
+            setLruEntry(this.dictionaryCache, lemma, 'unknown', MAX_DICTIONARY_CACHE_ENTRIES);
             return 'unknown';
         }
     }
@@ -936,26 +1077,30 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             .filter((record) => record.current_position > 0)
             .slice(0, MAX_RECENT_PROFILE_VIDEOS);
         const recent = watched.length >= 3 ? watched : records.slice(0, MAX_RECENT_PROFILE_VIDEOS);
-        const profiles: Array<{ videoPath: string; frequency: Map<string, number> }> = [];
-        for (const record of recent) {
-            const videoPath = path.join(record.base_path, record.file_name);
-            try {
-                const subtitlePath = await this.resolveSubtitlePath(record, videoPath);
-                if (!subtitlePath) {
-                    continue;
+        const loaded = await mapWithConcurrency(
+            recent,
+            CANDIDATE_CONCURRENCY,
+            async (record) => {
+                const videoPath = path.join(record.base_path, record.file_name);
+                try {
+                    const subtitlePath = await this.resolveSubtitlePath(record, videoPath);
+                    if (!subtitlePath) {
+                        return null;
+                    }
+                    const analysis = await this.analyzeSubtitle(subtitlePath);
+                    return analysis ? { videoPath, frequency: analysis.normalizedFrequency } : null;
+                } catch (error) {
+                    this.logger.warn('content compass interest profile skipped', {
+                        video: record.file_name,
+                        error: this.errorMessage(error),
+                    });
+                    return null;
                 }
-                const analysis = await this.analyzeSubtitle(subtitlePath);
-                if (analysis) {
-                    profiles.push({ videoPath, frequency: analysis.normalizedFrequency });
-                }
-            } catch (error) {
-                this.logger.warn('content compass interest profile skipped', {
-                    video: record.file_name,
-                    error: this.errorMessage(error),
-                });
-            }
-        }
-        return profiles;
+            },
+        );
+        return loaded.filter(
+            (profile): profile is { videoPath: string; frequency: Map<string, number> } => profile !== null,
+        );
     }
 
     private errorMessage(error: unknown): string {

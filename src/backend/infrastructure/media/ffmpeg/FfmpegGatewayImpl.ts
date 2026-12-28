@@ -195,7 +195,8 @@ export default class FfmpegGatewayImpl implements FfmpegGateway {
         options: FfmpegRunOptions = {},
     ): Promise<Array<{ time: number; path: string }>> {
         this.assertInputFileExists(args.inputFile);
-        const duration = await this.duration(args.inputFile);
+        // 上层批量抽帧已预先探测时长时直接复用，避免单帧并发调用触发 N 次冗余 ffprobe。
+        const duration = options.inputDurationSecond ?? await this.duration(args.inputFile);
         const outputs: Array<{ time: number; path: string }> = [];
         for (const [index, timeSecond] of args.timeSeconds.entries()) {
             // 钳制到结尾前：超出时长时 ffmpeg 会静默产出空文件。
@@ -208,7 +209,7 @@ export default class FfmpegGatewayImpl implements FfmpegGateway {
             );
             // 静默失败（seek 落在无关键帧区间）会留下 0 字节文件，不能交给向量模型。
             try {
-                if (fs.statSync(outputFile).size > 0) {
+                if ((await fs.promises.stat(outputFile)).size > 0) {
                     outputs.push({ time: clamped, path: outputFile });
                 }
             } catch {

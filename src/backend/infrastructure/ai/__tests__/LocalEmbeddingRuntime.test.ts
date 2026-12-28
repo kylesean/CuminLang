@@ -716,4 +716,94 @@ describe('LocalEmbeddingRuntime', () => {
         await expect(installPromise).rejects.toThrow();
         expect(getAttemptOrder).toEqual([primary]);
     });
+
+    it('embedImages 以有界并发（concurrency = 3）处理图像批请求并严格保持返回顺序', async () => {
+        directory = await fs.mkdtemp(path.join(os.tmpdir(), 'dashplayer-embedding-'));
+        await seedSparseVerifiedModel(directory);
+        await seedMockRuntime(directory);
+        const mmprojDir = path.join(directory, LOCAL_EMBEDDING_MMPROJ.id);
+        await fs.mkdir(mmprojDir, { recursive: true });
+        const mmprojPath = path.join(mmprojDir, LOCAL_EMBEDDING_MMPROJ.file);
+        const handle = await fs.open(mmprojPath, 'w');
+        try {
+            await handle.truncate(LOCAL_EMBEDDING_MMPROJ.bytes);
+        } finally {
+            await handle.close();
+        }
+        const mmStat = await fs.stat(mmprojPath);
+        await fs.writeFile(
+            `${mmprojPath}${LOCAL_AI_INTEGRITY_MARKER_SUFFIX}`,
+            JSON.stringify({
+                modelId: LOCAL_EMBEDDING_MMPROJ.id,
+                sha256: LOCAL_EMBEDDING_MMPROJ.sha256,
+                size: mmStat.size,
+                mtimeMs: mmStat.mtimeMs,
+            }),
+            'utf-8',
+        );
+
+        spawnMock.mockImplementation(() => new FakeLlamaChildProcess());
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        const pendingResolvers = new Map<string, () => void>();
+        undiciFetchMock.mockImplementation(async (url: string, init?: { body?: string }) => {
+            if (url.endsWith('/health')) {
+                return { ok: true, body: { cancel: vi.fn() } };
+            }
+            const parsed = JSON.parse(init?.body ?? '{}') as {
+                input?: Array<{ content?: Array<{ image_url?: { url?: string } }> }>;
+            };
+            const dataUrl = parsed.input?.[0]?.content?.[0]?.image_url?.url ?? '';
+            const payload = Buffer.from(dataUrl.split(',')[1] ?? '', 'base64').toString('utf8');
+            const id = Number(payload.replace('img-', ''));
+
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise<void>((resolve) => {
+                pendingResolvers.set(payload, resolve);
+            });
+            inFlight -= 1;
+
+            const vector = Array.from({ length: LOCAL_EMBEDDING_DIMENSION }, (_, idx) => (idx === 0 ? id : 0));
+            return {
+                ok: true,
+                json: async () => ({ data: [{ embedding: vector }] }),
+            };
+        });
+
+        const runtime = new LocalEmbeddingRuntime({
+            provideDirectory: async () => directory!,
+            ensurePathAccessible: async () => undefined,
+        } as never);
+
+        try {
+            const images = Array.from({ length: 6 }, (_, idx) => ({
+                data: Buffer.from(`img-${idx}`),
+                mimeType: 'image/jpeg',
+            }));
+            const promise = runtime.embedImages(images);
+
+            await vi.waitFor(() => expect(pendingResolvers.size).toBe(3));
+            expect(maxInFlight).toBe(3);
+
+            // 倒序完成第一批，验证后续任务被接力派发且最终结果按原始下标排序。
+            pendingResolvers.get('img-2')?.();
+            pendingResolvers.get('img-1')?.();
+            pendingResolvers.get('img-0')?.();
+
+            await vi.waitFor(() => expect(pendingResolvers.size).toBe(6));
+            expect(maxInFlight).toBe(3);
+
+            pendingResolvers.get('img-5')?.();
+            pendingResolvers.get('img-4')?.();
+            pendingResolvers.get('img-3')?.();
+
+            const vectors = await promise;
+            expect(vectors).not.toBeNull();
+            expect(vectors!.map((v) => v[0])).toEqual([0, 1, 2, 3, 4, 5]);
+        } finally {
+            await runtime.shutdown();
+        }
+    });
 });

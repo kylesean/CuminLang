@@ -61,6 +61,7 @@ export class SherpaOnnxTtsCli {
                 `--vits-model=${params.modelPath}`,
                 `--vits-tokens=${params.tokensPath}`,
                 `--vits-data-dir=${params.dataDir}`,
+                '--num-threads=2',
                 `--output-filename=${params.outputPath}`,
                 safeText,
             ];

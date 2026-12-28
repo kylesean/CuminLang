@@ -26,6 +26,9 @@ type MatchedLine = {
     matchedWords: string[];
 };
 
+/** 裁切候选内存缓存上限（LRU 淘汰）。 */
+const MAX_CANDIDATE_CACHE_ENTRIES = 32;
+
 /**
  * 将共享字幕生词结果转换为裁切候选片段。
  *
@@ -52,7 +55,11 @@ export default class VideoLearningClipAnalysis {
      */
     public getCachedCandidates(videoPath: string, srtKey: string): ClipCandidate[] | undefined {
         const cached = this.candidates.get(srtKey);
-        return cached ? this.toCandidates(videoPath, srtKey, cached) : undefined;
+        if (!cached) {
+            return undefined;
+        }
+        this.setCandidateCache(srtKey, cached);
+        return this.toCandidates(videoPath, srtKey, cached);
     }
 
     /**
@@ -111,6 +118,7 @@ export default class VideoLearningClipAnalysis {
     ): Promise<ClipCandidate[]> {
         const cachedLines = this.candidates.get(srtKey);
         if (cachedLines) {
+            this.setCandidateCache(srtKey, cachedLines);
             return this.toCandidates(videoPath, srtKey, cachedLines);
         }
 
@@ -137,8 +145,20 @@ export default class VideoLearningClipAnalysis {
             return { indexInSrt, matchedWords };
         });
 
-        this.candidates.set(srtKey, lines);
+        this.setCandidateCache(srtKey, lines);
         return this.toCandidates(videoPath, srtKey, lines);
+    }
+
+    private setCandidateCache(srtKey: string, lines: MatchedLine[]): void {
+        this.candidates.delete(srtKey);
+        this.candidates.set(srtKey, lines);
+        while (this.candidates.size > MAX_CANDIDATE_CACHE_ENTRIES) {
+            const oldest = this.candidates.keys().next();
+            if (oldest.done) {
+                break;
+            }
+            this.candidates.delete(oldest.value);
+        }
     }
 
     /**

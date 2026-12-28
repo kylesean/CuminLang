@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import * as path from 'path';
 
@@ -111,5 +113,61 @@ describe('本地 TTS 音色回退', () => {
             engine: 'kokoro',
             speakerId: 1,
         }));
+    });
+
+    it('缓存已探测可用音色避免重复扫盘，在音色设置变更、显式失效或模型目录变动时重新探测', async () => {
+        let selectedVoice = 'en-US-lessac-medium';
+        const installed = new Set(['vits-piper-en_US-lessac-medium', 'vits-piper-en_GB-alan-medium']);
+        const cli = { run: vi.fn().mockResolvedValue('/tmp/out.wav') };
+        const fileSystemGateway = {
+            pathIsMissing: vi.fn(async (filePath: string) => {
+                const dirName = path.basename(path.dirname(filePath));
+                return !installed.has(dirName);
+            }),
+            ensureDirectory: vi.fn(),
+        };
+        const tempModelsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'cl-tts-cache-'));
+        try {
+            const storageDirectoryProvider = {
+                provideDirectory: vi.fn(async (target: StorageDirectoryTarget) => (
+                    target === StorageDirectoryTarget.MODELS ? tempModelsRoot : '/tmp'
+                )),
+            };
+            const service = new LocalTtsServiceImpl(
+                storageDirectoryProvider as never,
+                cli as never,
+                fileSystemGateway as never,
+                { getSherpaTtsVoice: () => selectedVoice } as never,
+            );
+
+            await service.synthesize('hello');
+            const callsAfterFirst = fileSystemGateway.pathIsMissing.mock.calls.length;
+            expect(callsAfterFirst).toBeGreaterThan(0);
+
+            // 相同设置与未变目录：第二次合成与 resolveActiveVoiceId 直接命中缓存，零新增扫盘。
+            await service.synthesize('world');
+            expect(await service.resolveActiveVoiceId()).toBe('en-US-lessac-medium');
+            expect(fileSystemGateway.pathIsMissing).toHaveBeenCalledTimes(callsAfterFirst);
+
+            // 设置切换音色：自动失效并重新探测新音色。
+            selectedVoice = 'en-GB-alan-medium';
+            expect(await service.resolveActiveVoiceId()).toBe('en-GB-alan-medium');
+            const callsAfterSettingChange = fileSystemGateway.pathIsMissing.mock.calls.length;
+            expect(callsAfterSettingChange).toBeGreaterThan(callsAfterFirst);
+
+            // 显式 invalidateVoiceCache 后再次探测。
+            service.invalidateVoiceCache();
+            await service.synthesize('again');
+            const callsAfterInvalidate = fileSystemGateway.pathIsMissing.mock.calls.length;
+            expect(callsAfterInvalidate).toBeGreaterThan(callsAfterSettingChange);
+
+            // 模型目录发生变化（模拟下载/删除子目录导致目录 mtime 变更）：自动失效并重新探测。
+            const future = new Date(Date.now() + 5_000);
+            await fs.utimes(tempModelsRoot, future, future);
+            await service.synthesize('after-dir-change');
+            expect(fileSystemGateway.pathIsMissing.mock.calls.length).toBeGreaterThan(callsAfterInvalidate);
+        } finally {
+            await fs.rm(tempModelsRoot, { recursive: true, force: true });
+        }
     });
 });

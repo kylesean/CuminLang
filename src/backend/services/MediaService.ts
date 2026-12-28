@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'path';
 import { inject, injectable } from 'inversify';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
@@ -54,12 +55,20 @@ export default interface MediaService {
 
 
 
+/** 时长内存缓存上限（LRU 淘汰）。 */
+const MAX_DURATION_CACHE_ENTRIES = 512;
+
+interface DurationCacheEntry {
+    duration: number;
+    mtimeMs: number | null;
+}
+
 /**
  * 提供媒体文件信息、时长读取和缩略图生成能力。
  */
 @injectable()
 export class MediaServiceImpl implements MediaService {
-    private readonly durationCache = new Map<string, number>();
+    private readonly durationCache = new Map<string, DurationCacheEntry>();
     private readonly inFlightThumbnails = new Map<string, Promise<string>>();
 
     public constructor(
@@ -201,16 +210,37 @@ export class MediaServiceImpl implements MediaService {
      * @returns 大于零的媒体时长，单位为秒。
      */
     private async readPositiveDuration(sourceFilePath: string): Promise<number> {
+        const mtimeMs = await this.readFileMtimeMs(sourceFilePath);
         const cached = this.durationCache.get(sourceFilePath);
-        if (cached !== undefined) {
-            return cached;
+        if (cached !== undefined && cached.mtimeMs === mtimeMs) {
+            this.durationCache.delete(sourceFilePath);
+            this.durationCache.set(sourceFilePath, cached);
+            return cached.duration;
         }
         const duration = await this.ffmpegService.duration(sourceFilePath);
         if (!Number.isFinite(duration) || duration <= 0) {
             throw new Error(`无法读取有效的媒体时长：${sourceFilePath}`);
         }
-        this.durationCache.set(sourceFilePath, duration);
+        this.durationCache.delete(sourceFilePath);
+        this.durationCache.set(sourceFilePath, { duration, mtimeMs });
+        while (this.durationCache.size > MAX_DURATION_CACHE_ENTRIES) {
+            const oldest = this.durationCache.keys().next();
+            if (oldest.done) {
+                break;
+            }
+            this.durationCache.delete(oldest.value);
+        }
         return duration;
+    }
+
+    private async readFileMtimeMs(filePath: string): Promise<number | null> {
+        try {
+            const stat = await fs.stat(filePath);
+            return stat.isFile() ? stat.mtimeMs : null;
+        } catch {
+            // 内存虚拟文件系统测试路径无真实磁盘节点时返回 null，保持缓存行为可用。
+            return null;
+        }
     }
 
     /**

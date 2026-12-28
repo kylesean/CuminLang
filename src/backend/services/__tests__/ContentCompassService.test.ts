@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
     ipcRenderer: undefined,
 }));
 
+import * as VocabularyMatcher from '@/backend/utils/language/VocabularyMatcher';
 import { ContentCompassServiceImpl } from '@/backend/services/ContentCompassService';
 import type BuiltinDictionaryStore from '@/backend/services/gateways/translate/BuiltinDictionaryStore';
 import { builtinDictionaryMetaStub } from '@/test/builtinDictionaryFixture';
@@ -56,6 +57,7 @@ interface Harness {
     service: ContentCompassServiceImpl;
     memoryDb: MemoryDb;
     directory: string;
+    fileSystemGateway: FileSystemGatewayImpl;
 }
 
 const buildHarness = async (
@@ -73,15 +75,16 @@ const buildHarness = async (
     const memoryDb = createMemoryDb();
     const watchHistoryRepository = new WatchHistoryRepositoryImpl(memoryDb.db);
     const learningDataRepository = new LearningDataRepositoryImpl(memoryDb.db);
-    const service = new ContentCompassServiceImpl(
-        watchHistoryRepository,
-        learningDataRepository,
-        new FileSystemGatewayImpl(),
-        dictionary,
-        new MediaPathRegistry(),
-        embedding,
-    );
-    return { service, memoryDb, directory };
+        const fileSystemGateway = new FileSystemGatewayImpl();
+        const service = new ContentCompassServiceImpl(
+            watchHistoryRepository,
+            learningDataRepository,
+            fileSystemGateway,
+            dictionary,
+            new MediaPathRegistry(),
+            embedding,
+        );
+        return { service, memoryDb, directory, fileSystemGateway };
 };
 
 const writeMedia = async (
@@ -578,6 +581,85 @@ My grandmother baked a lemon cake in the kitchen.
 
             expect(stats.shown).toBe(2);
             expect(attribution.overall.counts.recalled).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('未变更字幕命中 (path, size, mtimeMs) 快速缓存跳过读盘，单次分析仅分词一次且文件修改后自动失效', async () => {
+        harness = await buildHarness();
+        await writeMedia(harness.directory, 'cached.mp4', SRT_DUE);
+        await insertHistory(harness.memoryDb, [{
+            id: 'cached-video',
+            basePath: harness.directory,
+            fileName: 'cached.mp4',
+            updatedAt: new Date().toISOString(),
+        }]);
+        await seedLearning(harness.memoryDb, 'journey', new Date(Date.now() - 60_000).toISOString());
+
+        const readSpy = vi.spyOn(harness.fileSystemGateway, 'readTextFile');
+        const analyzeSpy = vi.spyOn(VocabularyMatcher, 'analyzeWords');
+
+        try {
+            const first = await harness.service.list({ limit: 1 });
+            expect(first.items[0].reason.dueCount).toBe(1);
+            expect(readSpy).toHaveBeenCalledTimes(1);
+            // SRT_DUE 共 2 条字幕行，抽样与全量共用单遍分词结果，不再重复 3 次分词。
+            expect(analyzeSpy).toHaveBeenCalledTimes(2);
+
+            // 第二次请求字幕文件未变化：直接命中 stat 二级缓存，不再读盘也不再分词。
+            const second = await harness.service.list({ limit: 1 });
+            expect(second.items[0].reason.dueCount).toBe(1);
+            expect(readSpy).toHaveBeenCalledTimes(1);
+            expect(analyzeSpy).toHaveBeenCalledTimes(2);
+
+            // 覆写字幕文件并显式推进 mtime：快速缓存失效，重新读盘并反映新内容。
+            const srtPath = path.join(harness.directory, 'cached.srt');
+            await fs.writeFile(srtPath, SRT_OTHER, 'utf8');
+            const future = new Date(Date.now() + 5_000);
+            await fs.utimes(srtPath, future, future);
+
+            const third = await harness.service.list({ limit: 1 });
+            expect(third.items[0].reason.dueCount).toBe(0);
+            expect(readSpy).toHaveBeenCalledTimes(2);
+            expect(analyzeSpy).toHaveBeenCalledTimes(3);
+        } finally {
+            readSpy.mockRestore();
+            analyzeSpy.mockRestore();
+        }
+    });
+
+    it('目录字幕扫描缓存带 30 秒 TTL，窗口内复用、超时后重新探测新字幕', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            vi.setSystemTime(new Date('2026-07-01T00:00:00.000Z'));
+            harness = await buildHarness();
+            await fs.writeFile(path.join(harness.directory, 'late.mp4'), 'video');
+            await insertHistory(harness.memoryDb, [{
+                id: 'late-video',
+                basePath: harness.directory,
+                fileName: 'late.mp4',
+                updatedAt: '2026-07-01T00:00:00.000Z',
+            }]);
+
+            const listDirSpy = vi.spyOn(harness.fileSystemGateway, 'listFileNames');
+
+            const initial = await harness.service.list({ limit: 1 });
+            expect(initial.items).toHaveLength(0);
+            expect(listDirSpy).toHaveBeenCalledTimes(1);
+
+            // 30 秒内添加字幕：TTL 未过期，复用目录缓存不重复扫盘。
+            await fs.writeFile(path.join(harness.directory, 'late.srt'), SRT_DUE, 'utf8');
+            vi.setSystemTime(new Date('2026-07-01T00:00:15.000Z'));
+            const withinTtl = await harness.service.list({ limit: 1 });
+            expect(withinTtl.items).toHaveLength(0);
+            expect(listDirSpy).toHaveBeenCalledTimes(1);
+
+            // 超过 30 秒 TTL 后重新扫盘并发现新字幕。
+            vi.setSystemTime(new Date('2026-07-01T00:00:31.000Z'));
+            const afterTtl = await harness.service.list({ limit: 1 });
+            expect(afterTtl.items.map((item) => item.videoId)).toEqual(['late-video']);
+            expect(listDirSpy).toHaveBeenCalledTimes(2);
         } finally {
             vi.useRealTimers();
         }

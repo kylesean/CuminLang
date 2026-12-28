@@ -122,4 +122,24 @@ describe('字幕生词分析：被取代任务的活跃判定', () => {
         expect(res2.fileHash).toBe('hash-shared');
         expect(caller2Progress).toContain(100);
     });
+
+    it('states 缓存上限 16，超出时按 LRU 淘汰最久未用字幕状态且刷新访问可保活', async () => {
+        const matchMock = vi.fn().mockResolvedValue([[]]);
+        const service = makeService(matchMock);
+
+        for (let i = 0; i < 16; i++) {
+            await service.analyze(`hash-${i}`, ['hello']);
+        }
+        expect(matchMock).toHaveBeenCalledTimes(16);
+
+        // 命中 hash-0 刷新其 LRU 顺序，使其不再是最旧条目。
+        await service.analyze('hash-0', ['hello']);
+        expect(matchMock).toHaveBeenCalledTimes(16);
+
+        // 插入第 17 条时应淘汰真正最久未访问的 hash-1，而非被刷新过的 hash-0。
+        await service.analyze('hash-16', ['hello']);
+        expect(service.getStatus('hash-0').status).toBe('completed');
+        expect(service.getStatus('hash-1').status).toBe('idle');
+        expect(service.getStatus('hash-16').status).toBe('completed');
+    });
 });

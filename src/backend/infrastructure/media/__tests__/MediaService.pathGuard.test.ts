@@ -119,4 +119,62 @@ describe('MediaService 媒体路径授权', () => {
             await fs.rm(tempRoot, { recursive: true, force: true });
         }
     });
+
+    it('durationCache 记录 mtimeMs 防文件覆写读旧值，并在超过 512 条时按 LRU 淘汰', async () => {
+        const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'cl-media-duration-cache-'));
+        try {
+            const mediaFile = path.join(tempRoot, 'clip.mp4');
+            await fs.writeFile(mediaFile, 'v1');
+
+            const durationMock = vi.fn()
+                .mockResolvedValueOnce(12)
+                .mockResolvedValueOnce(34);
+            const realProvider = {
+                provideDirectory: vi.fn(async (target: StorageDirectoryTarget) =>
+                    target === StorageDirectoryTarget.LIBRARY_ROOT ? tempRoot : path.join(tempRoot, 'temp')),
+                ensurePathAccessPermissionIfExists: vi.fn(async () => undefined),
+            } as unknown as StorageDirectoryProvider;
+            const realService = new MediaServiceImpl(
+                realProvider,
+                { duration: durationMock } as unknown as FfmpegService,
+                new FileSystemGatewayImpl(),
+                new MediaPathRegistry(),
+            );
+
+            expect(await realService.duration(mediaFile)).toBe(12);
+            expect(await realService.duration(mediaFile)).toBe(12);
+            expect(durationMock).toHaveBeenCalledTimes(1);
+
+            // 覆写文件并变更 mtimeMs：旧缓存必须失效并重新探测。
+            await fs.writeFile(mediaFile, 'v2-updated');
+            const future = new Date(Date.now() + 5_000);
+            await fs.utimes(mediaFile, future, future);
+
+            expect(await realService.duration(mediaFile)).toBe(34);
+            expect(durationMock).toHaveBeenCalledTimes(2);
+        } finally {
+            await fs.rm(tempRoot, { recursive: true, force: true });
+        }
+
+        // 超过 512 条时按 LRU 淘汰最久未访问路径
+        const lruDurationMock = vi.fn(async () => 42);
+        const lruService = new MediaServiceImpl(
+            createProvider(),
+            { duration: lruDurationMock } as unknown as FfmpegService,
+            gateway as unknown as FileSystemGateway,
+            registry,
+        );
+        for (let i = 0; i < 513; i++) {
+            const filePath = path.join(LIBRARY_ROOT, 'videos', `v-${i}.mp4`);
+            await gateway.writeTextFile(filePath, 'bytes');
+            await lruService.duration(filePath);
+        }
+        expect(lruDurationMock).toHaveBeenCalledTimes(513);
+
+        // 最早插入的 v-0.mp4 已被 LRU 淘汰，再次查询会触发重探测；较新的 v-512.mp4 仍命中缓存。
+        await lruService.duration(path.join(LIBRARY_ROOT, 'videos', 'v-512.mp4'));
+        expect(lruDurationMock).toHaveBeenCalledTimes(513);
+        await lruService.duration(path.join(LIBRARY_ROOT, 'videos', 'v-0.mp4'));
+        expect(lruDurationMock).toHaveBeenCalledTimes(514);
+    });
 });

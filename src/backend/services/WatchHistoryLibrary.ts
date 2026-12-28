@@ -11,6 +11,33 @@ import TimeUtil from '@/common/utils/TimeUtil';
 import { getHtml5VariantPath } from '@/backend/services/watch-history-file-rules';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
 
+/** 启动清理阶段并发探测文件缺失状态的并发度上限。 */
+const CLEAN_PROBE_CONCURRENCY = 8;
+
+async function mapWithConcurrency<T, R>(
+    items: readonly T[],
+    concurrencyLimit: number,
+    worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+    if (items.length === 0) {
+        return [];
+    }
+    const results = new Array<R>(items.length);
+    let cursor = 0;
+    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
+    const runWorker = async (): Promise<void> => {
+        while (true) {
+            const index = cursor++;
+            if (index >= items.length) {
+                return;
+            }
+            results[index] = await worker(items[index], index);
+        }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    return results;
+}
+
 /**
  * 负责扫描媒体文件并维护观看历史数据库记录。
  *
@@ -183,23 +210,33 @@ export default class WatchHistoryLibrary {
      */
     public async cleanDeletedRecords(): Promise<void> {
         const files = await this.watchHistoryRepository.listDistinctBasePathFileName();
-        const deletedFiles: typeof files = [];
-        for (const file of files) {
-            if (await this.fileSystemGateway.pathIsMissing(path.join(file.base_path, file.file_name))) {
-                deletedFiles.push(file);
-            }
+        if (files.length === 0) {
+            return;
+        }
+        const missingFlags = await mapWithConcurrency(
+            files,
+            CLEAN_PROBE_CONCURRENCY,
+            (file) => this.fileSystemGateway.pathIsMissing(path.join(file.base_path, file.file_name)),
+        );
+        const deletedFiles = files.filter((_, index) => missingFlags[index]);
+        if (deletedFiles.length === 0) {
+            return;
         }
 
-        for (const { base_path, file_name } of deletedFiles) {
-            const records = await this.watchHistoryRepository.findByBasePathFileName(
-                base_path,
-                file_name,
-            );
-            for (const record of records) {
-                await this.watchHistoryExtRepository.deleteByWatchHistoryId(record.id);
-            }
-            await this.watchHistoryRepository.deleteByBasePathFileName(base_path, file_name);
-        }
+        const recordGroups = await Promise.all(
+            deletedFiles.map(({ base_path, file_name }) => (
+                this.watchHistoryRepository.findByBasePathFileName(base_path, file_name)
+            )),
+        );
+        const extIds = recordGroups.flat().map((record) => record.id);
+        await Promise.all(
+            extIds.map((id) => this.watchHistoryExtRepository.deleteByWatchHistoryId(id)),
+        );
+        await Promise.all(
+            deletedFiles.map(({ base_path, file_name }) => (
+                this.watchHistoryRepository.deleteByBasePathFileName(base_path, file_name)
+            )),
+        );
     }
 
     /**
