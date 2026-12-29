@@ -325,5 +325,35 @@
         "reasonLowScore": "Last score {{score}}",
         "reasonPronunciationTag": "Pronunciation focus",
         "reasonFrequentReplay": "Replayed often"
+    },
+    "shortcutCheatSheet": {
+        "title": "Keyboard shortcuts",
+        "subtitle": "Press ? anytime to toggle; custom bindings stay in sync",
+        "customizeAll": "Customize all shortcuts",
+        "click": "Click",
+        "unassigned": "Unset",
+        "groups": {
+            "playback": "Playback & navigation",
+            "listening": "Listening drills",
+            "subtitle": "Subtitles & chunks",
+            "review": "Review & shadowing"
+        },
+        "items": {
+            "playPause": "Play / Pause",
+            "prevNextSentence": "Previous / Next line",
+            "seekBackwardForward": "Seek −5s / +5s",
+            "repeatSentence": "Repeat current line",
+            "peekSubtitle": "Hold to peek subtitle",
+            "slowReplaySentence": "{{rate}}× slow replay",
+            "repeatSingleSentence": "Loop single line",
+            "autoPause": "Auto-pause at line end",
+            "toggleSubtitleTracks": "Toggle EN / ZH / Bilingual",
+            "collectChunk": "Save multi-word chunk",
+            "searchTranscript": "Search transcript",
+            "reviewRevealOrReplay": "Reveal answer / Replay clip",
+            "reviewNormalReplay": "Replay at 1×",
+            "reviewSlowReplay": "Replay at 0.8×",
+            "reviewFsrsRatings": "FSRS quick rating"
+        }
     }
 }

@@ -9,7 +9,7 @@
  * - `dp-gothic`（dark）
  * - `dp-y2k`（light / dark）
  *
- * 依次巡检 `/#/`、`/#/settings/learning`、`/#/context-studio`，输出全量截图与 JSON 体检报告。
+ * 依次巡检 `/#/`、示范片段播放页（`player-demo`）、`/#/settings/learning`、`/#/context-studio`，输出全量截图与 JSON 体检报告。
  *
  * 用法：
  *   node qa/scripts/theme-visual-audit.mjs --out /tmp/cumin-theme-audit
@@ -35,13 +35,15 @@ const qaTestIds = await import(
 
 const { CURRENT_ONBOARDING_VERSION } = onboardingConstants;
 const { ONBOARDING_COMPLETED_VERSION_KEY } = systemConfigKeys;
-const { APP_SHELL_TESTIDS, NAV_TESTIDS, SETTINGS_SIDEBAR_TESTID } = qaTestIds;
+const { APP_SHELL_TESTIDS, NAV_TESTIDS, PLAYER_UI_TESTIDS, SETTINGS_SIDEBAR_TESTID } = qaTestIds;
 
 const CONFIG_FILE_NAME = 'config.dev.json';
 const LAUNCH_TIMEOUT_MS = 120_000;
 const ENTRY_TIMEOUT_MS = 15_000;
+const PLAYER_READY_TIMEOUT_MS = 25_000;
 const THEME_SWITCH_TIMEOUT_MS = 15_000;
 const HORIZONTAL_OVERFLOW_TOLERANCE_PX = 2;
+const DEMO_CLIP_BUTTON_TESTID = 'home-demo-clip-btn';
 
 const THEME_MATRIX = [
     { family: 'neutral', slug: 'dp-neutral', mode: 'light', expectDark: false },
@@ -59,6 +61,7 @@ const VIEWPORTS = [
 
 const PAGES = [
     { id: 'home', hash: '#/' },
+    { id: 'player-demo', hash: '#/player/demo' },
     { id: 'settings-learning', hash: '#/settings/learning' },
     { id: 'context-studio', hash: '#/context-studio' },
 ];
@@ -219,8 +222,127 @@ async function switchAppearance(page, baseAppearance, combo) {
     });
 }
 
+/** 等待当前页面动画与排版进入稳定态。 */
+async function waitForPageSettled(page) {
+    await page.evaluate(async () => {
+        if (typeof document.getAnimations === 'function') {
+            await Promise.race([
+                Promise.allSettled(document.getAnimations().map((anim) => anim.finished)),
+                new Promise((resolve) => setTimeout(resolve, 400)),
+            ]);
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+}
+
+/**
+ * 暂停并释放当前页面内所有 `<video>` / `<audio>` 媒体句柄，避免切换页面或退出时残留文件流。
+ */
+async function releasePlayerMediaHandles(page) {
+    await page.evaluate(() => {
+        const mediaElements = document.querySelectorAll('video, audio');
+        for (const media of mediaElements) {
+            try {
+                media.pause();
+                media.removeAttribute('src');
+                media.load();
+            } catch {
+                // 忽略已卸载或不可操作元素的异常
+            }
+        }
+    });
+}
+
+/**
+ * 打开内置 20 秒示范片段播放页并等待主字幕与音频渲染就绪。
+ *
+ * 首次从空历史首页优先点击「先用示范片段体验（10 秒上手）」按钮走完整用户动线；
+ * 后续巡检复用已入库的 `videoId`（或直接通过 `watch-history/open-demo` IPC 幂等获取）。
+ */
+async function openDemoPlayerPage(page, demoState) {
+    if (!demoState.videoId) {
+        const demoButton = page.getByTestId(DEMO_CLIP_BUTTON_TESTID);
+        const buttonVisible = await demoButton.isVisible().catch(() => false);
+        if (buttonVisible) {
+            await demoButton.click();
+            await page.waitForFunction(
+                () => /^#\/player\/[^/?#]+/.test(window.location.hash),
+                null,
+                { timeout: PLAYER_READY_TIMEOUT_MS },
+            );
+            const matchedHash = await page.evaluate(() => window.location.hash);
+            const match = matchedHash.match(/^#\/player\/([^/?#]+)/);
+            if (match?.[1]) {
+                demoState.videoId = decodeURIComponent(match[1]);
+                demoState.hash = `#/player/${encodeURIComponent(demoState.videoId)}`;
+            }
+        }
+    }
+
+    if (!demoState.videoId) {
+        const opened = await page.evaluate(async () => {
+            return window.electron.call('watch-history/open-demo');
+        });
+        if (!opened?.videoId) {
+            throw new Error('通过 watch-history/open-demo 打开示范片段失败：未返回 videoId');
+        }
+        demoState.videoId = opened.videoId;
+        demoState.hash = `#/player/${encodeURIComponent(opened.videoId)}`;
+    }
+
+    await page.evaluate((targetHash) => {
+        if (window.location.hash !== targetHash) {
+            window.location.hash = targetHash;
+        }
+    }, demoState.hash);
+
+    await page.waitForFunction(
+        ({ mainSubtitleTestId, podcastCounterTestId, podcastProgressTestId }) => {
+            if (!window.location.hash.startsWith('#/player/')) {
+                return false;
+            }
+            const media = document.querySelector('video, audio');
+            if (!media || media.error || media.readyState < 1) {
+                return false;
+            }
+            const mainSubtitle = document.querySelector(`[data-testid="${mainSubtitleTestId}"]`);
+            if (mainSubtitle && (mainSubtitle.textContent?.trim().length ?? 0) > 0) {
+                return true;
+            }
+            const podcastCounter = document.querySelector(`[data-testid="${podcastCounterTestId}"]`);
+            if (podcastCounter && /\d+\s*\/\s*\d+/.test(podcastCounter.textContent ?? '')) {
+                return Boolean(document.querySelector(`[data-testid="${podcastProgressTestId}"]`));
+            }
+            return false;
+        },
+        {
+            mainSubtitleTestId: PLAYER_UI_TESTIDS.mainSubtitleContent,
+            podcastCounterTestId: PLAYER_UI_TESTIDS.podcastSentenceCounter,
+            podcastProgressTestId: PLAYER_UI_TESTIDS.podcastSentenceProgress,
+        },
+        { timeout: PLAYER_READY_TIMEOUT_MS },
+    );
+
+    // 暂停示范音频，防止截屏与 DOM 体检期间自动切句导致帧不稳定
+    await page.evaluate(() => {
+        for (const media of document.querySelectorAll('video, audio')) {
+            try {
+                media.pause();
+            } catch {
+                // 忽略暂停异常
+            }
+        }
+    });
+}
+
 /** 切换 Hash 路由并等待目标页面主要内容就绪。 */
-async function navigateToPage(page, pageSpec) {
+async function navigateToPage(page, pageSpec, demoState) {
+    if (pageSpec.id === 'player-demo') {
+        await openDemoPlayerPage(page, demoState);
+        await waitForPageSettled(page);
+        return demoState.hash;
+    }
+
     await page.evaluate((targetHash) => {
         if (window.location.hash !== targetHash) {
             window.location.hash = targetHash;
@@ -247,15 +369,8 @@ async function navigateToPage(page, pageSpec) {
         );
     }
 
-    await page.evaluate(async () => {
-        if (typeof document.getAnimations === 'function') {
-            await Promise.race([
-                Promise.allSettled(document.getAnimations().map((anim) => anim.finished)),
-                new Promise((resolve) => setTimeout(resolve, 400)),
-            ]);
-        }
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    });
+    await waitForPageSettled(page);
+    return pageSpec.hash;
 }
 
 /** 在页面内执行横向溢出、原始 i18n 键名泄漏及主题属性体检。 */
@@ -402,6 +517,7 @@ async function main() {
 
     const userDataDir = await createIsolatedUserDataDir();
     let app = null;
+    let page = null;
 
     try {
         app = await electron.launch({
@@ -411,7 +527,7 @@ async function main() {
             timeout: LAUNCH_TIMEOUT_MS,
         });
 
-        const page = await app.firstWindow();
+        page = await app.firstWindow();
         await page.waitForURL((url) => url.protocol === 'file:', { timeout: ENTRY_TIMEOUT_MS });
         await passOnboardingGate(page);
 
@@ -419,6 +535,7 @@ async function main() {
             return window.electron.call('settings/appearance/detail');
         });
 
+        const demoState = { videoId: null, hash: null };
         const results = [];
 
         for (const combo of THEME_MATRIX) {
@@ -426,7 +543,7 @@ async function main() {
 
             for (const viewport of VIEWPORTS) {
                 for (const pageSpec of PAGES) {
-                    await navigateToPage(page, pageSpec);
+                    const resolvedHash = await navigateToPage(page, pageSpec, demoState);
                     await applyViewport(app, page, viewport);
 
                     const inspection = await inspectPageDom(page, combo);
@@ -434,6 +551,16 @@ async function main() {
                     await fs.promises.mkdir(screenshotDir, { recursive: true });
                     const screenshotPath = path.join(screenshotDir, `${pageSpec.id}.png`);
                     await page.screenshot({ path: screenshotPath });
+
+                    let lingeringMediaHandles = 0;
+                    if (pageSpec.id === 'player-demo') {
+                        await releasePlayerMediaHandles(page);
+                    } else {
+                        lingeringMediaHandles = await page.evaluate(
+                            () => document.querySelectorAll('video, audio').length,
+                        );
+                    }
+                    const mediaHandlesOk = lingeringMediaHandles === 0;
 
                     const failures = [];
                     if (!inspection.horizontalOverflowOk) {
@@ -461,6 +588,11 @@ async function main() {
                             `data-theme 不匹配：期望 ${combo.mode}，实际 ${String(inspection.actualDataTheme)}`,
                         );
                     }
+                    if (!mediaHandlesOk) {
+                        failures.push(
+                            `离开播放页后仍残留 ${lingeringMediaHandles} 个未关闭媒体元素句柄`,
+                        );
+                    }
 
                     results.push({
                         themeFamily: combo.family,
@@ -468,11 +600,15 @@ async function main() {
                         mode: combo.mode,
                         viewport: viewport.name,
                         pageId: pageSpec.id,
-                        hash: pageSpec.hash,
+                        hash: resolvedHash,
                         screenshotPath,
                         passed: failures.length === 0,
                         failures,
-                        metrics: inspection,
+                        metrics: {
+                            ...inspection,
+                            lingeringMediaHandles,
+                            mediaHandlesOk,
+                        },
                     });
                 }
             }
@@ -494,6 +630,7 @@ async function main() {
                 themeAttributeFailures: results.filter(
                     (r) => !r.metrics.themeSlugOk || !r.metrics.darkClassOk || !r.metrics.dataThemeOk,
                 ).length,
+                mediaHandleFailures: results.filter((r) => !r.metrics.mediaHandlesOk).length,
             },
             results,
         };
@@ -512,6 +649,9 @@ async function main() {
         }
         return 0;
     } finally {
+        if (page && !page.isClosed()) {
+            await releasePlayerMediaHandles(page).catch(() => undefined);
+        }
         if (app) {
             await app.close().catch(() => undefined);
         }

@@ -325,5 +325,35 @@
         "reasonLowScore": "上次得分 {{score}}",
         "reasonPronunciationTag": "发音收藏句",
         "reasonFrequentReplay": "高频回放句"
+    },
+    "shortcutCheatSheet": {
+        "title": "快捷键速查",
+        "subtitle": "按 ? 随时呼出或关闭，所有自定义键位实时同步",
+        "customizeAll": "自定义全部快捷键",
+        "click": "点击",
+        "unassigned": "未设置",
+        "groups": {
+            "playback": "播放与导航",
+            "listening": "听觉训练",
+            "subtitle": "字幕与语块",
+            "review": "复习与跟读"
+        },
+        "items": {
+            "playPause": "播放 / 暂停",
+            "prevNextSentence": "上一句 / 下一句",
+            "seekBackwardForward": "快退 / 快进 5 秒",
+            "repeatSentence": "重复当前句",
+            "peekSubtitle": "按住偷看字幕",
+            "slowReplaySentence": "{{rate}}× 慢速回弹",
+            "repeatSingleSentence": "单句循环",
+            "autoPause": "句末自动暂停",
+            "toggleSubtitleTracks": "切换英 / 中 / 双语",
+            "collectChunk": "收藏多词语块",
+            "searchTranscript": "搜索文稿",
+            "reviewRevealOrReplay": "揭示答案 / 重播切片",
+            "reviewNormalReplay": "原速重播",
+            "reviewSlowReplay": "0.8× 慢速重播",
+            "reviewFsrsRatings": "FSRS 评分秒刷"
+        }
     }
 }
