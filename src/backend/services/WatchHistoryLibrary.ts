@@ -10,33 +10,10 @@ import MediaUtil from '@/common/utils/MediaUtil';
 import TimeUtil from '@/common/utils/TimeUtil';
 import { getHtml5VariantPath } from '@/backend/services/watch-history-file-rules';
 import type FileSystemGateway from '@/backend/services/gateways/storage/FileSystemGateway';
+import { mapWithConcurrency } from '@/backend/utils/concurrency/mapWithConcurrency';
 
 /** 启动清理阶段并发探测文件缺失状态的并发度上限。 */
 const CLEAN_PROBE_CONCURRENCY = 8;
-
-async function mapWithConcurrency<T, R>(
-    items: readonly T[],
-    concurrencyLimit: number,
-    worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-    if (items.length === 0) {
-        return [];
-    }
-    const results = new Array<R>(items.length);
-    let cursor = 0;
-    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
-    const runWorker = async (): Promise<void> => {
-        while (true) {
-            const index = cursor++;
-            if (index >= items.length) {
-                return;
-            }
-            results[index] = await worker(items[index], index);
-        }
-    };
-    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    return results;
-}
 
 /**
  * 负责扫描媒体文件并维护观看历史数据库记录。

@@ -266,11 +266,5 @@
         "emptySelectTitle": "No scripts yet",
         "emptySelectDesc": "Open captioned videos from your library or import MP3 / M4A audio to generate a script.",
         "openDocListBtn": "Browse scripts"
-    },
-    "home": {
-        "dailyPulseDue": "{{count}} words due today",
-        "dailyPulseReader": "Last read · {{title}}",
-        "continueReaderCta": "Continue reading",
-        "startTodayReviewCta": "Start training"
     }
 }

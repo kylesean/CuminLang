@@ -5,6 +5,8 @@ import { inject, injectable } from 'inversify';
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import TYPES from '@/backend/ioc/types';
 import { concurrency } from '@/backend/utils/concurrency';
+import { mapWithConcurrency } from '@/backend/utils/concurrency/mapWithConcurrency';
+import { BoundedLruMap } from '@/backend/utils/cache/BoundedLruMap';
 import type { Word } from '@/backend/infrastructure/db/tables/words';
 import { resolveDictionaryDifficulty } from '@/backend/services/dictionaryDifficulty';
 import type BuiltinDictionaryStore from '@/backend/services/gateways/translate/BuiltinDictionaryStore';
@@ -94,42 +96,6 @@ const SWEET_SPOT_MIN = 0.75;
 const SWEET_SPOT_MAX = 0.95;
 const CLAUSE_PATTERN = /[,;:—–]|\b(?:because|although|though|while|whereas|unless|if|which|whose)\b/gi;
 
-function setLruEntry<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
-    cache.delete(key);
-    cache.set(key, value);
-    while (cache.size > maxEntries) {
-        const oldest = cache.keys().next();
-        if (oldest.done) {
-            break;
-        }
-        cache.delete(oldest.value);
-    }
-}
-
-async function mapWithConcurrency<T, R>(
-    items: readonly T[],
-    concurrencyLimit: number,
-    worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-    if (items.length === 0) {
-        return [];
-    }
-    const results = new Array<R>(items.length);
-    let cursor = 0;
-    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
-    const runWorker = async (): Promise<void> => {
-        while (true) {
-            const index = cursor++;
-            if (index >= items.length) {
-                return;
-            }
-            results[index] = await worker(items[index], index);
-        }
-    };
-    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    return results;
-}
-
 /**
  * 内容指南针服务契约。
  */
@@ -216,20 +182,24 @@ interface TopicVectorSpace {
 export class ContentCompassServiceImpl implements ContentCompassService {
     private readonly logger = getMainLogger('ContentCompassService');
     private readonly scheduler = concurrency.scheduler('default');
-    private readonly analysisCache = new Map<string, SubtitleAnalysis>();
-    private readonly statAnalysisCache = new Map<string, {
+    private readonly analysisCache = new BoundedLruMap<string, SubtitleAnalysis>(MAX_ANALYSIS_CACHE_ENTRIES);
+    private readonly statAnalysisCache = new BoundedLruMap<string, {
         size: number;
         mtimeMs: number;
         analysis: SubtitleAnalysis;
-    }>();
-    private readonly sampleStatCache = new Map<string, {
+    }>(MAX_ANALYSIS_CACHE_ENTRIES);
+    private readonly sampleStatCache = new BoundedLruMap<string, {
         size: number;
         mtimeMs: number;
         sample: SampledSubtitleComprehension;
-    }>();
+    }>(MAX_ANALYSIS_CACHE_ENTRIES);
     private userWordMapCache: { map: Map<string, Word>; expiresAt: number } | null = null;
-    private readonly dictionaryCache = new Map<string, ComprehensionDifficulty>();
-    private readonly directorySubtitleCache = new Map<string, { paths: string[]; expiresAt: number }>();
+    private readonly dictionaryCache = new BoundedLruMap<string, ComprehensionDifficulty>(
+        MAX_DICTIONARY_CACHE_ENTRIES,
+    );
+    private readonly directorySubtitleCache = new BoundedLruMap<string, { paths: string[]; expiresAt: number }>(
+        MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES,
+    );
     private readonly directorySubtitleInFlight = new Map<string, Promise<string[]>>();
 
     constructor(
@@ -524,7 +494,6 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             }
             const fullCached = this.statAnalysisCache.get(subtitlePath);
             if (fullCached && fullCached.size === statMeta.size && fullCached.mtimeMs === statMeta.mtimeMs) {
-                setLruEntry(this.statAnalysisCache, subtitlePath, fullCached, MAX_ANALYSIS_CACHE_ENTRIES);
                 return {
                     sentences: fullCached.analysis.sentences,
                     totalUsableLines: fullCached.analysis.sentences.length,
@@ -533,7 +502,6 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             }
             const sampleCached = this.sampleStatCache.get(subtitlePath);
             if (sampleCached && sampleCached.size === statMeta.size && sampleCached.mtimeMs === statMeta.mtimeMs) {
-                setLruEntry(this.sampleStatCache, subtitlePath, sampleCached, MAX_ANALYSIS_CACHE_ENTRIES);
                 return sampleCached.sample;
             }
         } else {
@@ -572,12 +540,11 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             totalUsableLines: usable.length,
         };
         if (statMeta) {
-            setLruEntry(
-                this.sampleStatCache,
-                subtitlePath,
-                { size: statMeta.size, mtimeMs: statMeta.mtimeMs, sample },
-                MAX_ANALYSIS_CACHE_ENTRIES,
-            );
+            this.sampleStatCache.set(subtitlePath, {
+                size: statMeta.size,
+                mtimeMs: statMeta.mtimeMs,
+                sample,
+            });
         }
         return sample;
     }
@@ -853,7 +820,6 @@ export class ContentCompassServiceImpl implements ContentCompassService {
         const cached = this.directorySubtitleCache.get(directory);
         if (cached) {
             if (now < cached.expiresAt) {
-                setLruEntry(this.directorySubtitleCache, directory, cached, MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES);
                 return cached.paths;
             }
             this.directorySubtitleCache.delete(directory);
@@ -868,24 +834,20 @@ export class ContentCompassServiceImpl implements ContentCompassService {
                 const subtitlePaths = fileNames
                     .filter((fileName) => MediaUtil.isSubtitle(fileName))
                     .map((fileName) => path.join(directory, fileName));
-                setLruEntry(
-                    this.directorySubtitleCache,
-                    directory,
-                    { paths: subtitlePaths, expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS },
-                    MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES,
-                );
+                this.directorySubtitleCache.set(directory, {
+                    paths: subtitlePaths,
+                    expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS,
+                });
                 return subtitlePaths;
             } catch (error) {
                 this.logger.warn('content compass subtitle directory scan failed', {
                     directory,
                     error: this.errorMessage(error),
                 });
-                setLruEntry(
-                    this.directorySubtitleCache,
-                    directory,
-                    { paths: [], expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS },
-                    MAX_DIRECTORY_SUBTITLE_CACHE_ENTRIES,
-                );
+                this.directorySubtitleCache.set(directory, {
+                    paths: [],
+                    expiresAt: Date.now() + DIRECTORY_SUBTITLE_CACHE_TTL_MS,
+                });
                 return [];
             }
         })().finally(() => {
@@ -921,7 +883,6 @@ export class ContentCompassServiceImpl implements ContentCompassService {
                 && fastCached.size === statMeta.size
                 && fastCached.mtimeMs === statMeta.mtimeMs
             ) {
-                setLruEntry(this.statAnalysisCache, subtitlePath, fastCached, MAX_ANALYSIS_CACHE_ENTRIES);
                 return fastCached.analysis;
             }
         } else {
@@ -938,14 +899,12 @@ export class ContentCompassServiceImpl implements ContentCompassService {
         });
         const cached = this.analysisCache.get(cacheKey);
         if (cached) {
-            setLruEntry(this.analysisCache, cacheKey, cached, MAX_ANALYSIS_CACHE_ENTRIES);
             if (statMeta) {
-                setLruEntry(
-                    this.statAnalysisCache,
-                    subtitlePath,
-                    { size: statMeta.size, mtimeMs: statMeta.mtimeMs, analysis: cached },
-                    MAX_ANALYSIS_CACHE_ENTRIES,
-                );
+                this.statAnalysisCache.set(subtitlePath, {
+                    size: statMeta.size,
+                    mtimeMs: statMeta.mtimeMs,
+                    analysis: cached,
+                });
             }
             return cached;
         }
@@ -1014,14 +973,13 @@ export class ContentCompassServiceImpl implements ContentCompassService {
             normalizedFrequency,
             sentences,
         };
-        setLruEntry(this.analysisCache, cacheKey, analysis, MAX_ANALYSIS_CACHE_ENTRIES);
+        this.analysisCache.set(cacheKey, analysis);
         if (statMeta) {
-            setLruEntry(
-                this.statAnalysisCache,
-                subtitlePath,
-                { size: statMeta.size, mtimeMs: statMeta.mtimeMs, analysis },
-                MAX_ANALYSIS_CACHE_ENTRIES,
-            );
+            this.statAnalysisCache.set(subtitlePath, {
+                size: statMeta.size,
+                mtimeMs: statMeta.mtimeMs,
+                analysis,
+            });
         }
         return analysis;
     }
@@ -1085,20 +1043,19 @@ export class ContentCompassServiceImpl implements ContentCompassService {
     private resolveDictionary(lemma: string, surface: string): ComprehensionDifficulty {
         const cached = this.dictionaryCache.get(lemma);
         if (cached) {
-            setLruEntry(this.dictionaryCache, lemma, cached, MAX_DICTIONARY_CACHE_ENTRIES);
             return cached;
         }
         try {
             const entry = this.dictionaryStore.lookup(lemma) ?? this.dictionaryStore.lookup(surface);
             const difficulty = resolveDictionaryDifficulty(entry);
-            setLruEntry(this.dictionaryCache, lemma, difficulty, MAX_DICTIONARY_CACHE_ENTRIES);
+            this.dictionaryCache.set(lemma, difficulty);
             return difficulty;
         } catch (error) {
             this.logger.warn('content compass dictionary lookup failed', {
                 lemma,
                 error: this.errorMessage(error),
             });
-            setLruEntry(this.dictionaryCache, lemma, 'unknown', MAX_DICTIONARY_CACHE_ENTRIES);
+            this.dictionaryCache.set(lemma, 'unknown');
             return 'unknown';
         }
     }

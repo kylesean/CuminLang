@@ -9,6 +9,7 @@ import type MediaPathRegistry from '@/backend/services/MediaPathRegistry';
 import { assertMediaPathAllowed as assertAllowedMediaPath } from '@/backend/utils/file-path-guard';
 import TYPES from '@/backend/ioc/types';
 import { ObjUtil } from '@/backend/utils/ObjUtil';
+import { BoundedLruMap } from '@/backend/utils/cache/BoundedLruMap';
 import type { VideoInfo } from '@/common/types/video-info';
 
 /** 缩略图清晰度。 */
@@ -68,7 +69,7 @@ interface DurationCacheEntry {
  */
 @injectable()
 export class MediaServiceImpl implements MediaService {
-    private readonly durationCache = new Map<string, DurationCacheEntry>();
+    private readonly durationCache = new BoundedLruMap<string, DurationCacheEntry>(MAX_DURATION_CACHE_ENTRIES);
     private readonly inFlightThumbnails = new Map<string, Promise<string>>();
 
     public constructor(
@@ -213,23 +214,13 @@ export class MediaServiceImpl implements MediaService {
         const mtimeMs = await this.readFileMtimeMs(sourceFilePath);
         const cached = this.durationCache.get(sourceFilePath);
         if (cached !== undefined && cached.mtimeMs === mtimeMs) {
-            this.durationCache.delete(sourceFilePath);
-            this.durationCache.set(sourceFilePath, cached);
             return cached.duration;
         }
         const duration = await this.ffmpegService.duration(sourceFilePath);
         if (!Number.isFinite(duration) || duration <= 0) {
             throw new Error(`无法读取有效的媒体时长：${sourceFilePath}`);
         }
-        this.durationCache.delete(sourceFilePath);
         this.durationCache.set(sourceFilePath, { duration, mtimeMs });
-        while (this.durationCache.size > MAX_DURATION_CACHE_ENTRIES) {
-            const oldest = this.durationCache.keys().next();
-            if (oldest.done) {
-                break;
-            }
-            this.durationCache.delete(oldest.value);
-        }
         return duration;
     }
 

@@ -34,6 +34,9 @@ interface ParsedSrtBlock {
     contentLines: string[];
 }
 
+/** 字幕解析遇到损坏块时的可选非致命告警回调。 */
+export type SubtitleParseWarnHandler = (msg: string, detail?: unknown) => void;
+
 /**
  * 检测字符串是否包含中文。
  */
@@ -75,7 +78,11 @@ function parseContentLines(lines: string[]): { contentEn: string; contentZh: str
  * @param fallbackIndex 块首行不是序号行时使用的兜底序号。
  * @returns 结构化块；无法识别时间轴时返回 null。
  */
-function parseSrtBlock(block: Nullable<string>, fallbackIndex?: number): ParsedSrtBlock | null {
+function parseSrtBlock(
+    block: Nullable<string>,
+    fallbackIndex?: number,
+    onWarn?: SubtitleParseWarnHandler,
+): ParsedSrtBlock | null {
     if (StrUtil.isBlank(block)) {
         return null;
     }
@@ -136,7 +143,7 @@ function parseSrtBlock(block: Nullable<string>, fallbackIndex?: number): ParsedS
             contentLines
         };
     } catch (error: unknown) {
-        console.warn('failed to parse srt block', { error });
+        onWarn?.('failed to parse srt block', { error });
         return null;
     }
 }
@@ -172,8 +179,12 @@ function parsedBlockToSrtLine(parsedBlock: ParsedSrtBlock): SrtLine {
  * @param fallbackIndex 兜底序号。
  * @returns 字幕行；解析失败时返回 null。
  */
-function srtBlockToSrtLine(block: Nullable<string>, fallbackIndex?: number): SrtLine | null {
-    const parsedBlock = parseSrtBlock(block, fallbackIndex);
+function srtBlockToSrtLine(
+    block: Nullable<string>,
+    fallbackIndex?: number,
+    onWarn?: SubtitleParseWarnHandler,
+): SrtLine | null {
+    const parsedBlock = parseSrtBlock(block, fallbackIndex, onWarn);
     if (!parsedBlock) {
         return null;
     }
@@ -181,7 +192,7 @@ function srtBlockToSrtLine(block: Nullable<string>, fallbackIndex?: number): Srt
     try {
         return parsedBlockToSrtLine(parsedBlock);
     } catch (error: unknown) {
-        console.warn('failed to convert srt block to srtline', { error });
+        onWarn?.('failed to convert srt block to srtline', { error });
         return null;
     }
 }
@@ -192,9 +203,13 @@ function srtBlockToSrtLine(block: Nullable<string>, fallbackIndex?: number): Srt
  * 自动过滤 WEBVTT/NOTE/STYLE/REGION 头与 cue identifier，剥离子样式标签。
  *
  * @param srtContent SRT 或 WebVTT 文件全文。
+ * @param onWarn 可选非致命告警回调；未提供时静默跳过损坏块。
  * @returns 字幕行数组；空内容返回空数组。
  */
-export function parseSrt(srtContent: Nullable<string>): SrtLine[] {
+export function parseSrt(
+    srtContent: Nullable<string>,
+    onWarn?: SubtitleParseWarnHandler,
+): SrtLine[] {
     if (StrUtil.isBlank(srtContent)) {
         return [];
     }
@@ -222,7 +237,7 @@ export function parseSrt(srtContent: Nullable<string>): SrtLine[] {
     const srtLines: SrtLine[] = [];
 
     for (const block of blocks) {
-        const srtLine = srtBlockToSrtLine(block, srtLines.length + 1);
+        const srtLine = srtBlockToSrtLine(block, srtLines.length + 1, onWarn);
         if (srtLine) {
             srtLines.push(srtLine);
         }
@@ -238,9 +253,13 @@ export function parseSrt(srtContent: Nullable<string>): SrtLine[] {
  * 忽略 [Script Info] / [V4+ Styles] 等元数据段落。
  *
  * @param assContent ASS 文件全文。
+ * @param onWarn 可选非致命告警回调；未提供时静默跳过损坏行。
  * @returns 按出现顺序排列的字幕行数组。
  */
-export function parseAss(assContent: Nullable<string>): SrtLine[] {
+export function parseAss(
+    assContent: Nullable<string>,
+    onWarn?: SubtitleParseWarnHandler,
+): SrtLine[] {
     if (StrUtil.isBlank(assContent)) {
         return [];
     }
@@ -339,7 +358,7 @@ export function parseAss(assContent: Nullable<string>): SrtLine[] {
             srtLines.push(srtLine);
             fallbackIndex += 1;
         } catch (error: unknown) {
-            console.warn('failed to parse ass dialogue', { error, line });
+            onWarn?.('failed to parse ass dialogue', { error, line });
             continue;
         }
     }

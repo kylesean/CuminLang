@@ -7,6 +7,7 @@ import type { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmb
 import type TopicVectorRepository from '@/backend/services/repositories/TopicVectorRepository';
 import { decodeVector, encodeVector } from '@/common/learning/vectorCodec';
 import { LOCAL_EMBEDDING_MODEL } from '@/common/contracts/local-ai';
+import { BoundedLruMap } from '@/backend/utils/cache/BoundedLruMap';
 
 /** 一次主题向量化结果。 */
 export interface TopicEmbedding {
@@ -75,7 +76,7 @@ const topicTextHash = (text: string): string =>
 @injectable()
 export class TopicEmbeddingServiceImpl implements TopicEmbeddingService {
     private readonly logger = getMainLogger('TopicEmbeddingService');
-    private readonly cache = new Map<string, number[]>();
+    private readonly cache = new BoundedLruMap<string, number[]>(MAX_CACHE_ENTRIES);
 
     public constructor(
         @inject(TYPES.LocalEmbeddingRuntime) private readonly runtime: LocalEmbeddingRuntime,
@@ -246,12 +247,5 @@ export class TopicEmbeddingServiceImpl implements TopicEmbeddingService {
 
     private remember(model: string, text: string, vector: number[]): void {
         this.cache.set(this.cacheKey(model, text), vector);
-        while (this.cache.size > MAX_CACHE_ENTRIES) {
-            const oldest = this.cache.keys().next();
-            if (oldest.done) {
-                break;
-            }
-            this.cache.delete(oldest.value);
-        }
     }
 }

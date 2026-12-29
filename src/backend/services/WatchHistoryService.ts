@@ -31,6 +31,7 @@ import MediaUtil from '@/common/utils/MediaUtil';
 import { isPathInsideRoot } from '@/backend/infrastructure/media/MediaProtocol';
 import { assertSubtitlePath } from '@/backend/utils/file-path-guard';
 import { ensureDemoClipFiles } from '@/backend/services/DemoClipHelper';
+import { mapWithConcurrency } from '@/backend/utils/concurrency/mapWithConcurrency';
 
 interface WatchHistoryService {
     list(basePath: string): Promise<WatchHistoryVO[]>;
@@ -125,30 +126,6 @@ type WatchHistoryItemBuilder = (
 
 /** 列表项并行构建并发度：与底层 ffprobe 5 并发信号量池匹配。 */
 const LIST_BUILD_CONCURRENCY = 5;
-
-async function mapWithConcurrency<T, R>(
-    items: readonly T[],
-    concurrencyLimit: number,
-    worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-    if (items.length === 0) {
-        return [];
-    }
-    const results = new Array<R>(items.length);
-    let cursor = 0;
-    const workerCount = Math.max(1, Math.min(concurrencyLimit, items.length));
-    const runWorker = async (): Promise<void> => {
-        while (true) {
-            const index = cursor++;
-            if (index >= items.length) {
-                return;
-            }
-            results[index] = await worker(items[index], index);
-        }
-    };
-    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-    return results;
-}
 
 /**
  * 编排观看历史相关的用户动作。

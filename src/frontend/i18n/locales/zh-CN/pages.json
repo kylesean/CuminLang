@@ -266,11 +266,5 @@
         "emptySelectTitle": "暂无可精读的文稿",
         "emptySelectDesc": "可以从媒体库导入带字幕的视频，或直接导入 MP3 / M4A 播客音频生成精读文稿。",
         "openDocListBtn": "浏览文稿列表"
-    },
-    "home": {
-        "dailyPulseDue": "今日待复习 {{count}} 词",
-        "dailyPulseReader": "上次精读 · {{title}}",
-        "continueReaderCta": "继续精读",
-        "startTodayReviewCta": "进入今日训练"
     }
 }

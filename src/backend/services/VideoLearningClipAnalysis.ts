@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { SrtSentence } from '@/common/types/SentenceC';
 import type { SubtitleVocabularyAnalysisService } from '@/backend/services/SubtitleVocabularyAnalysisService';
+import { BoundedLruMap } from '@/backend/utils/cache/BoundedLruMap';
 
 /**
  * 字幕分析得到的可裁切片段。
@@ -35,7 +36,7 @@ const MAX_CANDIDATE_CACHE_ENTRIES = 32;
  * 这里不再执行单词匹配，只负责消费共享的逐行结果。
  */
 export default class VideoLearningClipAnalysis {
-    private readonly candidates = new Map<string, MatchedLine[]>();
+    private readonly candidates = new BoundedLruMap<string, MatchedLine[]>(MAX_CANDIDATE_CACHE_ENTRIES);
 
     /**
      * 创建裁切候选转换器。
@@ -58,7 +59,6 @@ export default class VideoLearningClipAnalysis {
         if (!cached) {
             return undefined;
         }
-        this.setCandidateCache(srtKey, cached);
         return this.toCandidates(videoPath, srtKey, cached);
     }
 
@@ -118,7 +118,6 @@ export default class VideoLearningClipAnalysis {
     ): Promise<ClipCandidate[]> {
         const cachedLines = this.candidates.get(srtKey);
         if (cachedLines) {
-            this.setCandidateCache(srtKey, cachedLines);
             return this.toCandidates(videoPath, srtKey, cachedLines);
         }
 
@@ -145,20 +144,8 @@ export default class VideoLearningClipAnalysis {
             return { indexInSrt, matchedWords };
         });
 
-        this.setCandidateCache(srtKey, lines);
-        return this.toCandidates(videoPath, srtKey, lines);
-    }
-
-    private setCandidateCache(srtKey: string, lines: MatchedLine[]): void {
-        this.candidates.delete(srtKey);
         this.candidates.set(srtKey, lines);
-        while (this.candidates.size > MAX_CANDIDATE_CACHE_ENTRIES) {
-            const oldest = this.candidates.keys().next();
-            if (oldest.done) {
-                break;
-            }
-            this.candidates.delete(oldest.value);
-        }
+        return this.toCandidates(videoPath, srtKey, lines);
     }
 
     /**
