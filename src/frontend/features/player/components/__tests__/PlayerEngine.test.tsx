@@ -33,6 +33,7 @@ describe('PlayerEngine media end', () => {
     });
 
     afterEach(() => {
+        cleanup();
         usePlayer.setState({
             src: null,
             playing: false,

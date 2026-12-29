@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import OpenAIWordPop from '@/frontend/features/player/components/translatable-line/openai-word-pop';
 import type { OpenAIDictionaryResult } from '@/common/types/DictionaryResult';
@@ -183,7 +183,9 @@ describe('OpenAIWordPop 操作区', () => {
         );
         expect(screen.queryByRole('button', { name: 'aiDictionary' })).toBeNull();
 
-        useSetting.setState({ values: new Map([['providers.dictionary', 'openai']]) });
+        act(() => {
+            useSetting.setState({ values: new Map([['providers.dictionary', 'openai']]) });
+        });
         rerender(<OpenAIWordPop data={{ ...data, source: 'ai' }} onRefresh={vi.fn()} />);
         expect(screen.getByRole('button', { name: 'regenerateAiDictionary' })).toBeDefined();
     });

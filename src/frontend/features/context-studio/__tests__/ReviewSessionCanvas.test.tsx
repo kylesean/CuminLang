@@ -1,6 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, opts?: string | Record<string, unknown>) => {
+            const template = typeof opts === 'string'
+                ? opts
+                : typeof opts?.defaultValue === 'string'
+                    ? opts.defaultValue
+                    : key;
+            if (!opts || typeof opts === 'string') return template;
+            return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
+                opts[k] === undefined ? `{{${k}}}` : String(opts[k]),
+            );
+        },
+        i18n: { language: 'zh-CN', changeLanguage: vi.fn() },
+    }),
+}));
+
 import { ReviewSessionCanvas } from '@/frontend/features/context-studio/components/ReviewSessionCanvas';
 import type { ReviewCardVO } from '@/common/types/review';
 import type { SavedSentenceVO, WordContextOccurrence } from '@/common/types/contextStudio';

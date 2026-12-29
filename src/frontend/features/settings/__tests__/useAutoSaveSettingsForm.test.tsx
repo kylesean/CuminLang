@@ -160,13 +160,20 @@ describe('设置自动保存表单', () => {
         act(() => result.current.auto.initialize({ url: 'a' }));
         act(() => result.current.form.setValue('url', 'b'));
 
-        const flushPromise = result.current.auto.flush();
+        let flushPromise!: Promise<void>;
+        act(() => {
+            flushPromise = result.current.auto.flush();
+        });
         // 第一轮保存仍在途时排队一次提交，并把值改回基线 a 让第二轮短路返回
         act(() => result.current.form.setValue('url', 'a'));
-        await expect(result.current.auto.flush()).resolves.toBeUndefined();
+        await act(async () => {
+            await expect(result.current.auto.flush()).resolves.toBeUndefined();
+        });
 
-        rejectFirst(new Error('save failed'));
-        await expect(flushPromise).rejects.toThrow('save failed');
+        await act(async () => {
+            rejectFirst(new Error('save failed'));
+            await expect(flushPromise).rejects.toThrow('save failed');
+        });
     });
 
     it('对象字段键顺序不同但语义相同时，不触发误判脏状态或额外保存', async () => {

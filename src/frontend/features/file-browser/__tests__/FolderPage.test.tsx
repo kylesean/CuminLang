@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import FolderPage from '@/frontend/features/file-browser/FolderPage';
@@ -147,7 +147,7 @@ describe('HomePage 文件夹卡片跳转', () => {
         await waitFor(() => {
             expect(screen.getByTestId('watch-history-card-folder-1')).toBeDefined();
         });
-        screen.getByTestId('watch-history-card-folder-1').click();
+        fireEvent.click(screen.getByTestId('watch-history-card-folder-1'));
 
         await waitFor(() => {
             expect(screen.getByTestId('folder-page')).toBeDefined();

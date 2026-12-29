@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
 import Word from '../word';
@@ -339,7 +339,9 @@ describe('Word + WordPopoverHost', () => {
         const targetSpan = screen.getByText('insight').closest('[data-word="true"]') as HTMLElement;
         vi.useFakeTimers();
         fireEvent.mouseEnter(targetSpan);
-        vi.advanceTimersByTime(100);
+        act(() => {
+            vi.advanceTimersByTime(100);
+        });
         vi.useRealTimers();
 
         expect(await screen.findByText('meaning of insight')).toBeDefined();
@@ -384,7 +386,9 @@ describe('Word + WordPopoverHost', () => {
 
         // 切到 coach 后重开才拉取 contextPack
         fireEvent.click(screen.getByRole('button', { name: 'close' }));
-        useSetting.setState({ values: new Map([['player.vocabularyGuidance', 'coach']]) });
+        act(() => {
+            useSetting.setState({ values: new Map([['player.vocabularyGuidance', 'coach']]) });
+        });
         fireEvent.click(screen.getByText('subtle'));
         await waitFor(() => {
             expect(videoLearningApi.contextPack).toHaveBeenCalledWith(expect.objectContaining({
@@ -419,7 +423,9 @@ describe('Word + WordPopoverHost', () => {
 
         // 关闭浮层，并模拟外部词表把该词清空
         fireEvent.click(screen.getByRole('button', { name: 'close' }));
-        useVocabularyStore.getState().clearVocabularyWords();
+        act(() => {
+            useVocabularyStore.getState().clearVocabularyWords();
+        });
 
         // 再次打开同一 popKey，再次点击 markWordKnown 应发送 'known'（而非被旧乐观态 'known' 反转为 'learning'）
         vi.mocked(videoLearningApi.updateWordState).mockClear();
@@ -451,11 +457,15 @@ describe('Word + WordPopoverHost', () => {
 
         const wordSpan = screen.getByText('hoverable').closest('[data-word="true"]') as HTMLElement;
 
-        useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'false']]) });
+        act(() => {
+            useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'false']]) });
+        });
         fireEvent.mouseEnter(wordSpan);
         expect(pauseSpy).not.toHaveBeenCalled();
 
-        useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'true']]) });
+        act(() => {
+            useSetting.setState({ values: new Map([['player.pauseOnWordHover', 'true']]) });
+        });
         fireEvent.mouseEnter(wordSpan);
         expect(pauseSpy).toHaveBeenCalledTimes(1);
     });

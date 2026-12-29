@@ -256,7 +256,7 @@ describe('mobile player & VideoBar state machines', () => {
         expect(result.current.autoPauseOn).toBe(false);
     });
 
-    it('初始续播未落地时用户主动 seekLine，旧续播超时兜底不会把高亮拉回旧位置', () => {
+    it('初始续播未落地时用户主动 seekLine，旧续播超时兜底不会把高亮拉回旧位置', async () => {
         const detail = { ...makeDetail(10), currentPosition: 10 };
         const { result } = renderHook(() => useWatchPlayer(detail));
         const mockVideo = {
@@ -272,19 +272,22 @@ describe('mobile player & VideoBar state machines', () => {
         result.current.videoRef.current = mockVideo;
 
         // 触发初始续播定位（目标第 5 句 = 10s），1500ms 定时器在途
-        act(() => {
+        await act(async () => {
             result.current.handleLoadedMetadata();
+            await Promise.resolve();
         });
         // 用户紧接主动跳转到第 0 句
-        act(() => {
+        await act(async () => {
             result.current.seekLine(0, false);
+            await Promise.resolve();
         });
         expect(result.current.currentIndex).toBe(0);
 
         // 推进超过 1500ms 兜底阈值：旧续播 timer 若未带 token 过滤会按 currentTime 重算
         mockVideo.currentTime = 10;
-        act(() => {
+        await act(async () => {
             vi.advanceTimersByTime(1600);
+            await Promise.resolve();
         });
         expect(result.current.currentIndex).toBe(0);
     });

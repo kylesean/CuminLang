@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { LearningRecapContent } from '../LearningRecapDialog';
 import { learningDataApi } from '@/frontend/features/learning-data/learningDataApi';
@@ -319,7 +319,9 @@ describe('LearningRecapContent', () => {
         expect(recorderStub.start).toHaveBeenCalled();
 
         // 模拟录音完成：转写文本应回填输入框并显示「系统听到」。
-        await recorderStub.onComplete!(new Uint8Array([1, 2, 3]));
+        await act(async () => {
+            await recorderStub.onComplete!(new Uint8Array([1, 2, 3]));
+        });
         expect(await screen.findByTestId('learning-spoken-transcript')).toBeDefined();
         expect(screen.getByText('spokenTranscript')).toBeDefined();
         expect((screen.getByTestId('learning-retell-input') as HTMLTextAreaElement).value)

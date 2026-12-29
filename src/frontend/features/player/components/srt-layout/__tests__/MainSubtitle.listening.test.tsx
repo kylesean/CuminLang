@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Sentence } from '@/common/types/SentenceC';
 import MainSubtitle from '../MainSubtitle';
 import { usePlayer } from '@/frontend/features/player/playerStore';
@@ -91,6 +91,7 @@ describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计�
     });
 
     afterEach(() => {
+        cleanup();
         usePlayer.setState({ shadowingPause: null, slowReplayActive: false, playbackRate: 1 });
         usePlayerUi.setState({ peekLevel: 0 });
         window.localStorage.clear();

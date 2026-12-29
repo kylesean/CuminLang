@@ -4,13 +4,41 @@ import MediaUtil from '@/common/utils/MediaUtil';
 import StrUtil from '@/common/utils/str-util';
 import type { DesktopLyricsSnapshot } from '@/common/contracts/desktop-lyrics';
 import { rendererEvents } from '@/frontend/infrastructure/electron/rendererEvents';
-import { usePlayer } from '@/frontend/features/player/playerStore';
-import { usePlaybackSession } from '@/frontend/features/player/playbackSessionStore';
-import useSubtitleTranslation from '@/frontend/features/player/translationStore';
 import { desktopLyricsApi } from './desktopLyricsApi';
 import { useDesktopLyricsStore } from './desktopLyricsStore';
 
-const buildCurrentSnapshot = (): DesktopLyricsSnapshot => {
+type PlayerBridgeStores = {
+    usePlayer: typeof import('@/frontend/features/player/playerStore').usePlayer;
+    usePlaybackSession: typeof import('@/frontend/features/player/playbackSessionStore').usePlaybackSession;
+    useSubtitleTranslation: typeof import('@/frontend/features/player/translationStore').default;
+};
+
+// 按需动态加载播放器相关 store，避免主窗口首屏在未开启桌面浮窗时静态引入整个播放器模块树。
+let playerBridgeStoresPromise: Promise<PlayerBridgeStores> | null = null;
+
+const loadPlayerBridgeStores = (): Promise<PlayerBridgeStores> => {
+    if (!playerBridgeStoresPromise) {
+        playerBridgeStoresPromise = Promise.all([
+            import('@/frontend/features/player/playerStore'),
+            import('@/frontend/features/player/playbackSessionStore'),
+            import('@/frontend/features/player/translationStore'),
+        ]).then(([playerMod, sessionMod, translationMod]) => ({
+            usePlayer: playerMod.usePlayer,
+            usePlaybackSession: sessionMod.usePlaybackSession,
+            useSubtitleTranslation: translationMod.default,
+        })).catch((error) => {
+            playerBridgeStoresPromise = null;
+            throw error;
+        });
+    }
+    return playerBridgeStoresPromise;
+};
+
+const buildCurrentSnapshot = ({
+    usePlayer,
+    usePlaybackSession,
+    useSubtitleTranslation,
+}: PlayerBridgeStores): DesktopLyricsSnapshot => {
     const { currentSentence, playing, singleRepeat } = usePlayer.getState();
     const { videoPath } = usePlaybackSession.getState();
     const translations = useSubtitleTranslation.getState().translations;
@@ -70,23 +98,28 @@ export function useDesktopLyricsBridge(enabled: boolean): void {
         });
 
         const unsubCommand = rendererEvents.onDesktopLyricsCommand((command) => {
-            const player = usePlayer.getState();
-            switch (command) {
-                case 'toggle-play':
-                    player.togglePlay();
-                    break;
-                case 'prev-sentence':
-                    void player.prevSentence();
-                    break;
-                case 'next-sentence':
-                    void player.nextSentence();
-                    break;
-                case 'toggle-single-repeat':
-                    player.setSingleRepeat(!player.singleRepeat);
-                    break;
-                default:
-                    break;
-            }
+            void loadPlayerBridgeStores()
+                .then(({ usePlayer }) => {
+                    if (cancelled) return;
+                    const player = usePlayer.getState();
+                    switch (command) {
+                        case 'toggle-play':
+                            player.togglePlay();
+                            break;
+                        case 'prev-sentence':
+                            void player.prevSentence();
+                            break;
+                        case 'next-sentence':
+                            void player.nextSentence();
+                            break;
+                        case 'toggle-single-repeat':
+                            player.setSingleRepeat(!player.singleRepeat);
+                            break;
+                        default:
+                            break;
+                    }
+                })
+                .catch(() => undefined);
         });
 
         return () => {
@@ -102,45 +135,60 @@ export function useDesktopLyricsBridge(enabled: boolean): void {
             return;
         }
 
-        const pushIfChanged = () => {
-            const next = buildCurrentSnapshot();
-            if (snapshotEquals(lastSentRef.current, next)) {
-                return;
-            }
-            lastSentRef.current = next;
-            void desktopLyricsApi.syncState(next).catch(() => undefined);
-        };
+        let cancelled = false;
+        let cleanup: (() => void) | null = null;
 
-        pushIfChanged();
+        void loadPlayerBridgeStores()
+            .then((stores) => {
+                if (cancelled) return;
+                const { usePlayer, usePlaybackSession, useSubtitleTranslation } = stores;
 
-        const unsubPlayer = usePlayer.subscribe((state, prevState) => {
-            if (
-                state.currentSentence === prevState.currentSentence
-                && state.playing === prevState.playing
-                && state.singleRepeat === prevState.singleRepeat
-            ) {
-                return;
-            }
-            pushIfChanged();
-        });
-        const unsubSession = usePlaybackSession.subscribe((state, prevState) => {
-            if (state.videoPath === prevState.videoPath) {
-                return;
-            }
-            pushIfChanged();
-        });
-        const unsubTranslation = useSubtitleTranslation.subscribe(
-            (state) => {
-                const key = usePlayer.getState().currentSentence?.translationKey;
-                return key ? (state.translations.get(key) ?? '') : '';
-            },
-            pushIfChanged,
-        );
+                const pushIfChanged = () => {
+                    const next = buildCurrentSnapshot(stores);
+                    if (snapshotEquals(lastSentRef.current, next)) {
+                        return;
+                    }
+                    lastSentRef.current = next;
+                    void desktopLyricsApi.syncState(next).catch(() => undefined);
+                };
+
+                pushIfChanged();
+
+                const unsubPlayer = usePlayer.subscribe((state, prevState) => {
+                    if (
+                        state.currentSentence === prevState.currentSentence
+                        && state.playing === prevState.playing
+                        && state.singleRepeat === prevState.singleRepeat
+                    ) {
+                        return;
+                    }
+                    pushIfChanged();
+                });
+                const unsubSession = usePlaybackSession.subscribe((state, prevState) => {
+                    if (state.videoPath === prevState.videoPath) {
+                        return;
+                    }
+                    pushIfChanged();
+                });
+                const unsubTranslation = useSubtitleTranslation.subscribe(
+                    (state) => {
+                        const key = usePlayer.getState().currentSentence?.translationKey;
+                        return key ? (state.translations.get(key) ?? '') : '';
+                    },
+                    pushIfChanged,
+                );
+
+                cleanup = () => {
+                    unsubPlayer();
+                    unsubSession();
+                    unsubTranslation();
+                };
+            })
+            .catch(() => undefined);
 
         return () => {
-            unsubPlayer();
-            unsubSession();
-            unsubTranslation();
+            cancelled = true;
+            cleanup?.();
         };
     }, [enabled, open]);
 }

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -106,6 +106,7 @@ describe('PracticePanel 录音与页签切换（真实调用路径）', () => {
     });
 
     afterEach(() => {
+        cleanup();
         vi.unstubAllGlobals();
         usePracticePanel.setState({ visible: false, mode: 'shadowing' });
     });

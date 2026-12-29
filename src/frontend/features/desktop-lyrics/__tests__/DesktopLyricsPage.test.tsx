@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import DesktopLyricsPage from '../DesktopLyricsPage';
 import { desktopLyricsApi } from '../desktopLyricsApi';
@@ -92,10 +92,14 @@ describe('DesktopLyricsPage 桌面整句字幕行为契约', () => {
         expect(desktopLyricsApi.sendCommand).toHaveBeenCalledWith('toggle-single-repeat');
         expect(desktopLyricsApi.sendCommand).toHaveBeenCalledWith('focus-main');
 
-        fireEvent.click(screen.getByLabelText('锁定鼠标穿透'));
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText('锁定鼠标穿透'));
+        });
         expect(desktopLyricsApi.setLocked).toHaveBeenCalledWith(true);
 
-        fireEvent.click(screen.getByLabelText('关闭桌面字幕'));
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText('关闭桌面字幕'));
+        });
         expect(desktopLyricsApi.toggle).toHaveBeenCalledWith(false);
     });
 });

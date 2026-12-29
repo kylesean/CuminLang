@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import i18n from '@/frontend/i18n';
 import ScriptReaderPage from '../ScriptReaderPage';
@@ -126,6 +126,7 @@ describe('ScriptReaderPage - Refactored Book & Inspector Intensive Studio', () =
     });
 
     afterEach(() => {
+        cleanup();
         useSubtitleTranslation.getState().clearTranslations();
     });
 
@@ -390,7 +391,14 @@ describe('ScriptReaderPage - Refactored Book & Inspector Intensive Studio', () =
         expect(mockParseSubtitleToSentences).toHaveBeenCalledTimes(parseCallsBeforeEdit);
 
         // 点击第 2 句后点右侧定位图标跳转播放器
+        const createCallsBeforeSwitch = mockCreateChatSession.mock.calls.length;
+        const comprehensionCallsBeforeSwitch = mockSubtitleComprehension.mock.calls.length;
         fireEvent.click(screen.getByTestId('script-sentence-row-1'));
+        await waitFor(() => {
+            expect(within(inspector).getByText('Stay hungry, stay foolish.')).toBeDefined();
+            expect(mockSubtitleComprehension.mock.calls.length).toBeGreaterThan(comprehensionCallsBeforeSwitch);
+            expect(mockCreateChatSession.mock.calls.length).toBeGreaterThan(createCallsBeforeSwitch);
+        });
         fireEvent.click(within(inspector).getByRole('button', { name: /定位画面/i }));
         expect(mockNavigate).toHaveBeenCalledWith('/player/vid-101?t=30');
     });
@@ -906,26 +914,28 @@ describe('ScriptReaderPage - Refactored Book & Inspector Intensive Studio', () =
             expect(screen.getByTestId('script-sentence-row-0').textContent).toContain('Doc B untouched line.');
         });
 
-        resolveSave({
-            srt: {
-                filePath: '/tmp/a.edited.srt',
-                fileHash: 'ha-edited',
-                sentences: [{
+        await act(async () => {
+            resolveSave({
+                srt: {
+                    filePath: '/tmp/a.edited.srt',
                     fileHash: 'ha-edited',
-                    index: 0,
-                    start: 1,
-                    end: 3,
-                    adjustedStart: null,
-                    adjustedEnd: null,
-                    text: 'Doc A edited line.',
-                    textZH: 'A 译文',
-                    key: 'ka-0',
-                    transGroup: 1,
-                    translationKey: 'ha-edited:0',
-                    struct: { original: '', blocks: [] },
-                }],
-            },
-            resolution: { origin: 'user_edited', subtitlePath: '/tmp/a.edited.srt', tracks: [] },
+                    sentences: [{
+                        fileHash: 'ha-edited',
+                        index: 0,
+                        start: 1,
+                        end: 3,
+                        adjustedStart: null,
+                        adjustedEnd: null,
+                        text: 'Doc A edited line.',
+                        textZH: 'A 译文',
+                        key: 'ka-0',
+                        transGroup: 1,
+                        translationKey: 'ha-edited:0',
+                        struct: { original: '', blocks: [] },
+                    }],
+                },
+                resolution: { origin: 'user_edited', subtitlePath: '/tmp/a.edited.srt', tracks: [] },
+            });
         });
 
         await waitFor(() => {

@@ -1,6 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, opts?: string | Record<string, unknown>) => {
+            const template = typeof opts === 'string'
+                ? opts
+                : typeof opts?.defaultValue === 'string'
+                    ? opts.defaultValue
+                    : key;
+            if (!opts || typeof opts === 'string') return template;
+            return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
+                opts[k] === undefined ? `{{${k}}}` : String(opts[k]),
+            );
+        },
+        i18n: { language: 'zh-CN', changeLanguage: vi.fn() },
+    }),
+}));
+
 import ContextStudioPage from '../ContextStudioPage';
 
 const mockGetVocabulary = vi.fn();
@@ -304,6 +322,11 @@ describe('ContextStudioPage - Three-column workspace (Words & Sentences)', () =>
         fireEvent.click(workspaceTab);
 
         expect(screen.getByRole('heading', { name: 'serendipity' })).toBeDefined();
+        await waitFor(() => {
+            expect(
+                screen.getByText((_, el) => el?.tagName === 'P' && el.textContent === 'It was pure serendipity.'),
+            ).toBeDefined();
+        });
     });
 
     it('opens memory panorama directly via ?view=memory deep link', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import PlayerSettingsPopover from '../PlayerSettingsPopover';
 
 const mockNavigate = vi.fn();
@@ -70,6 +70,7 @@ describe('PlayerSettingsPopover', () => {
             fireEvent.click(screen.getByRole('radio', { name: 'controlBox.chunkHighlightActive' }));
             expect(setSettingSpy).toHaveBeenCalledWith('player.chunkHighlight', 'active');
         } finally {
+            cleanup();
             useSetting.setState({ setSetting: prevSetSetting });
         }
     });
@@ -167,6 +168,7 @@ describe('PlayerSettingsPopover', () => {
         expect(screen.getByTestId('player-subtitle-track-section')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /subtitleOrigin\.regenerate/i })).toBeInTheDocument();
         expect(screen.queryByTestId('player-setting-auto-refine-subtitle')).toBeNull();
+        cleanup();
         usePlaybackSession.getState().clear();
     });
 
@@ -209,6 +211,7 @@ describe('PlayerSettingsPopover', () => {
         fireEvent.click(combobox);
         expect(screen.getByRole('option', { name: 'subtitleOrigin.userEdited' })).toBeInTheDocument();
         expect(screen.getByRole('option', { name: 'subtitleOrigin.autoAsr' })).toBeInTheDocument();
+        cleanup();
         usePlaybackSession.getState().clear();
     });
 
@@ -233,6 +236,7 @@ describe('PlayerSettingsPopover', () => {
         fireEvent.click(combobox);
         expect(screen.getByRole('option', { name: 'subtitleOrigin.autoAsr (en)' })).toBeInTheDocument();
         expect(screen.getByRole('option', { name: 'subtitleOrigin.autoAsr (en-orig)' })).toBeInTheDocument();
+        cleanup();
         usePlaybackSession.getState().clear();
     });
 
@@ -271,7 +275,7 @@ describe('PlayerSettingsPopover', () => {
         expect(screen.getByTestId('player-restore-baseline-confirm-box')).toBeInTheDocument();
 
         fireEvent.click(screen.getByTestId('player-restore-baseline-confirm'));
-        await vi.waitFor(() => {
+        await waitFor(() => {
             expect(mockDiscardEditedSubtitle).toHaveBeenCalledWith({
                 videoId: 'video-restore',
                 videoPath: '/tmp/talk.mp4',
@@ -281,10 +285,11 @@ describe('PlayerSettingsPopover', () => {
             });
         });
 
-        await vi.waitFor(() => {
+        await waitFor(() => {
             expect(usePlaybackSession.getState().subtitlePath).toBe('/tmp/talk.local.srt');
             expect(usePlaybackSession.getState().subtitleOrigin).toBe('local_asr');
         });
+        cleanup();
         usePlaybackSession.getState().clear();
     });
 });

@@ -86,7 +86,8 @@ const Confetti: React.FC = () => {
         });
         document.body.appendChild(canvas);
 
-        const fire = createConfetti(canvas, { resize: true, useWorker: true, disableForReducedMotion: true });
+        // 生产 CSP 限制 worker-src 'self'，关闭 useWorker 避免 canvas-confetti 创建被拦截的 blob: Worker 触发运行期告警。
+        const fire = createConfetti(canvas, { resize: true, useWorker: false, disableForReducedMotion: true });
         const base = { colors: CONFETTI_COLORS, disableForReducedMotion: true };
 
         void fire({ ...base, particleCount: 60, angle: 58, spread: 58, origin: { x: 0, y: 0.78 }, startVelocity: 60, scalar: 1.1, flat: true, ticks: 260 });

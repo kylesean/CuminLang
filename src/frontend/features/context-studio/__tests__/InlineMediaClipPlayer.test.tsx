@@ -1,5 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string, opts?: string | Record<string, unknown>) => {
+            const template = typeof opts === 'string'
+                ? opts
+                : typeof opts?.defaultValue === 'string'
+                    ? opts.defaultValue
+                    : key;
+            if (!opts || typeof opts === 'string') return template;
+            return template.replace(/\{\{(\w+)\}\}/g, (_, k: string) =>
+                opts[k] === undefined ? `{{${k}}}` : String(opts[k]),
+            );
+        },
+        i18n: { language: 'zh-CN', changeLanguage: vi.fn() },
+    }),
+}));
+
 import { InlineMediaClipPlayer } from '@/frontend/features/context-studio/components/InlineMediaClipPlayer';
 
 const mockStopActiveAudio = vi.fn();
@@ -21,7 +39,7 @@ describe('InlineMediaClipPlayer', () => {
         vi.restoreAllMocks();
     });
 
-    it('视频切片按 UrlUtil 转换地址、metadata 加载后定位到 startTime - 0.2，并在到达 endTime + 0.25 时精确暂停', () => {
+    it('视频切片按 UrlUtil 转换地址、metadata 加载后定位到 startTime - 0.2，并在到达 endTime + 0.25 时精确暂停', async () => {
         const { container } = render(
             <InlineMediaClipPlayer
                 videoPath="/videos/talk.mp4"
@@ -39,7 +57,9 @@ describe('InlineMediaClipPlayer', () => {
         expect(video.getAttribute('src')).toBe('media://local/media?p=%2Fvideos%2Ftalk.mp4');
         expect(video.hasAttribute('playsinline')).toBe(true);
 
-        fireEvent.loadedMetadata(video);
+        await act(async () => {
+            fireEvent.loadedMetadata(video);
+        });
 
         expect(mockStopActiveAudio).toHaveBeenCalledTimes(1);
         expect(video.currentTime).toBeCloseTo(9.8, 2);
@@ -56,7 +76,7 @@ describe('InlineMediaClipPlayer', () => {
         expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
     });
 
-    it('音频文件渲染紧凑原声播放条而非视频画框，并支持 0.8× 慢速切换与外部 replaySignal 触发重播', () => {
+    it('音频文件渲染紧凑原声播放条而非视频画框，并支持 0.8× 慢速切换与外部 replaySignal 触发重播', async () => {
         const onPlaybackRateChange = vi.fn();
         const { container, rerender } = render(
             <InlineMediaClipPlayer
@@ -80,28 +100,32 @@ describe('InlineMediaClipPlayer', () => {
         expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
 
         // 点击 0.8× 按钮切换慢速并重播
-        fireEvent.click(screen.getByRole('button', { name: /0\.8×/i }));
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: /0\.8×/i }));
+        });
         expect(onPlaybackRateChange).toHaveBeenCalledWith(0.8);
         expect(audio.playbackRate).toBe(0.8);
         expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
 
         // 外部快捷键递增 replaySignal 时重新触发播放
-        rerender(
-            <InlineMediaClipPlayer
-                videoPath="/audio/podcast.mp3"
-                startTime={0.1}
-                endTime={4}
-                autoPlay={false}
-                playbackRate={1}
-                replaySignal={1}
-                onPlaybackRateChange={onPlaybackRateChange}
-            />,
-        );
+        await act(async () => {
+            rerender(
+                <InlineMediaClipPlayer
+                    videoPath="/audio/podcast.mp3"
+                    startTime={0.1}
+                    endTime={4}
+                    autoPlay={false}
+                    playbackRate={1}
+                    replaySignal={1}
+                    onPlaybackRateChange={onPlaybackRateChange}
+                />,
+            );
+        });
         expect(audio.playbackRate).toBe(1);
         expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
     });
 
-    it('超过切片时长时安全定时器兜底暂停，媒体报错时回调 onErrorFallback，卸载时清空 src 释放句柄', () => {
+    it('超过切片时长时安全定时器兜底暂停，媒体报错时回调 onErrorFallback，卸载时清空 src 释放句柄', async () => {
         vi.useFakeTimers();
         const onErrorFallback = vi.fn();
         const { container, unmount } = render(
@@ -115,11 +139,15 @@ describe('InlineMediaClipPlayer', () => {
         );
 
         const video = container.querySelector('video') as HTMLVideoElement;
-        fireEvent.loadedMetadata(video);
+        await act(async () => {
+            fireEvent.loadedMetadata(video);
+        });
         expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
 
         // 2.45s 切片 + 0.35s 缓冲 = 2.8s，推进计时器应自动暂停
-        vi.advanceTimersByTime(3000);
+        act(() => {
+            vi.advanceTimersByTime(3000);
+        });
         expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
 
         // 卸载释放句柄

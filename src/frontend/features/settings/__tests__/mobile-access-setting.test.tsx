@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SWRConfig } from 'swr';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string) => key,
+        i18n: { language: 'zh-CN', changeLanguage: vi.fn() },
+    }),
+}));
+
 import MobileAccessSetting from '@/frontend/features/settings/MobileAccessSetting';
 
 const DETAIL_KEY = 'settings/mobile-access/detail';

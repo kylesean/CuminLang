@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fireEvent, render, screen, cleanup } from '@testing-library/react';
+
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({
+        t: (key: string) => key,
+        i18n: { language: 'zh-CN', changeLanguage: vi.fn() },
+    }),
+}));
+
 import StorageUsageCard from '@/frontend/features/settings/components/StorageUsageCard';
 import type { StorageUsageVO } from '@/common/contracts/storage-usage-vo';
 

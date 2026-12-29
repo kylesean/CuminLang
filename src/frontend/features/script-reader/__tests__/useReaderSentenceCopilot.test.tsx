@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useReaderSentenceCopilot } from '../hooks/useReaderSentenceCopilot';
 import { chatApi } from '@/frontend/features/chat/chatApi';
 import type { Sentence } from '@/common/types/SentenceC';
@@ -93,7 +93,9 @@ describe('useReaderSentenceCopilot', () => {
             expect(result.current.messageViews).toHaveLength(2);
         });
 
-        result.current.clearConversation();
+        act(() => {
+            result.current.clearConversation();
+        });
 
         await waitFor(() => {
             expect(result.current.messageViews).toHaveLength(0);
@@ -128,7 +130,9 @@ describe('useReaderSentenceCopilot', () => {
             expect(result.current.sessionReady).toBe(false);
         });
 
-        result.current.retrySessionInit();
+        act(() => {
+            result.current.retrySessionInit();
+        });
         await waitFor(() => {
             expect(result.current.sessionReady).toBe(true);
             expect(result.current.sessionError).toBeNull();

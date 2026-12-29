@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { PhonemeCoachTip } from '@/common/utils/practice/phonemeCoach';
 import type { SentencePracticeResultVO } from '@/common/contracts/sentence-practice';
 import useSetting from '@/frontend/features/settings/settingsStore';
@@ -130,8 +130,10 @@ describe('PracticeDiffSentence connected speech hints', () => {
         expect(document.querySelector('[data-weak-form="/fər/"]')).not.toBeNull();
         expect(document.querySelector('[data-weak-form="/ən/"]')).not.toBeNull();
 
-        useSetting.setState({
-            values: new Map([['pronunciation.connectedSpeechHints', 'false']]),
+        act(() => {
+            useSetting.setState({
+                values: new Map([['pronunciation.connectedSpeechHints', 'false']]),
+            });
         });
         rerender(<PracticeDiffSentence unit={sampleUnit} />);
 

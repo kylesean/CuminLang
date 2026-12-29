@@ -6,12 +6,11 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import useLayout from '@/frontend/app/stores/layoutStore';
 import { useAppHistoryNavigation } from '@/frontend/app/hooks/useAppHistoryNavigation';
 import { swrApiMutate } from '@/frontend/lib/swr-util';
-import useSubtitleScroll from '@/frontend/features/player/hooks/useSubtitleScroll';
 import { cn } from '@/frontend/lib/utils';
 import { APP_SHELL_TESTIDS } from '@/common/constants/qa-testids';
 
 const NAV_ICON_BUTTON_CLASS = cn(
-    'inline-flex items-center justify-center w-[24px] h-[24px] rounded-md select-none transition-colors',
+    'inline-flex items-center justify-center w-6 h-6 rounded-md select-none transition-colors',
 );
 
 const InnerNavigation: React.FC = () => {
@@ -37,7 +36,7 @@ const InnerNavigation: React.FC = () => {
     const backEnabled = canGoBack || isPlayer;
 
     return (
-        <div className="no-drag flex items-center h-full gap-[4px] shrink-0">
+        <div className="no-drag flex items-center h-full gap-1 shrink-0">
             <Tooltip content={backTooltip} placement="below">
                 <button
                     type="button"
@@ -52,7 +51,7 @@ const InnerNavigation: React.FC = () => {
                     )}
                     aria-label={backTooltip}
                 >
-                    <ArrowLeft className="w-[14px] h-[14px]" />
+                    <ArrowLeft className="w-3.5 h-3.5" />
                 </button>
             </Tooltip>
 
@@ -71,7 +70,7 @@ const InnerNavigation: React.FC = () => {
                         )}
                         aria-label={forwardTooltip}
                     >
-                        <ArrowRight className="w-[14px] h-[14px]" />
+                        <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                 </Tooltip>
             )}
@@ -88,6 +87,9 @@ const InnerNavigation: React.FC = () => {
                     <button
                         type="button"
                         onClick={async () => {
+                            const { default: useSubtitleScroll } = await import(
+                                '@/frontend/features/player/hooks/useSubtitleScroll'
+                            );
                             useSubtitleScroll.getState().pauseMeasurement();
                             await swrApiMutate('watch-history/list');
                             changeSideBar(!showSideBar);
@@ -101,7 +103,7 @@ const InnerNavigation: React.FC = () => {
                         )}
                         aria-label={showSideBar ? tPlayer('controlButton.closePanel') : tPlayer('controlButton.openPanel')}
                     >
-                        <PanelLeft className="w-[14px] h-[14px]" />
+                        <PanelLeft className="w-3.5 h-3.5" />
                     </button>
                 </Tooltip>
             )}
