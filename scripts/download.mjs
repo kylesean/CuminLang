@@ -1,4 +1,4 @@
-#!/usr/bin/env zx
+#!/usr/bin/env node
 
 import fs from 'fs';
 import {execFile} from 'node:child_process';

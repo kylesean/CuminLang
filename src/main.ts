@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
 import type { ComputeWorkerClient } from '@/backend/infrastructure/worker/ComputeWorkerClient';
 import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
-import { app, BrowserWindow, protocol, type Session } from 'electron';
+import { app, BrowserWindow, Menu, protocol, type Session } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import fs from 'fs';
 import path from 'path';
@@ -59,7 +59,15 @@ const logger = getMainLogger('MainStartup');
 const devtoolsLogger = getMainLogger('devtools');
 const startupStartedAt = performance.now();
 
+/**
+ * Windows 任务栏分组与系统通知归属标识，与 Squirrel 快捷方式及 WiX `appUserModelId` 保持一致。
+ */
+const WINDOWS_APP_USER_MODEL_ID = 'com.squirrel.CuminLang.cuminlang';
+
 if (!squirrelStartup) {
+    if (process.platform === 'win32') {
+        app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+    }
     // 组合根运行期注入并发工具日志端口，保持通用工具不依赖基础设施。
     setConcurrencyLogger(getMainLogger('concurrency'));
     // 进程级崩溃不经过 JS 异常通道，监听必须在任何初始化工作之前挂上。
@@ -282,7 +290,14 @@ const createWindow = () => {
     logger.info('main window created');
     // Create the browser window.
     const isMac = process.platform === 'darwin';
-    const windowIconPath = !isMac ? getRuntimeResourcePath('resources', 'tray-icon@2x.png') : undefined;
+    const windowIconPath = isMac
+        ? undefined
+        : process.platform === 'win32'
+            ? [
+                getRuntimeResourcePath('resources', 'icon.ico'),
+                getRuntimeResourcePath('resources', 'tray-icon@2x.png'),
+            ].find((candidate) => fs.existsSync(candidate))
+            : getRuntimeResourcePath('resources', 'tray-icon@2x.png');
     const mainWindow = new BrowserWindow({
         width: 1200,
         height: 800,
@@ -392,6 +407,11 @@ app.on('ready', async () => {
     // 没拿到单实例锁的进程不进入任何启动流程：迁移、后台任务与窗口创建全部跳过。
     if (!hasSingleInstanceLock) {
         return;
+    }
+    // Windows / Linux 无边框生产窗口不需要 Electron 默认菜单栏，移除后可避免 Ctrl+R / Ctrl+Shift+I 等默认菜单快捷键误触；
+    // macOS 保留系统菜单以确保 Cmd+C/V/X/A 等编辑快捷键正常工作。
+    if (process.platform !== 'darwin' && !isDevelopmentMode()) {
+        Menu.setApplicationMenu(null);
     }
     // 启动期后台步骤相互独立：任一步失败只记日志，不能阻断后续步骤与建窗。
     // 否则用户看到的是「进程活着但没有窗口」，也没有恢复页。

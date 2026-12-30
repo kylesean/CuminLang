@@ -182,9 +182,9 @@ export default class FileSystemGatewayImpl implements FileSystemGateway {
         const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         try {
             await fs.writeFile(tempPath, content, 'utf8');
-            await fs.rename(tempPath, filePath);
+            await this.retryOnWindowsLock(() => fs.rename(tempPath, filePath));
         } catch (error) {
-            await fs.rm(tempPath, { force: true });
+            await fs.rm(tempPath, { force: true, maxRetries: 3, retryDelay: 50 });
             throw error;
         }
     }
@@ -199,12 +199,25 @@ export default class FileSystemGatewayImpl implements FileSystemGateway {
     }
 
     /**
-     * 移动或重命名文件。
+     * 移动或重命名文件；跨盘符/跨文件系统（EXDEV）时自动退回复制再删除源文件。
      * @param sourcePath 原文件绝对路径。
      * @param targetPath 目标文件绝对路径。
      */
     public async moveFile(sourcePath: string, targetPath: string): Promise<void> {
-        await fs.rename(sourcePath, targetPath);
+        try {
+            await this.retryOnWindowsLock(() => fs.rename(sourcePath, targetPath));
+        } catch (error) {
+            if (this.readErrorCode(error) !== 'EXDEV') {
+                throw error;
+            }
+            try {
+                await fs.copyFile(sourcePath, targetPath);
+            } catch (copyError) {
+                await fs.rm(targetPath, { force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined);
+                throw copyError;
+            }
+            await this.retryOnWindowsLock(() => fs.unlink(sourcePath));
+        }
     }
 
     /**
@@ -213,7 +226,7 @@ export default class FileSystemGatewayImpl implements FileSystemGateway {
      */
     public async removeFileIfExists(filePath: string): Promise<void> {
         try {
-            await fs.unlink(filePath);
+            await this.retryOnWindowsLock(() => fs.unlink(filePath));
         } catch (error) {
             if (!this.isMissingPathError(error)) {
                 throw error;
@@ -226,7 +239,29 @@ export default class FileSystemGatewayImpl implements FileSystemGateway {
      * @param directoryPath 待删除的目录绝对路径。
      */
     public async removeDirectoryIfExists(directoryPath: string): Promise<void> {
-        await fs.rm(directoryPath, { recursive: true, force: true });
+        await fs.rm(directoryPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+
+    /**
+     * Windows 上杀毒软件与搜索索引器可能短暂持锁导致 rename/unlink 报 EBUSY/EPERM，
+     * 做有限次短退避重试后仍失败则原样抛出。
+     */
+    private async retryOnWindowsLock<T>(operation: () => Promise<T>): Promise<T> {
+        const maxAttempts = process.platform === 'win32' ? 4 : 1;
+        let delayMs = 50;
+        for (let attempt = 1; ; attempt += 1) {
+            try {
+                return await operation();
+            } catch (error) {
+                const code = this.readErrorCode(error);
+                const retryable = code === 'EBUSY' || code === 'EPERM';
+                if (!retryable || attempt >= maxAttempts) {
+                    throw error;
+                }
+                await new Promise((resolve) => setTimeout(resolve, delayMs));
+                delayMs *= 2;
+            }
+        }
     }
 
     /**

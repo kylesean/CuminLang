@@ -74,6 +74,35 @@ jobs:
           PATCH_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: pnpm run qa:patch-coverage --base "$PATCH_BASE"
 
+  verify-windows:
+    # Windows 单测门禁：无需 VS Build Tools（依赖 N-API 预编译包），快速拦截路径分隔符、
+    # 盘符、环境变量大小写、SQLite 文件锁等 Windows 专属回归。
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Github checkout
+        uses: actions/checkout@v5
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Use Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+      - name: Install dependencies
+        env:
+          SKIP_INSTALL_SIMPLE_GIT_HOOKS: '1'
+        run: pnpm install --frozen-lockfile
+      - name: Unit tests (Windows)
+        run: pnpm run test:run
+
   e2e-smoke:
     # PR 冒烟 E2E：快速验证核心启动、引导与设置链路
     if: github.event_name == 'pull_request'

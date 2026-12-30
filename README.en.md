@@ -54,8 +54,12 @@ Download the latest release (currently `v1.1.0`) from [GitHub Releases](https://
 ## Development and Building from Source
 
 Requirements:
-- Node.js `22.22+` or `24.15+` (see `engines` in `package.json`)
-- `pnpm`
+- Node.js `22.22+` or `24.15+` (`.nvmrc` pins `22.23.4`; see `engines` in `package.json`)
+- `pnpm` (`packageManager` pins `10.5.2`)
+
+> **Windows Development Notes**:
+> - Daily development, unit tests, E2E, and Squirrel (`-Setup.exe`) packaging do **not** require Visual Studio C++ Build Tools (native dependencies ship N-API prebuilds); only building `.msi` locally requires WiX Toolset v3.x.
+> - If you use a local proxy, explicitly set `HTTP_PROXY` / `HTTPS_PROXY` (and `ELECTRON_GET_USE_PROXY=1` for Electron download) in your shell before running `pnpm run download` or first test run, as CLI downloaders do not read Windows registry proxy settings automatically.
 
 ```bash
 # Install dependencies

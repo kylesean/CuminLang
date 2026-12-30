@@ -54,8 +54,12 @@
 ## 从源码构建与开发
 
 环境要求：
-- Node.js `22.22+` 或 `24.15+`（见 `package.json` `engines` 字段）
-- `pnpm`
+- Node.js `22.22+` 或 `24.15+`（推荐按 `.nvmrc` 使用 `22.23.4`，见 `package.json` `engines` 字段）
+- `pnpm`（`packageManager` 锁定 `10.5.2`）
+
+> **Windows 本地开发提示**：
+> - 日常开发、单测、E2E 与 Squirrel（`-Setup.exe`）打包**无需安装 Visual Studio C++ Build Tools**（原生依赖均采用 N-API 预编译包）；仅本地构建 `.msi` 安装包时需安装 WiX Toolset v3.x。
+> - 若本机开启了代理，终端执行首次 Electron 下载或 `pnpm run download` 时需显式设置 `HTTP_PROXY` / `HTTPS_PROXY`（及 `ELECTRON_GET_USE_PROXY=1`），CLI 不会自动读取 Windows 系统代理注册表。
 
 ```bash
 # 安装依赖

@@ -148,6 +148,12 @@ export function patchStatementCoverage(entry, addedLines) {
     };
 }
 
+/** 归一化路径查表键：消除 Windows 上斜杠方向与盘符大小写差异。 */
+export function normalizeCoveragePathKey(filePath, platform = process.platform) {
+    const resolved = path.resolve(filePath);
+    return platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
 function main() {
     const args = parseArgs(process.argv.slice(2));
     const repoRoot = git(['rev-parse', '--show-toplevel']);
@@ -179,7 +185,10 @@ function main() {
         console.error(`补丁覆盖率：未找到 ${args.coverage}，请先运行 pnpm run test:coverage`);
         process.exit(2);
     }
-    const coverage = JSON.parse(fs.readFileSync(coveragePath, 'utf8'));
+    const coverageRaw = JSON.parse(fs.readFileSync(coveragePath, 'utf8'));
+    const coverage = new Map(
+        Object.entries(coverageRaw).map(([filePath, entry]) => [normalizeCoveragePathKey(filePath), entry]),
+    );
 
     const diffText = git(['diff', '-U0', `${baseCommit}...HEAD`, '--', ...PATCH_RULES.map((r) => r.prefix)]) ?? '';
     const addedLinesByFile = parseDiffAddedLines(diffText);
@@ -190,7 +199,7 @@ function main() {
         const touchedFiles = changedFiles.filter((file) => file.startsWith(rule.prefix));
         for (const file of touchedFiles) {
             const absolute = path.resolve(repoRoot, file);
-            const entry = coverage[absolute];
+            const entry = coverage.get(normalizeCoveragePathKey(absolute));
             const addedLines = addedLinesByFile.get(file) ?? new Set();
             const patchStat = patchStatementCoverage(entry, addedLines);
             if (!patchStat) {

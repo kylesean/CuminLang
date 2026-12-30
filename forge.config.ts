@@ -355,6 +355,10 @@ const config: ForgeConfig = {
                       version: packageJson.version,
                       icon: './assets/icons/icon.ico',
                       exe: 'cuminlang.exe',
+                      // 固定 MSI UpgradeCode，切勿更改：否则每次发版都会生成随机 GUID，导致新版无法就地升级并产生重复安装项。
+                      upgradeCode: 'f4943a96-3b3a-4cc7-b7cb-d86c781845ce',
+                      // 与 Squirrel 默认快捷方式及 src/main.ts 中的 app.setAppUserModelId 保持一致，确保任务栏固定与通知归属正确。
+                      appUserModelId: 'com.squirrel.CuminLang.cuminlang',
                       ui: {
                           chooseDirectory: true,
                       },

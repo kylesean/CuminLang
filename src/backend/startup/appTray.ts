@@ -92,9 +92,15 @@ export function refreshAppTrayMenu(lyricsState: DesktopLyricsWindowState): void 
 }
 
 const loadTrayIcon = () => {
-    const iconPath = getRuntimeResourcePath('resources', 'tray-icon.png');
-    if (!fs.existsSync(iconPath)) {
-        logger.warn('tray icon file missing', { iconPath });
+    const candidates = process.platform === 'win32'
+        ? [
+            getRuntimeResourcePath('resources', 'icon.ico'),
+            getRuntimeResourcePath('resources', 'tray-icon.png'),
+        ]
+        : [getRuntimeResourcePath('resources', 'tray-icon.png')];
+    const iconPath = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!iconPath) {
+        logger.warn('tray icon file missing', { iconPath: candidates[0] });
         return null;
     }
     const image = nativeImage.createFromPath(iconPath);

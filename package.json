@@ -6,7 +6,7 @@
   "main": ".vite/build/main.cjs",
   "desktopName": "cuminlang.desktop",
   "scripts": {
-    "download": "zx ./scripts/download.mjs",
+    "download": "node ./scripts/download.mjs",
     "build:dictionary": "node scripts/build-dictionary.mjs",
     "build:mobile": "vite build --config vite.mobile.config.ts",
     "dev:mobile": "vite build --config vite.mobile.config.ts --watch",
@@ -105,8 +105,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0",
     "vite": "^8.3.8",
-    "vitest": "^5.1.1",
-    "zx": "^8.0.2"
+    "vitest": "^5.1.1"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.106",
