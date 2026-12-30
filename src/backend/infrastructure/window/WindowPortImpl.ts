@@ -4,6 +4,8 @@ import type WindowPort from '@/backend/services/gateways/window/WindowPort';
 import TYPES from '@/backend/ioc/types';
 import type MainWindowRegistry from '@/backend/infrastructure/system/MainWindowRegistry';
 import type { WindowState } from '@/common/types/Types';
+import type { TitleBarOverlayColors } from '@/common/constants/titleBar';
+import { buildTitleBarOverlayOption } from '@/backend/infrastructure/window/windowsTitleBarOverlay';
 import { getMainLogger } from '@/backend/infrastructure/logger';
 import {
     decideHomePlacement,
@@ -273,5 +275,20 @@ export default class WindowPortImpl implements WindowPort {
             return;
         }
         win.setWindowButtonVisibility(visible);
+    }
+
+    public setTitleBarOverlay(colors: TitleBarOverlayColors): void {
+        if (process.platform !== 'win32') {
+            return;
+        }
+        const win = this.tryGetWindow();
+        if (!win || win.isDestroyed() || typeof win.setTitleBarOverlay !== 'function') {
+            return;
+        }
+        try {
+            win.setTitleBarOverlay(buildTitleBarOverlayOption(colors));
+        } catch (error) {
+            this.logger.warn('failed to update Windows titleBarOverlay', { error });
+        }
     }
 }

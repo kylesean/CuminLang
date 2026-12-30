@@ -21,6 +21,7 @@ export interface TitleBarProps {
  */
 const TitleBar = ({ className = '', maximizable = true }: TitleBarProps) => {
     const isMac = useSystem((s) => s.isMac);
+    const isWindows = useSystem((s) => s.isWindows);
 
     useEffect(() => {
         const updateFocusClass = () => {
@@ -51,6 +52,7 @@ const TitleBar = ({ className = '', maximizable = true }: TitleBarProps) => {
                 <TitleBarWindows
                     className="w-full h-full"
                     maximizable={maximizable}
+                    useNativeOverlay={isWindows}
                 />
             )}
         </div>

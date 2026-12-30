@@ -37,6 +37,7 @@ import type { MigrationFailureDetail } from '@/common/contracts/migration-failur
 import HomePage from '@/frontend/features/file-browser/HomePage';
 import { useDesktopLyricsBridge } from '@/frontend/features/desktop-lyrics/useDesktopLyricsBridge';
 import { APP_SHELL_TESTIDS } from '@/common/constants/qa-testids';
+import useSystem from '@/frontend/app/stores/systemStore';
 
 const DesktopLyricsPage = lazy(() => import('@/frontend/features/desktop-lyrics/DesktopLyricsPage'));
 
@@ -112,10 +113,48 @@ const RouterLinkAdapter = React.forwardRef<HTMLAnchorElement, { href?: string; t
 );
 RouterLinkAdapter.displayName = 'RouterLinkAdapter';
 
+const resolveCssColorToHex = (raw: string, options?: { requireOpaque?: boolean }): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === 'transparent') {
+        return null;
+    }
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+        return trimmed.toLowerCase();
+    }
+    const rgb = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/.exec(trimmed);
+    if (rgb) {
+        const alpha = rgb[4] !== undefined ? Number(rgb[4]) : 1;
+        if (alpha === 0 || (options?.requireOpaque && alpha < 0.99)) {
+            return null;
+        }
+        const toHex = (value: string) => Math.max(0, Math.min(255, Math.round(Number(value)))).toString(16).padStart(2, '0');
+        return `#${toHex(rgb[1])}${toHex(rgb[2])}${toHex(rgb[3])}`;
+    }
+    if (typeof document === 'undefined') {
+        return null;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        return null;
+    }
+    ctx.fillStyle = trimmed;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    if (a === 0 || (options?.requireOpaque && a < 255)) {
+        return null;
+    }
+    const toHex = (value: number) => value.toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+};
+
 /**
  * CuminLang 桌面端根组件，负责启动门槛判定、主题语言同步及全局路由。
  */
 export const App = () => {
+    const isWindows = useSystem((s) => s.isWindows);
     const { t } = useI18nTranslation('toast');
     const tRef = useRef(t);
     useEffect(() => {
@@ -254,6 +293,45 @@ export const App = () => {
         isDarkOnlyTheme,
     });
     const activeTheme = useAstryxTheme(themeSlug);
+
+    // 同步当前 Astryx 主题真实渲染的标题栏底色与文字色到 Windows 原生 titleBarOverlay，
+    // 既保证 7 套主题明暗切换及系统深浅色变更后右上角控制按钮配色一致，又避免透明色在 DWM 悬停时出现渲染伪影。
+    useEffect(() => {
+        if (!isWindows || isDesktopLyricsRoute) {
+            return;
+        }
+        let frameId = 0;
+        const scheduleSync = () => {
+            window.cancelAnimationFrame(frameId);
+            frameId = window.requestAnimationFrame(() => {
+                const isDark = document.documentElement.classList.contains('dark');
+                const headerEl = document.querySelector<HTMLElement>(
+                    `[data-testid="${APP_SHELL_TESTIDS.titleBarHeader}"], header`,
+                );
+                const color = (headerEl && resolveCssColorToHex(getComputedStyle(headerEl).backgroundColor, { requireOpaque: true }))
+                    ?? resolveCssColorToHex(getComputedStyle(document.body).backgroundColor, { requireOpaque: true })
+                    ?? resolveCssColorToHex(getComputedStyle(document.documentElement).backgroundColor, { requireOpaque: true })
+                    ?? (isDark ? '#18181b' : '#ffffff');
+                const symbolColor = (headerEl && resolveCssColorToHex(getComputedStyle(headerEl).color))
+                    ?? resolveCssColorToHex(getComputedStyle(document.body).color)
+                    ?? (isDark ? '#f4f4f5' : '#18181b');
+                void backendClient.call('system/title-bar-overlay', { color, symbolColor }).catch(() => undefined);
+            });
+        };
+
+        scheduleSync();
+
+        if (!isDarkOnlyTheme && theme === 'system') {
+            const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+            mediaQuery.addEventListener('change', scheduleSync);
+            return () => {
+                mediaQuery.removeEventListener('change', scheduleSync);
+                window.cancelAnimationFrame(frameId);
+            };
+        }
+
+        return () => window.cancelAnimationFrame(frameId);
+    }, [isWindows, isDesktopLyricsRoute, effectiveThemeMode, theme, isDarkOnlyTheme, themeSlug, activeTheme, gate?.kind]);
 
     if (isDesktopLyricsRoute) {
         return (

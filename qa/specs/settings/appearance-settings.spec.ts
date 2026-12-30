@@ -152,11 +152,14 @@ test.describe('外观设置', () => {
         await openAppearanceSetting(page);
 
         const header = page.getByTestId(APP_SHELL_TESTIDS.titleBarHeader);
-        const isMac = process.platform === 'darwin';
+        // Linux 使用自绘最小化/最大化/关闭按钮；Windows 使用原生 titleBarOverlay（支持 Win11 Snap Layouts），不渲染重复 HTML 按钮。
+        const hasCustomWindowControls = process.platform === 'linux';
         const minimize = page.getByRole('button', { name: '最小化' });
         const minimizeIcon = page.getByTestId(APP_SHELL_TESTIDS.titleBarMinimizeIcon);
-        if (!isMac) {
+        if (hasCustomWindowControls) {
             await expect(minimize).toBeVisible();
+        } else if (process.platform === 'win32') {
+            await expect(minimize).toHaveCount(0);
         }
 
         // Matcha / Y2K 的 Astryx spacing 基数是 6px 而非 4px。标题栏若继续用
@@ -170,7 +173,7 @@ test.describe('外观设置', () => {
             const headerBox = await header.boundingBox();
             expect(headerBox?.height).toBeGreaterThanOrEqual(31);
             expect(headerBox?.height).toBeLessThanOrEqual(33);
-            if (!isMac) {
+            if (hasCustomWindowControls) {
                 const controlBox = await minimize.boundingBox();
                 const iconBox = await minimizeIcon.boundingBox();
                 expect(controlBox?.width).toBeGreaterThanOrEqual(43);

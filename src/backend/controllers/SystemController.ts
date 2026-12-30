@@ -5,6 +5,7 @@ import { isLocalLlmEndpoint } from '@/common/constants/cloud-ai-provider-presets
 import { app, clipboard, dialog, shell, systemPreferences } from 'electron';
 import path from 'path';
 import type { WindowState } from '@/common/types/Types';
+import type { TitleBarOverlayColors } from '@/common/constants/titleBar';
 import { readSystemInfo } from '@/backend/utils/systemInfo';
 import { isDevelopmentMode } from '@/backend/utils/runtimeEnv';
 import { inject, injectable } from 'inversify';
@@ -153,6 +154,13 @@ export default class SystemController implements Controller {
     }
 
     /**
+     * 同步 Windows 原生标题栏覆盖层配色（非 Windows 平台为空操作）。
+     */
+    public async setTitleBarOverlay(colors: TitleBarOverlayColors) {
+        this.windowPort.setTitleBarOverlay(colors);
+    }
+
+    /**
      * 切换主窗口状态。
      *
      * @param state 目标窗口状态。
@@ -295,6 +303,14 @@ export default class SystemController implements Controller {
         registerRoute('system/window-size', () => this.windowState());
         registerRoute('system/window-buttons/visibility', (visible) => this.setWindowButtonsVisible(visible), {
             schema: z.boolean(),
+        });
+        const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+        registerRoute('system/title-bar-overlay', (colors) => this.setTitleBarOverlay(colors), {
+            schema: z.object({
+                color: hexColorSchema,
+                symbolColor: hexColorSchema,
+            }),
+            broadcastError: false,
         });
         registerRoute('system/check-update', (p) => this.checkUpdate(p), {
             schema: z.object({ mode: z.enum(['toast']).optional() }).optional(),

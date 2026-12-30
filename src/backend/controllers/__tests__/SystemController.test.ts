@@ -70,6 +70,7 @@ import { RESET_DB_RESYNC_FLAG } from '@/common/constants/resetDb';
 function createMocks() {
     const windowPort: WindowPort = {
         setWindowButtonsVisible: vi.fn(),
+        setTitleBarOverlay: vi.fn(),
         changeWindowSize: vi.fn(),
         windowState: vi.fn<() => WindowState>(() => 'home'),
     };
@@ -181,9 +182,11 @@ describe('SystemController', () => {
         expect(electronMocks.openExternal).toHaveBeenCalledWith('https://github.com/kylesean/CuminLang');
 
         await controller.setWindowButtonsVisible(true);
+        await controller.setTitleBarOverlay({ color: '#18181b', symbolColor: '#f4f4f5' });
         await controller.changeWindowSize('player');
         expect(await controller.windowState()).toBe('home');
         expect(windowPort.setWindowButtonsVisible).toHaveBeenCalledWith(true);
+        expect(windowPort.setTitleBarOverlay).toHaveBeenCalledWith({ color: '#18181b', symbolColor: '#f4f4f5' });
         expect(windowPort.changeWindowSize).toHaveBeenCalledWith('player');
 
         expect(await controller.getSystemConfig('appearance.theme')).toBe('stored-value');

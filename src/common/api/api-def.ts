@@ -1,3 +1,4 @@
+import type { TitleBarOverlayColors } from '@/common/constants/titleBar';
 import type {DpTask} from '@/common/contracts/dp-task';
 import type {
     DesktopLyricsCommandType,
@@ -258,6 +259,7 @@ interface SystemDef {
     'system/window-size/change': { params: WindowState, return: void };
     'system/window-size': { params: void, return: WindowState };
     'system/window-buttons/visibility': { params: boolean, return: void };
+    'system/title-bar-overlay': { params: TitleBarOverlayColors, return: void };
     'system/check-update': { params: { mode?: 'toast' } | undefined, return: UpdateCheckResult };
     'system/open-url': { params: string, return: void };
     'system/clipboard/write': { params: string, return: void };
@@ -1016,6 +1018,7 @@ export const API_ROUTE_KEYS = [
     'system/reset-db',
     'system/select-file',
     'system/select-folder',
+    'system/title-bar-overlay',
     'system/window-buttons/visibility',
     'system/window-size',
     'system/window-size/change',

@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { LocalEmbeddingRuntime } from '@/backend/infrastructure/ai/LocalEmbeddingRuntime';
 import type { ComputeWorkerClient } from '@/backend/infrastructure/worker/ComputeWorkerClient';
 import type SharedMediaWavProvider from '@/backend/services/SharedMediaWavProvider';
-import { app, BrowserWindow, Menu, protocol, type Session } from 'electron';
+import { app, BrowserWindow, Menu, nativeTheme, protocol, type Session } from 'electron';
 import squirrelStartup from 'electron-squirrel-startup';
 import fs from 'fs';
 import path from 'path';
@@ -35,6 +35,7 @@ import {
     shouldHideInsteadOfClose,
     showAndFocusWindow,
 } from '@/backend/infrastructure/window/window-close-policy';
+import { resolveInitialTitleBarOverlay } from '@/backend/infrastructure/window/windowsTitleBarOverlay';
 import { storeGet } from '@/backend/infrastructure/settings/store';
 import { closeMainDatabase } from '@/backend/infrastructure/db';
 import type MobileAccessService from '@/backend/services/MobileAccessService';
@@ -318,9 +319,21 @@ const createWindow = () => {
                 frame: true,
                 titleBarStyle: 'hiddenInset' as const,
             }
-            : {
-                frame: false,
-            }),
+            : process.platform === 'win32'
+                ? {
+                    // Windows 采用官方 Window Controls Overlay：保留原生最小化/最大化/关闭按钮、
+                    // Windows 11 悬停最大化 Snap Layouts 分屏菜单及原生圆角/阴影，Linux 继续使用自定义控制栏。
+                    frame: true,
+                    titleBarStyle: 'hidden' as const,
+                    titleBarOverlay: resolveInitialTitleBarOverlay({
+                        theme: storeGet('appearance.theme'),
+                        themeFamily: storeGet('appearance.themeFamily'),
+                        systemPrefersDark: nativeTheme.shouldUseDarkColors,
+                    }),
+                }
+                : {
+                    frame: false,
+                }),
     });
     mainWindowRef.current = mainWindow;
     // 窗口几何状态推送给渲染端：系统手势/F11/WM 最大化不经过 renderer 的
