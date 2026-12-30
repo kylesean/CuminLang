@@ -87,12 +87,13 @@ jobs:
       # 某个平台构建失败时，其他平台继续构建发布，但最终 publish job 不会发布不完整的草稿
       fail-fast: false
       matrix:
+        # 官方发行版仅打包可实机验证的 Windows (x64/arm64) 与 Linux (x64/Arch)；
+        # 无 Mac 真机与 Apple Developer 签名/公证时不发布未验证的 .dmg，macOS 用户可从源码执行 pnpm run make 构建。
         os:
           [
             { name: 'linux', image: 'ubuntu-latest', arch: 'x64', is_windows: false, vs_arch: '' },
             { name: 'windows-x64', image: 'windows-2022', arch: 'x64', is_windows: true, vs_arch: 'x64' },
             { name: 'windows-arm64', image: 'windows-2022', arch: 'arm64', is_windows: true, vs_arch: 'arm64 -host_arch=amd64' },
-            { name: 'macos-arm64', image: 'macos-15', arch: 'arm64', is_windows: false, vs_arch: '' },
           ]
     runs-on: ${{ matrix.os.image }}
     steps:

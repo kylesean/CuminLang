@@ -59,7 +59,6 @@ jobs:
         include:
           - { name: linux-x64, os: ubuntu-latest }
           - { name: windows-x64, os: windows-2022 }
-          - { name: macos-arm64, os: macos-15 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -97,7 +96,7 @@ jobs:
         env:
           QA_ELECTRON_NO_SANDBOX: '1'
         run: xvfb-run -a pnpm run test:e2e:packaged
-      - name: Package and smoke packaged app (Windows / macOS)
+      - name: Package and smoke packaged app (Windows)
         if: matrix.name != 'linux-x64'
         run: pnpm run test:e2e:packaged
       - name: Upload packaged evidence

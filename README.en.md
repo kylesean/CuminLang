@@ -2,50 +2,54 @@
 
 An immersive media player and AI-native desktop language learning workspace.
 
-English | [简体中文](./README.md)
+English | [简体中文](./README.md) · [Documentation Site (GitHub Pages)](https://kylesean.github.io/CuminLang/) · [Changelog](./CHANGELOG.md)
 
 ![CuminLang Main Player](./docs/screenshots/player.png)
 
 ## Features
 
-### Immersive Playback and Subtitle Study
-- Local video and audio playback powered by bundled `FFmpeg` / `FFprobe`, alongside a built-in YouTube link import queue (`yt-dlp`) integrated directly into the media library.
-- Toggle between bilingual, original-only, translation-only, or hidden subtitles, paired with a dockable sentence transcript stream (left or right), single-sentence looping, A-B repeat, and playback rate controls.
-- Full-screen Podcast listening mode (with blind-listening mode) and floating desktop lyrics for focused listening.
+### Immersive Playback and Active Listening Training
+- Local video/audio playback powered by bundled `FFmpeg` / `FFprobe`, browsable folder directories, a zero-wait built-in Demo Clip, and a YouTube import queue (`yt-dlp`) featuring audio-first lightweight imports, resume/retry, deterministic failure memory, and one-click proxy self-checks.
+- Four-state subtitle mode (`Blind / EN / ZH / Bilingual`) and an active listening trio (hold `\` for progressive peek, `Q` slow replay with rate pill, blind listening), plus cinema playback dimming, zero-click implicit friction capture, a 10-second end-of-video light recap, floating desktop lyrics, and a global `?` shortcut cheat sheet.
+- Dockable side transcript (left or right) with single-sentence loop, A-B repeat, playback speed controls, inline sentence editing/splitting/merging, and full-text search.
 
 ![Podcast Mode](./docs/screenshots/podcast.png)
 
-### Offline and Cloud-Assisted Subtitle Generation
-- Built-in `whisper.cpp` (Vulkan on Linux/Windows `x64`, Metal on macOS Apple Silicon) and `sherpa-onnx` (cross-platform, including Windows `arm64`) generate accurate timestamped subtitles completely offline, with local speaker diarization support.
-- Local vector indexing helps search and ground context across long lecture and video transcripts.
+### Smart Subtitle Engine and Offline Speech Recognition
+- Powered by `whisper.cpp` (Vulkan GPU acceleration on Linux/Windows `x64` with single-process batch inference for long videos) and `sherpa-onnx` (cross-platform including Windows `arm64`), supporting progressive ASR preview tracks, audio-fingerprint caching, and upgraded English VoxCeleb speaker diarization.
+- Non-destructive 3-layer track architecture (`L3 edited (.edited.srt) > L2 local ASR (.local.srt) > L1 original sidecar`) with content-level subtitle diagnostics and atomic SQLite migration of bookmarks, notes, and practice scores across track upgrades.
+- Local semantic vector indexing (`EmbeddingGemma`) for fast context search across long transcripts.
 
-### Shadowing Practice and Script Reader
-- Integrated Practice Dock with three modes: shadowing and dictation, A/B voice recording comparison, and rhythm/beat practice, all navigable via keyboard shortcuts (`R`, `S`, `Space`, `V`, `P`, etc.).
-- Book-style Script Reader featuring vocabulary difficulty highlighting, instant built-in and imported dictionary lookups, bilingual study note export, and a streaming AI Study Copilot.
-- Save sentences directly into Context Studio with original video audio clips, timestamps, and personal notes for spaced review.
-- Run local LLMs via bundled `llama.cpp` or connect cloud providers (OpenAI Compatible, Anthropic, Google) per task.
+### Practice Dock, Script Reader, and Context Studio
+- Three-in-one Practice Dock (shadowing/dictation, A/B voice recording comparison, rhythm/beat mode) with a local ONNX GOP articulatory phoneme coach and connected-speech/weak-form hints, all operable eyes-free via keyboard shortcuts (`R`, `S`, `Space`, `V`, `P`, etc.).
+- Book-style Script Reader featuring vocabulary difficulty highlighting, local high-frequency lexical chunk highlighting and `Shift` chunk selection, built-in ECDICT + **OEWN 2025+** English definitions, pure-local **MDict (`.mdx`)** / StarDict / CSV / SQLite dictionary import, bilingual Markdown study note export, and a streaming AI Study Copilot.
+- Home page daily study session with upfront `i+1` readiness badges; Context Studio with original video-clip flashcards, FSRS spaced review persistence, and Anki export.
+- On-demand `llama.cpp` local runtime paired with cloud AI providers (DeepSeek, OpenAI, Anthropic, Google, and custom OpenAI-compatible endpoints) routed per task.
 
 ![Practice Workbench](./docs/screenshots/practice.png)
 
 ![Script Reader and Dictionary](./docs/screenshots/reader.png)
 
-### Theme System and LAN Mobile Access
-- Seven curated theme families (`Neutral`, `Stone`, `Gothic`, `Matcha`, `Y2K`, `Butter`, `Chocolate`) with light/dark/system appearance, font scaling, and transcript panel dock controls.
-- Optional LAN server lets mobile browsers on the same network browse recent media and play subtitled content (dedicated mobile review workflows planned).
+### Theme System, Settings, and LAN Companion
+- Seven curated Astryx `0.7.36` theme families (`Neutral`, `Stone`, `Gothic`, `Matcha`, `Y2K`, `Butter`, `Chocolate`) with unified scale tokens and light/dark/system modes.
+- Reorganized 3×3 Settings navigation including a dedicated Learning & Playback page, proxy connectivity self-check, and storage breakdown.
+- Built-in LAN server lets mobile browsers on the same network browse recent media and play subtitled content.
 
 ![Appearance Settings](./docs/screenshots/settings.png)
 
 ## Downloads and Supported Platforms
 
-Download official `v1.0.0` and later builds from [GitHub Releases](https://github.com/kylesean/CuminLang/releases):
+Download the latest release (currently `v1.1.0`) from [GitHub Releases](https://github.com/kylesean/CuminLang/releases):
 
 | Platform | Architecture | Package Format | Notes |
 | --- | --- | --- | --- |
-| macOS | Apple Silicon (`arm64`) | `.dmg` | Includes Metal-accelerated offline speech recognition (Apple Silicon only) |
 | Windows | `x64` | `.msi` / `-Setup.exe` | Supports Vulkan-accelerated `whisper.cpp` and `sherpa-onnx` |
 | Windows | `arm64` | `-Setup.exe` | Native ARM64 build; offline speech recognition uses `sherpa-onnx` |
-| Linux | `x64` | `.deb` / `.rpm` / `.AppImage` | Supports Debian/Ubuntu, Fedora/RHEL, and universal AppImage |
+| Linux | `x64` | `.deb` / `.rpm` / `.AppImage` | Supports Debian/Ubuntu, Fedora/RHEL, and universal AppImage with Vulkan acceleration |
 | Arch Linux / Omarchy | `x86_64` | `.pkg.tar.zst` | Install directly via `sudo pacman -U cuminlang-*.pkg.tar.zst` |
+
+> - **Linux Desktop Integration**: Desktop entries declare `StartupWMClass=cuminlang`.
+> - **About macOS**: Because the maintainer has no Mac hardware for hands-on verification and no Apple Developer signing/notarization setup, official GitHub Releases no longer publish unsigned `.dmg` builds starting with `v1.1.0`. macOS (Apple Silicon) users can still build locally from source with `pnpm run make`.
 
 ## Development and Building from Source
 
@@ -57,7 +61,7 @@ Requirements:
 # Install dependencies
 pnpm install
 
-# Download prebuilt native runtimes and media binaries (FFmpeg, sherpa-onnx, llama.cpp, whisper.cpp)
+# Download prebuilt media and offline ASR binaries for the current OS (FFmpeg, FFprobe, sherpa-onnx, whisper.cpp; llama.cpp installs on demand in-app)
 pnpm run download
 
 # Start the Electron development environment

@@ -2,52 +2,54 @@
 
 面向沉浸式语言学习的现代音视频播放器与 AI 原生桌面学习工作台。
 
-[English](./README.en.md) | 简体中文
+[English](./README.en.md) | 简体中文 · [在线产品文档 (GitHub Pages)](https://kylesean.github.io/CuminLang/) · [更新日志](./CHANGELOG.md)
 
 ![CuminLang 主播放器](./docs/screenshots/player.png)
 
 ## 特性
 
-### 沉浸式播放与字幕精听
-- 支持本地音视频播放（内置 `FFmpeg` / `FFprobe`）与 YouTube 链接导入（内置 `yt-dlp` 管理与任务队列），自动整理至媒体库。
-- 支持双语、仅原文、仅译文与隐藏字幕切换，配合侧栏逐句讲稿流（可切换停靠左侧或右侧），支持单句复读、区间循环与倍速调节。
-- 支持播客盲听模式与桌面悬浮字幕，兼顾专注听辨与多任务跟听。
+### 沉浸式播放、听觉精听与盲听训练
+- 支持本地音视频播放（内置 `FFmpeg` / `FFprobe`）、聚合文件夹目录浏览、内置零等待示范素材（Demo Clip），以及 YouTube 链接导入（内置 `yt-dlp` 管理、音频优先轻量模式、断点续传重试、确定性失败记忆与代理一键自检）。
+- 支持 `盲听 / EN / 中 / 双语` 四态字幕切换与听觉训练三件套（按住 `\` 逐级偷看原文/译文、`Q` 慢速回听胶囊、播客盲听模式），配合播放态影院退隐、隐式卡壳句零操作捕获、片尾 10 秒轻战报、桌面悬浮字幕与全局 `?` 快捷键速查弹窗。
+- 侧栏逐句讲稿流可停靠左侧或右侧，支持单句复读、区间循环、倍速调节、原地行内改句拆并句与全文检索。
 
 ![播客沉浸模式](./docs/screenshots/podcast.png)
 
-### 离线与云端协同的字幕生成
-- 集成 `whisper.cpp`（Linux / Windows `x64` 使用 Vulkan 加速，macOS Apple Silicon 使用 Metal 加速）与 `sherpa-onnx`（跨平台支持，含 Windows `arm64`），无字幕视频也可全离线生成高质量时间轴字幕，并提供本地声纹说话人识别分轨。
-- 支持本地文本向量检索与上下文索引构建，帮助快速检索长视频讲稿片段。
+### 智能字幕引擎与离线语音识别
+- 集成 `whisper.cpp`（Linux / Windows `x64` 使用 Vulkan GPU 加速，支持长视频单进程批量推理）与 `sherpa-onnx`（跨平台支持，含 Windows `arm64`），支持分片渐进预览轨、音频指纹内容缓存，以及升级后的英语 VoxCeleb 本地声纹说话人分轨。
+- 采用 `L3 人工编辑 (.edited.srt) > L2 本地精修 (.local.srt) > L1 原始外部轨` 三层非破坏式轨道架构与真假字幕内容体检，升级或修改字幕时在 SQLite 事务内自动迁移收藏、笔记与跟读记录。
+- 支持本地文本向量检索（`EmbeddingGemma`）与上下文索引构建，帮助快速检索长视频讲稿片段。
 
-### 跟读听写与精读工作台
-- 内置三合一精练台（跟读听写、录音原音 A/B 对比、节拍流节奏跟读），支持直接通过快捷键（`R`、`S`、`Space`、`V`、`P` 等）闭眼盲操。
-- 提供书卷式精读文稿（Script Reader），支持词频与生词难度标记、内置词典与外部词典即时查词、双语讲义导出，以及流式响应的 AI 精读搭档（Study Copilot）。
-- 支持将重点例句一键收入语境工坊（Context Studio），保留视频原声片段、时间轴与个人笔记，并进入间隔复习流程。
-- 同时内置 `llama.cpp` 本地模型运行时与云端 AI Provider 接入（OpenAI Compatible、Anthropic、Google），可按任务自由切换。
+### 跟读精练、书卷精读与语境工坊
+- 内置三合一精练台（跟读听写、录音原音 A/B 对比、节拍流节奏跟读），搭载本地 ONNX 音素级 GOP 口腔动作私教与连读弱读提示，支持全键盘盲操（`R`、`S`、`Space`、`V`、`P` 等）。
+- 提供书卷式精读文稿（Script Reader），支持词频与生词难度标记、本地高频语块（Lexical Chunks）高亮与 `Shift` 点选组块、内置 ECDICT + **OEWN 2025+** 英英词典与纯本地 **MDict (`.mdx`)** / StarDict / CSV / SQLite 词典导入、双语 Markdown 讲义导出，以及流式响应的 AI 精读搭档（Study Copilot）。
+- 首页提供每日学习主线与前置 `i+1` 徽标；语境工坊（Context Studio）支持原声视频切片闪卡、FSRS 间隔复习落盘与 Anki 导出。
+- 支持按需安装的 `llama.cpp` 本地推理运行时与云端 AI Provider 接入（DeepSeek、OpenAI、Anthropic、Google 及自定义 OpenAI Compatible 接口），按任务自由路由。
 
 ![跟读听写工作台](./docs/screenshots/practice.png)
 
 ![精读文稿与内置词典](./docs/screenshots/reader.png)
 
-### 多主题设计与局域网伴侣
-- 内置 7 套风格化主题家族：`Neutral`、`Stone`、`Gothic`、`Matcha`、`Y2K`、`Butter`、`Chocolate`，支持浅色、深色与跟随系统，以及字号和讲稿停靠方位调节。
-- 内置局域网移动端访问服务，在设置中心一键开启后即可通过手机浏览器浏览媒体库与播放精听（独立移动复习体验规划中）。
+### 多主题设计、设置中心与局域网伴侣
+- 基于 Astryx `0.7.36` 设计系统内置 7 套尺度统一的风格化主题家族：`Neutral`、`Stone`、`Gothic`、`Matcha`、`Y2K`、`Butter`、`Chocolate`，支持浅色、深色与跟随系统。
+- 设置中心提供 3×3 清晰导航，含独立「学习与播放」设置页、代理连通性自检与存储空间明细。
+- 内置局域网移动端访问服务，在设置中心一键开启后即可通过手机浏览器浏览媒体库与播放精听。
 
 ![外观与主题设置](./docs/screenshots/settings.png)
 
 ## 下载与支持平台
 
-前往 [GitHub Releases](https://github.com/kylesean/CuminLang/releases) 下载 `v1.0.0` 及后续版本的对应平台安装包：
+前往 [GitHub Releases](https://github.com/kylesean/CuminLang/releases) 下载最新版（当前 `v1.1.0`）的对应平台安装包：
 
 | 平台 | 架构 | 安装包格式 | 说明 |
 | --- | --- | --- | --- |
-| macOS | Apple Silicon (`arm64`) | `.dmg` | 支持 Metal 加速离线识别（暂不提供 Intel 芯片构建） |
 | Windows | `x64` | `.msi` / `-Setup.exe` | 支持 Vulkan GPU 加速 `whisper.cpp` 与 `sherpa-onnx` |
 | Windows | `arm64` | `-Setup.exe` | 原生 ARM64 构建，离线字幕生成使用 `sherpa-onnx` 引擎 |
-| Linux | `x64` | `.deb` / `.rpm` / `.AppImage` | 适用于 Debian/Ubuntu、Fedora/RHEL 与通用发行版 |
+| Linux | `x64` | `.deb` / `.rpm` / `.AppImage` | 适用于 Debian/Ubuntu、Fedora/RHEL 与通用发行版，支持 Vulkan 加速 |
 | Arch Linux / Omarchy | `x86_64` | `.pkg.tar.zst` | 可直接下载包运行 `sudo pacman -U cuminlang-*.pkg.tar.zst` |
 
-> Linux 桌面应用图标与窗口匹配规则已在桌面入口配置为 `StartupWMClass=cuminlang`。
+> - **Linux 桌面集成**：窗口匹配规则已在桌面入口配置为 `StartupWMClass=cuminlang`。
+> - **关于 macOS**：由于维护者目前无 Mac 真机可做实机验证，且未接入 Apple Developer 签名与公证，自 `v1.1.0` 起官方 Releases 不再分发未签名 `.dmg`。macOS（Apple Silicon）用户仍可按下方步骤从源码执行 `pnpm run make` 本地打包构建。
 
 ## 从源码构建与开发
 
@@ -59,7 +61,7 @@
 # 安装依赖
 pnpm install
 
-# 下载各平台预编译本地运行时与工具（FFmpeg、sherpa-onnx、llama.cpp、whisper.cpp 等）
+# 下载当前平台预编译媒体与离线识别运行时（FFmpeg、FFprobe、sherpa-onnx、whisper.cpp；llama.cpp 为应用内按需安装）
 pnpm run download
 
 # 启动桌面开发环境

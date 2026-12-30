@@ -1,8 +1,12 @@
+import packageJson from '../../../package.json';
 import playerImg from '../../../docs/screenshots/player.png';
 import podcastImg from '../../../docs/screenshots/podcast.png';
 import practiceImg from '../../../docs/screenshots/practice.png';
 import readerImg from '../../../docs/screenshots/reader.png';
 import settingsImg from '../../../docs/screenshots/settings.png';
+
+export const APP_VERSION = packageJson.version;
+export const APP_RELEASE_TAG = `v${APP_VERSION}`;
 
 export type DocLang = 'zh-CN' | 'en-US';
 
@@ -141,26 +145,26 @@ const ZH_SECTIONS: DocSection[] = [
         shortTitle: '产品概览',
         subtitle: '面向沉浸式语言学习的现代音视频播放器与 AI 原生桌面学习工作台。',
         icon: 'Compass',
-        badge: 'v1.0.0',
+        badge: APP_RELEASE_TAG,
         highlights: [
             {
-                title: '本地 + YouTube 一站入库',
-                description: '内置 FFmpeg/FFprobe 解码播放与 yt-dlp 导入队列，本地媒体与在线长视频统一管理。',
+                title: '本地 + YouTube + 零等待示范素材',
+                description: '内置 FFmpeg/FFprobe 解码、可浏览聚合目录、Demo Clip 示范音频与支持音频优先/断点续传的 yt-dlp 导入队列。',
                 icon: 'MonitorPlay',
             },
             {
-                title: '三层非破坏式字幕体系',
-                description: 'L3 人工编辑 > L2 声学精修 > L1 原始字幕分层隔离，学习笔记与收藏跨轨道无感迁移。',
+                title: '三层非破坏式智能字幕引擎',
+                description: 'L3 人工编辑 > L2 声学精修 > L1 原始字幕分层隔离，支持渐进预览、批量推理与学习资产跨轨无感迁移。',
                 icon: 'Captions',
             },
             {
-                title: '跟读精练与书卷精读',
-                description: '三合一跟读精练台、词典即时查词、流式 AI 精读搭档与语境工坊形成完整学习闭环。',
+                title: '听觉精听、GOP 私教与原声闪卡',
+                description: '按住偷看、慢速回听、高频语块高亮、GOP 口腔动作私教、OEWN 2025+ / MDict 词典与 FSRS/Anki 复习闭环。',
                 icon: 'BookOpenText',
             },
             {
-                title: '离线优先与多主题系统',
-                description: '支持 whisper.cpp / sherpa-onnx / llama.cpp 全离线推理，内置 7 套 Astryx 主题家族。',
+                title: '离线优先与 Astryx 0.7.36 多主题',
+                description: 'whisper.cpp / sherpa-onnx / ONNX GOP 全本地推理，llama.cpp 按需安装，内置 7 套尺度统一的主题家族。',
                 icon: 'Cpu',
             },
         ],
@@ -184,12 +188,13 @@ const ZH_SECTIONS: DocSection[] = [
                 table: {
                     headers: ['层级', '核心技术选型', '主要职责'],
                     rows: [
-                        ['桌面运行时', 'Electron 45 + Chromium + Node.js', '跨平台窗口管理、系统托盘/快捷键、本地进程调度与安全沙盒隔离'],
-                        ['前端工作台', 'React 19 + TypeScript + Vite 8 + Tailwind CSS 4', '播放器、精读文稿、跟读精练台、语境工坊与设置中心'],
-                        ['设计系统', 'Astryx UI (@astryxdesign/core) + 7 套主题包', '统一语义化色彩/字号 token、深浅色与无障碍交互控件'],
-                        ['本地持久化', 'SQLite (better-sqlite3) + Drizzle ORM', '媒体库、观看历史、生词本、语境卡片、跟读记录与任务状态'],
-                        ['本地 AI / 媒体', 'FFmpeg、yt-dlp、whisper.cpp、sherpa-onnx、llama.cpp', '视频解码切片、音频提取、GPU/CPU 离线识别、说话人分轨与本地对话'],
-                        ['云端 AI 接入', 'Vercel AI SDK (ai / @ai-sdk/*)', '统一接入 DeepSeek、OpenAI、Anthropic、Gemini 与兼容接口'],
+                        ['桌面运行时', 'Electron 45 + Chromium + Node.js (utilityProcess)', '跨平台窗口管理、全局快捷键、ONNX 子进程隔离与安全 CSP 沙盒'],
+                        ['前端工作台', 'React 19 + TypeScript + Vite 8 + Tailwind CSS 4', '首页每日主线、播放器、精读文稿、跟读精练台、语境工坊与设置中心'],
+                        ['设计系统', 'Astryx UI 0.7.36 (@astryxdesign/core) + 7 套本地编译主题', '统一尺度/色彩语义 token、InternationalizationProvider 与无障碍控件'],
+                        ['本地持久化', 'SQLite (better-sqlite3) + Drizzle ORM + FSRS', '媒体库、观看历史、生词/语块、语境视频闪卡、间隔复习与任务断点'],
+                        ['本地 AI / 媒体', 'FFmpeg、yt-dlp、whisper.cpp、sherpa-onnx、ONNX GOP、按需 llama.cpp', '音视频解码、GPU/CPU 批量 ASR、VoxCeleb 声纹分轨、发音私教与本地语义向量'],
+                        ['词典与 NLP', '内置 ECDICT + OEWN 2025+ + 本地 MDict (.mdx) + wink-nlp', '词频难度标注、本地高频语块匹配、外部词典导入与毫秒级离线查词'],
+                        ['云端 AI 接入', 'Vercel AI SDK (ai / @ai-sdk/*)', '统一接入 DeepSeek、OpenAI、Anthropic、Gemini 与兼容接口，内置并发限流与 429 退避'],
                     ],
                 },
             },
@@ -199,20 +204,19 @@ const ZH_SECTIONS: DocSection[] = [
         id: 'downloads',
         title: '下载与安装',
         shortTitle: '下载与安装',
-        subtitle: '覆盖 macOS Apple Silicon、Windows x64/ARM64 与主流 Linux 发行版（含 Arch Linux / Omarchy）。',
+        subtitle: '官方正式版覆盖 Windows x64/ARM64 与主流 Linux 发行版（含 Arch Linux / Omarchy），macOS 支持源码本地构建。',
         icon: 'Download',
-        badge: '多平台正式版',
+        badge: APP_RELEASE_TAG,
         blocks: [
             {
                 id: 'downloads-matrix',
                 heading: '支持平台与安装包对照',
                 paragraphs: [
-                    '前往 GitHub Releases 页面即可获取 v1.0.0 及后续版本的正式构建产物。内置应用更新检查（CheckUpdate）会在稳定版发布时提示升级。',
+                    `前往 GitHub Releases 页面即可获取最新版（当前 ${APP_RELEASE_TAG}）的正式构建产物。内置应用更新检查（CheckUpdate）会在稳定版发布时提示升级。`,
                 ],
                 table: {
                     headers: ['操作系统', 'CPU 架构', '安装包格式', '离线识别与加速说明'],
                     rows: [
-                        ['macOS', 'Apple Silicon (arm64)', '.dmg', '内置 Metal 加速 whisper.cpp 与 sherpa-onnx；暂不提供 Intel x64 构建'],
                         ['Windows', 'x64', '.msi / -Setup.exe', '支持 Vulkan GPU 加速 whisper.cpp 与 sherpa-onnx'],
                         ['Windows', 'arm64', '-Setup.exe', '原生 ARM64 构建；离线字幕生成由 sherpa-onnx 引擎提供'],
                         ['Ubuntu / Debian', 'x64 (amd64)', '.deb', '包含桌面入口与图标配置，支持 Vulkan 核显/独显推理'],
@@ -223,20 +227,20 @@ const ZH_SECTIONS: DocSection[] = [
                 },
                 callout: {
                     status: 'info',
-                    title: 'Arch Linux / Omarchy 一键安装命令',
-                    description: '从 Release 下载 .pkg.tar.zst 包后，在终端执行 pacman -U 即可完成安装与桌面菜单注册。',
+                    title: '关于 macOS 平台构建说明',
+                    description: '因维护者目前无 Mac 真机可做实机验证，且未配置 Apple Developer 签名与公证，自 v1.1.0 起官方 Releases 不再分发未签名 .dmg。macOS（Apple Silicon）用户可按下方命令从源码执行 pnpm run make 本地构建。',
                 },
                 codeBlock: {
                     title: 'Arch Linux / Omarchy 安装示例',
                     language: 'bash',
-                    code: 'sudo pacman -U cuminlang-1.0.0-1-x86_64.pkg.tar.zst',
+                    code: `sudo pacman -U cuminlang-${APP_VERSION}-1-x86_64.pkg.tar.zst`,
                 },
             },
             {
                 id: 'downloads-source',
                 heading: '从源码构建与开发启动',
                 paragraphs: [
-                    '若需在本地源码调试或自定义打包，需准备 Node.js 22.22+（或 24.15+）与 pnpm：',
+                    '若需在本地源码调试、在 macOS 上自行打包或自定义构建，需准备 Node.js 22.22+（或 24.15+）与 pnpm：',
                 ],
                 codeBlock: {
                     title: '本地开发与验证常用命令',
@@ -244,7 +248,7 @@ const ZH_SECTIONS: DocSection[] = [
                     code: `# 1. 安装依赖
 pnpm install
 
-# 2. 下载各平台预编译运行时（FFmpeg、sherpa-onnx、llama.cpp、whisper.cpp）
+# 2. 下载当前平台预编译媒体与离线识别运行时（FFmpeg、FFprobe、sherpa-onnx、whisper.cpp；llama.cpp 为应用内按需安装）
 pnpm run download
 
 # 3. 启动桌面开发环境
@@ -261,18 +265,28 @@ pnpm run make`,
     },
     {
         id: 'player',
-        title: '沉浸式播放与播客模式',
-        shortTitle: '播放与播客',
-        subtitle: '围绕外语精听重新设计的播放器：单句闭环、可停靠讲稿流、YouTube 导入与盲听播客。',
+        title: '沉浸式播放、听觉训练与播客模式',
+        shortTitle: '播放与听觉训练',
+        subtitle: '围绕外语精听重新设计的播放器：每日主线、听觉训练三件套、影院退隐、YouTube 音频优先导入与盲听播客。',
         icon: 'Play',
         blocks: [
             {
                 id: 'player-library',
-                heading: '媒体库与 YouTube 导入工作流',
+                heading: '首页每日主线、媒体库与 YouTube 导入',
                 bullets: [
-                    '本地媒体库自动扫描与历史记录：支持常见视频/音频容器，记录精确观看进度、已练句数与字幕来源标签。',
-                    '内置 YouTube 链接导入：集成 yt-dlp 管理、按需二进制安装、后台任务队列与取消恢复，支持选择画质与字幕轨，导入完成后直接入库播放与精读。',
-                    '字幕显示四态切换：支持「双语」「仅原文」「仅译文」「隐藏字幕」一键切换，满足盲听测试与双语对照需求。',
+                    '首页每日主线与前置 i+1 徽标：集中展示继续观看、今日待复习数与推荐主线，完成当日目标呈现清零鼓励态；新增聚合目录文件夹列表页方便按专题浏览本地资源。',
+                    '零等待内置示范素材（Demo Clip）：全新安装或空库状态下无需下载任何模型，一键即可打开内置示范音频体验查词、单句循环与音素跟读。',
+                    'YouTube 链接导入升级：支持「音频优先（播客/跟读）」轻量导入模式（大幅缩小体积与等待时间）、yt-dlp 断点续传与重试、确定性失败（地区限制/不可用）7 天记忆，以及代理连通性一键自检。',
+                ],
+            },
+            {
+                id: 'player-listening',
+                heading: '听觉训练三件套、影院退隐与片尾轻战报',
+                bullets: [
+                    '字幕四态切换与按住偷看（Hold-to-Peek）：底栏支持一键切换「盲听 / EN / 中 / 双语」；盲听时按住 \\ 键可逐级临时透出英文原文与中文译文，松手即恢复盲听。',
+                    '一键慢速回听与状态胶囊：按 Q 键自动减速回播当前句并在主字幕上方显示当前倍速胶囊，听清后自动恢复原速。',
+                    '播放态影院退隐与隐式卡壳句捕获：专注播放时弱化外围干扰元素；无需手工点击收藏，系统自动感知你反复回听/查词的卡壳句，并在片尾弹出 10 秒轻战报供一键复盘或收入语境工坊。',
+                    '本地高频语块高亮与 Shift 组块：字幕与讲稿自动识别常用词组/固定搭配，按住 Shift 点选相邻词即可形成多词组块锚点并即时查释义或收藏。',
                 ],
             },
             {
@@ -290,13 +304,16 @@ pnpm run make`,
             },
             {
                 id: 'player-controls',
-                heading: '精听控制与播放器热键',
+                heading: '精听控制与全局快捷键速查',
                 paragraphs: [
-                    '所有核心播放动作均支持在设置中心自定义快捷键组合，并自动检测按键冲突与保留快捷键冲突。',
+                    '所有核心播放动作均支持在设置中心自定义快捷键组合，并自动检测按键冲突与保留快捷键冲突。在应用任意位置按 ? 即可呼出全局快捷键速查弹窗。',
                 ],
                 shortcuts: [
+                    { action: '全局快捷键速查', keys: '?', note: '随时查看当前生效的播放、听觉训练、跟读与导航快捷键' },
                     { action: '播放 / 暂停', keys: 'space', note: '支持输入态热键自动隔离，编辑字幕或笔记时不误触' },
                     { action: '上一句 / 下一句', keys: 'left', note: '按字幕句级边界精确跳转并支持单句自动停顿' },
+                    { action: '慢速回听当前句', keys: 'q', note: '按设定慢速重播本句并展示倍速胶囊，播完自动恢复原速' },
+                    { action: '盲听按住偷看字幕', keys: '\\', note: '盲听状态下按住逐级透出原文与译文，松手即隐藏' },
                     { action: '单句重播 / 单句循环', keys: 'r', note: '复读当前句或锁定当前句循环精听' },
                     { action: '微调当前句起止时间', keys: 'alt+left', note: '支持前/后微调开始与结束边界及一键复位' },
                 ],
@@ -307,7 +324,7 @@ pnpm run make`,
         id: 'subtitles',
         title: '智能字幕引擎与离线识别',
         shortTitle: '智能字幕引擎',
-        subtitle: '真假字幕诊断、L3 > L2 > L1 三层非破坏轨道、离线 ASR 声学融合与原地行内精校。',
+        subtitle: '真假字幕诊断、L3 > L2 > L1 三层非破坏轨道、批量/渐进离线 ASR 与原地行内精校。',
         icon: 'AudioLines',
         badge: '核心引擎',
         blocks: [
@@ -394,12 +411,12 @@ pnpm run make`,
             },
             {
                 id: 'subtitles-asr',
-                heading: '6. 离线 ASR 引擎与音文双向对账',
+                heading: '6. 离线 ASR 引擎、渐进预览与 VoxCeleb 声纹分轨',
                 bullets: [
-                    '双离线引擎覆盖：Linux/Windows x64 与 macOS Apple Silicon 默认搭载 GPU 加速的 whisper.cpp（Vulkan / Metal）；全平台同时配备 sherpa-onnx（含 Windows ARM64）并支持本地声纹说话人识别分轨。',
-                    '全链路洁净清洗与意群 DP 分段：剥离 [Music] 等噪音同时保留正常口语补充括号；在真实停顿（>= 1.0s）处禁止误合并，避免句末标点溢流到下一句或在虚词处生硬折断。',
-                    '各取所长的音文对账融合：外挂字幕完整时采用「保文校时」，保留原作者拼写、专有名词与标点，用声学时间轴消除滞后；外挂字幕残缺时采用「声学救稿 + 专名抢救」，以声学识别为主干并在时间窗内抢救罕见专有名词。',
-                    '后台静默热切换：在开关开启且模型就绪时自动低干扰排队精修，完成后原地无缝刷新轨道，不打断播放也不重置播放进度。',
+                    '双离线引擎与批量推理：Linux/Windows x64 默认搭载 Vulkan GPU 加速的 whisper.cpp（Parakeet-TDT-0.6B-v3），长视频改用单进程批量推理配合共享 WAV 直切分片，大幅降低模型重复加载开销；全平台同时配备 sherpa-onnx（含 Windows ARM64）。',
+                    '渐进预览与音频指纹缓存：识别长视频时边跑分片边输出只读预览轨，无需等到全片结束才开始学；同一音频按内容指纹缓存复用，避免重复计算。',
+                    '英语 VoxCeleb 声纹说话人分轨：说话人分离升级为面向英语影视与播客场景的 VoxCeleb 声纹嵌入模型，在多角色对话中更准确地标注说话人切换。',
+                    '各取所长的音文对账融合：外挂字幕完整时采用「保文校时」，保留原作者拼写、专有名词与标点并用声学时间轴消除滞后；外挂字幕残缺时采用「声学救稿 + 专名抢救」，完成后静默热切换轨道不打断播放。',
                 ],
             },
             {
@@ -414,20 +431,20 @@ pnpm run make`,
     },
     {
         id: 'practice',
-        title: '跟读精练台与精读文稿',
+        title: '跟读精练台、发音私教与精读文稿',
         shortTitle: '跟读与精读',
         subtitle: '将「看懂」转化为「听清、能说、会用」的双核心学习工作台。',
         icon: 'Mic',
         blocks: [
             {
                 id: 'practice-dock',
-                heading: '三合一跟读精练台（Practice Dock）',
+                heading: '三合一跟读精练台与 GOP 口腔动作私教',
                 paragraphs: [
                     '播放页底部可随时展开跟读精练台，聚焦当前单句完成高频刻意练习：',
                 ],
                 bullets: [
                     '跟读听写模式：支持盲听逐词听写、错误拼写对比与即时提示。',
-                    '录音对比模式：录制自己的跟读发音，支持原音与自己录音 A/B 快速对比（可配合播完自动开麦）。',
+                    '录音对比 + GOP 口腔动作私教：录制自己的跟读发音，支持原音与自己录音 A/B 快速对比（可配合播完自动开麦）；本地 ONNX 音素级 GOP 评分在独立 utilityProcess 中运行，针对偏弱音素给出具体舌位/唇形口腔动作纠音建议与连读/弱读提示。',
                     '节拍流模式：按意群节奏提示跟读，训练连读、重音与口语流畅度。',
                     '全键盘盲操支持：R 播放原句、S 切换 0.75x 慢速、Space 对讲点按/长按录音、V 切换 A/B 对比、P 播放我的录音、F 专注模式。',
                 ],
@@ -439,13 +456,13 @@ pnpm run make`,
             },
             {
                 id: 'practice-reader',
-                heading: '书卷式精读文稿与 AI 精读搭档',
+                heading: '书卷式精读文稿、OEWN/MDict 词典与 AI 精读搭档',
                 paragraphs: [
                     '精读文稿模块将长视频讲稿排布为舒适的书卷阅读版面，配合词法标注与流式 AI 助手逐层吃透内容：',
                 ],
                 bullets: [
-                    '词频与生词难度标记：顶部自动聚合本篇高频生词芯片与出现次数，正文按学习状态渲染下划线标记。',
-                    '内置与外部词典即时查词：点击任意单词即弹出浮层释义（含音标、发音、柯林斯星级与个人学习记录），支持导入外部词典包与英英释义包。',
+                    '词频、生词难度与高频语块高亮：顶部自动聚合本篇高频生词芯片与出现次数，正文按学习状态渲染下划线并高亮高频多词搭配，按住 Shift 点选可自由组合语块查词。',
+                    '内置 ECDICT + OEWN 2025+ 与本地 MDict (.mdx) 导入：点击任意单词即弹出浮层释义（含音标、发音、柯林斯星级、现代英英释义与学习记录），支持纯本地解析导入个人 .mdx（MDict）、StarDict、CSV 与 SQLite 词典。',
                     'AI 精读搭档（Study Copilot）：侧栏常驻精读搭档，内置「点破言外之意」「讲透核心表达」「情景造句实战」「查前后剧情」等指令模板，流式解析当前语境。',
                     '双语讲义导出：支持将整理后的双语讲稿、生词与笔记导出为结构化 Markdown 讲义。',
                 ],
@@ -459,29 +476,30 @@ pnpm run make`,
     },
     {
         id: 'studio',
-        title: '语境工坊、本地 AI 与手机伴侣',
+        title: '语境工坊、FSRS/Anki 与本地 AI 生态',
         shortTitle: '工坊与 AI 生态',
-        subtitle: '保存带原声音频的真实语境卡片，自由搭配本地离线模型或云端大模型，并扩展至手机端复习。',
+        subtitle: '用原声视频切片闪卡 + FSRS 间隔复习沉淀真实语感，按需挂载本地模型或云端大模型，并扩展至手机端。',
         icon: 'Layers',
         blocks: [
             {
                 id: 'studio-cards',
-                heading: '语境工坊与间隔复习',
+                heading: '语境工坊、原声视频切片闪卡与 Anki 导出',
                 bullets: [
-                    '原声语境采集：在播放或精读时一键收入重点句子，完整保留视频原声片段、起止时间轴、所属视频上下文与个人笔记。',
-                    '复习工作流：进入复习页面按记忆节律回听原声例句、核对语义与表达用法，形成长期语言记忆沉淀。',
+                    '原声视频切片闪卡：收藏重点句子或语块时保留视频起止时间轴与原声片段，复习界面可直接内联回放原声视频切片，还原真实说话场景与语气。',
+                    'FSRS 间隔复习落盘：内置科学间隔复习调度（FSRS），按记忆稳定性安排今日到期金句并持久化记录复习历史，窄窗布局下自动降噪适配。',
+                    'Anki 导出：支持将收藏金句、释义与上下文一键导出为 Anki 兼容卡片文件，与现有记忆工作流无缝衔接。',
                 ],
             },
             {
                 id: 'studio-ai',
-                heading: '本地 llama.cpp 与云端 AI Provider',
+                heading: '按需本地 llama.cpp 与云端 AI Provider',
                 paragraphs: [
-                    'CuminLang 通过统一的 AI 任务路由层，支持本地离线推理与云端 API 按需切换：',
+                    'CuminLang 通过统一的 AI 任务路由层，支持本地离线推理与云端 API 按需切换，并对云端请求实施全局并发上限（2）与 429 自动退避重试：',
                 ],
                 table: {
                     headers: ['能力分类', '支持方案', '适用场景'],
                     rows: [
-                        ['本地大语言模型', '内置 llama.cpp (llama-server，支持 Vulkan / Metal / CPU)', '完全离线语境问答、讲稿解析与零 API 成本学习'],
+                        ['本地大语言模型 / 向量运行时', '应用内按需安装 llama.cpp (llama-server，支持 Vulkan / CPU)', '基础安装包保持轻量化；需要离线语义索引或本地问答时一键安装'],
                         ['本地向量索引', 'EmbeddingGemma 本地嵌入模型 + 向量检索', '长视频讲稿语义搜索与精读搭档前后文召回'],
                         ['云端预设 Provider', 'DeepSeek、OpenAI (Responses API)、Anthropic、Google Gemini', '高精度字幕翻译、整句深度精析与多轮对话'],
                         ['自定义兼容接口', '任意 OpenAI Compatible HTTPS 或本机/局域网 HTTP 端点', '接入 Ollama、LM Studio、vLLM 或企业私有网关'],
@@ -492,23 +510,23 @@ pnpm run make`,
                 id: 'studio-mobile',
                 heading: '局域网手机伴侣（Mobile Access）',
                 paragraphs: [
-                    '在「设置中心 → 手机访问」开启内置局域网 HTTP 服务并配置访问口令后，同局域网内的手机或平板浏览器扫码即可访问媒体库、播放进度与生词复习界面，与桌面 SQLite 实时同步。',
+                    '在「设置中心 → 手机访问」开启内置局域网 HTTP 服务并配置访问口令后，同局域网内的手机或平板浏览器扫码即可访问媒体库、播放进度与字幕精听界面，与桌面 SQLite 实时同步。',
                 ],
             },
         ],
     },
     {
         id: 'themes',
-        title: '外观主题、代理与系统设置',
+        title: '外观主题、学习设置与系统安全',
         shortTitle: '外观与设置',
-        subtitle: '基于 Astryx 设计系统的 7 套可切换主题家族，保持严谨的视觉尺度与自定义自由度。',
+        subtitle: '基于 Astryx 0.7.36 的 7 套尺度锚定主题家族、3×3 设置导航与独立「学习与播放」设置中心。',
         icon: 'Palette',
         blocks: [
             {
                 id: 'themes-interactive',
                 heading: '7 套主题家族（点击下方卡片可直接在本文档页预览效果）',
                 paragraphs: [
-                    'CuminLang 严格遵循「主题只改风格（配色、字体族、圆角、阴影），不改字号、间距与控件高度」的视觉工程约束。7 套主题均已完成全部弹层、表格、播放器与阅读器的语义 token 映射。',
+                    'CuminLang 严格遵循「主题只改风格（配色、字体族、圆角、阴影），不改字号、间距与控件高度」的视觉工程约束。7 套主题已将字号、间距与控件高度锚定下沉至编译产物，并接入 Astryx InternationalizationProvider 随应用语言同步内置文案。',
                 ],
                 screenshot: {
                     src: settingsImg,
@@ -518,11 +536,12 @@ pnpm run make`,
             },
             {
                 id: 'themes-system',
-                heading: '网络代理、存储与数据安全',
+                heading: '学习与播放设置、网络代理与安全边界',
                 bullets: [
-                    '网络代理设置：支持「跟随系统」「直连」「自定义 HTTP / SOCKS5 代理」，统一作用于 yt-dlp 导入、模型包下载与云端 AI 请求。',
+                    '3×3 设置导航与独立「学习与播放」设置页：将听觉训练、慢速回听倍率、跟读留白、高频语块高亮与自动精修等 8 项核心学习契约收敛至独立设置页，同时大幅瘦身播放器内弹层。',
+                    '网络代理与一键连通性自检：支持「跟随系统」「直连」「自定义 HTTP / SOCKS5 代理」，提供一键代理连通性自检，统一作用于 yt-dlp 导入、模型下载与云端 AI 请求。',
                     '存储管理与可视化：查看媒体库、字幕缓存、离线模型与词典占用的磁盘明细，支持切换存储根目录与安全清理缓存。',
-                    '渲染层安全边界：生产构建强制注入桌面 Content Security Policy（CSP），对外导航白名单隔离，敏感凭据日志自动脱敏。',
+                    '渲染层与本地协议安全边界：生产构建强制注入桌面 CSP，加固 IPC 边界、MediaProtocol、局域网 MobileWebServer 与归档解压安全，敏感凭据日志自动脱敏。',
                 ],
             },
         ],
@@ -531,17 +550,18 @@ pnpm run make`,
         id: 'faq',
         title: '常见问题与开源致谢',
         shortTitle: 'FAQ 与开源',
-        subtitle: '关于离线模型、字幕机制、版权与项目演进历史的完整说明。',
+        subtitle: '关于离线模型、词典导入、平台构建、版权与项目演进历史的完整说明。',
         icon: 'HelpCircle',
         blocks: [
             {
                 id: 'faq-items',
                 heading: '高频问题解答',
                 bullets: [
-                    'Q：不下载离线语音或语言模型，可以直接用吗？—— 可以。哪怕不下载任何模型，外挂字幕与 YouTube 导入字幕依然会经过前置清洗与 DP 意群分段引擎秒开播放，所有查词、跟读、录音对比与语境工坊功能均可立即使用。',
+                    'Q：不下载离线语音或语言模型，可以直接用吗？—— 可以。哪怕不下载任何模型，内置示范素材（Demo Clip）、外挂字幕与 YouTube 导入字幕均可秒开播放，所有查词、高频语块、跟读、录音对比与语境工坊功能均可立即使用；llama.cpp 也改为按需安装，不会在初始安装时占用空间。',
+                    'Q：支持导入我自己的牛津/朗文等 MDict (.mdx) 词典吗？—— 支持。在设置中心词典管理中可直接导入本地 .mdx（MDict）、StarDict、CSV 或 SQLite 词典，解析完全在本地完成，不上传任何文件。',
                     'Q：为什么有时会出现「切到本地识别」提示条，有时不会？—— 当内容级诊断发现外部字幕存在高重叠滚屏、舞台噪音标记或明显时间轴空洞时，才会克制提示升级；若确认是干净的人工字幕或 L3 人工编辑轨，绝不打扰。',
                     'Q：人工改错了句子怎么回退？—— 编辑器内支持多步 Cmd/Ctrl+Z 撤销；落盘后仍可在控制面板一键切回 L1 原始轨或 L2 本地识别轨进行对比与恢复。',
-                    'Q：macOS Intel（x64）为什么没有发布安装包？—— 自 v1.0.0 起 macOS 专注支持 Apple Silicon（arm64）与 Metal 加速栈，不再维护 macOS x64 构建。',
+                    'Q：为什么官方 Releases 没有提供 macOS (.dmg) 安装包？—— 由于维护者目前没有 Mac 实机用于验证麦克风权限/硬件解码/桌面表现，也未购买 Apple Developer 签名与公证（未签名包在现代 macOS 会触发 Gatekeeper 拦截），因此自 v1.1.0 起官方 Release 聚焦已实机验证的 Windows 与 Linux；macOS 用户仍可克隆仓库按「下载与安装」章节自行执行 pnpm run make 构建。',
                 ],
             },
             {
@@ -563,26 +583,26 @@ const EN_SECTIONS: DocSection[] = [
         shortTitle: 'Overview',
         subtitle: 'An immersive desktop media player and AI-native language learning workbench.',
         icon: 'Compass',
-        badge: 'v1.0.0',
+        badge: APP_RELEASE_TAG,
         highlights: [
             {
-                title: 'Local Media + YouTube Queue',
-                description: 'Built-in FFmpeg/FFprobe playback paired with a yt-dlp import pipeline integrated directly into your library.',
+                title: 'Local Media, YouTube Queue & Demo Clip',
+                description: 'Built-in FFmpeg/FFprobe playback, browsable folder directories, a zero-wait Demo Clip, and a resumable yt-dlp queue with audio-first mode.',
                 icon: 'MonitorPlay',
             },
             {
                 title: 'Non-Destructive 3-Layer Subtitles',
-                description: 'L3 (edited) > L2 (local ASR) > L1 (original) tracks stay isolated while bookmarks, notes, and drills migrate seamlessly.',
+                description: 'L3 (edited) > L2 (local ASR) > L1 (original) tracks with progressive ASR preview, batch inference, and atomic study-asset migration.',
                 icon: 'Captions',
             },
             {
-                title: 'Practice Dock & Script Reader',
-                description: 'Shadowing/dictation, A/B voice comparison, instant dictionary lookups, and a streaming AI Study Copilot.',
+                title: 'Active Listening, GOP Coach & Video Flashcards',
+                description: 'Hold-to-peek, slow replay, lexical chunk highlighting, GOP articulatory phoneme coaching, OEWN 2025+/MDict dictionaries, and FSRS/Anki review.',
                 icon: 'BookOpenText',
             },
             {
-                title: 'Offline-First & 7 Astryx Themes',
-                description: 'Run whisper.cpp, sherpa-onnx, and llama.cpp locally with zero cloud dependency across 7 curated themes.',
+                title: 'Offline-First & 7 Astryx 0.7.36 Themes',
+                description: 'Local whisper.cpp / sherpa-onnx / ONNX GOP, on-demand llama.cpp runtime, and 7 scale-locked theme families.',
                 icon: 'Cpu',
             },
         ],
@@ -606,12 +626,13 @@ const EN_SECTIONS: DocSection[] = [
                 table: {
                     headers: ['Layer', 'Technology', 'Responsibility'],
                     rows: [
-                        ['Desktop Shell', 'Electron 45 + Chromium + Node.js', 'Window lifecycle, global shortcuts, native process management, strict CSP isolation'],
-                        ['Frontend Workbench', 'React 19 + TypeScript + Vite 8 + Tailwind CSS 4', 'Player, Script Reader, Practice Dock, Context Studio, and Settings'],
-                        ['Design System', 'Astryx UI (@astryxdesign/core) + 7 Themes', 'Semantic design tokens, light/dark parity, and accessible controls'],
-                        ['Local Database', 'SQLite (better-sqlite3) + Drizzle ORM', 'Media library, watch history, vocabulary states, context cards, and task queue'],
-                        ['Local AI & Media', 'FFmpeg, yt-dlp, whisper.cpp, sherpa-onnx, llama.cpp', 'Decoding, audio extraction, GPU/CPU ASR, speaker diarization, local LLM'],
-                        ['Cloud AI SDK', 'Vercel AI SDK (ai / @ai-sdk/*)', 'Unified provider layer for DeepSeek, OpenAI, Anthropic, Gemini, and custom endpoints'],
+                        ['Desktop Shell', 'Electron 45 + Chromium + Node.js (utilityProcess)', 'Window lifecycle, global shortcuts, isolated ONNX worker process, strict CSP'],
+                        ['Frontend Workbench', 'React 19 + TypeScript + Vite 8 + Tailwind CSS 4', 'Home daily session, Player, Script Reader, Practice Dock, Context Studio, Settings'],
+                        ['Design System', 'Astryx UI 0.7.36 (@astryxdesign/core) + 7 Built Themes', 'Scale-locked semantic tokens, InternationalizationProvider, accessible controls'],
+                        ['Local Database', 'SQLite (better-sqlite3) + Drizzle ORM + FSRS', 'Media library, watch history, vocabulary/chunks, video flashcards, FSRS review'],
+                        ['Local AI & Media', 'FFmpeg, yt-dlp, whisper.cpp, sherpa-onnx, ONNX GOP, on-demand llama.cpp', 'Decoding, GPU/CPU batch ASR, VoxCeleb diarization, phoneme coaching, local vectors'],
+                        ['Dictionaries & NLP', 'Built-in ECDICT + OEWN 2025+ + local MDict (.mdx) + wink-nlp', 'Frequency/difficulty tagging, lexical chunk matching, external dictionary import'],
+                        ['Cloud AI SDK', 'Vercel AI SDK (ai / @ai-sdk/*)', 'Unified provider layer (DeepSeek, OpenAI, Anthropic, Gemini, custom) with concurrency cap & 429 backoff'],
                     ],
                 },
             },
@@ -621,20 +642,19 @@ const EN_SECTIONS: DocSection[] = [
         id: 'downloads',
         title: 'Downloads & Installation',
         shortTitle: 'Downloads',
-        subtitle: 'Official v1.0.0 builds for macOS Apple Silicon, Windows x64/ARM64, and Linux (including Arch / Omarchy).',
+        subtitle: `Official ${APP_RELEASE_TAG} builds for Windows x64/ARM64 and Linux (including Arch / Omarchy); macOS can be built from source.`,
         icon: 'Download',
-        badge: 'Multi-Platform',
+        badge: APP_RELEASE_TAG,
         blocks: [
             {
                 id: 'downloads-matrix',
                 heading: 'Supported Platforms & Installers',
                 paragraphs: [
-                    'Download official installers from GitHub Releases. Built-in update checks (CheckUpdate) notify you when new stable releases are published.',
+                    `Download official ${APP_RELEASE_TAG} installers from GitHub Releases. Built-in update checks (CheckUpdate) notify you when new stable releases are published.`,
                 ],
                 table: {
                     headers: ['OS', 'Architecture', 'Format', 'Offline ASR & Acceleration Notes'],
                     rows: [
-                        ['macOS', 'Apple Silicon (arm64)', '.dmg', 'Metal-accelerated whisper.cpp + sherpa-onnx (Intel x64 is not built)'],
                         ['Windows', 'x64', '.msi / -Setup.exe', 'Vulkan GPU-accelerated whisper.cpp + sherpa-onnx'],
                         ['Windows', 'arm64', '-Setup.exe', 'Native ARM64 build; offline ASR powered by sherpa-onnx'],
                         ['Ubuntu / Debian', 'x64 (amd64)', '.deb', 'Includes desktop entry and icons; Vulkan GPU acceleration'],
@@ -645,13 +665,13 @@ const EN_SECTIONS: DocSection[] = [
                 },
                 callout: {
                     status: 'info',
-                    title: 'Install on Arch Linux / Omarchy',
-                    description: 'Download the .pkg.tar.zst package from GitHub Releases and install directly with pacman -U.',
+                    title: 'Note on macOS Builds',
+                    description: 'Because the maintainer has no Mac hardware for real-device verification and no Apple Developer signing/notarization setup, official GitHub Releases no longer distribute unsigned .dmg builds starting with v1.1.0. macOS (Apple Silicon) users can still build locally from source via pnpm run make.',
                 },
                 codeBlock: {
                     title: 'Arch Linux / Omarchy installation',
                     language: 'bash',
-                    code: 'sudo pacman -U cuminlang-1.0.0-1-x86_64.pkg.tar.zst',
+                    code: `sudo pacman -U cuminlang-${APP_VERSION}-1-x86_64.pkg.tar.zst`,
                 },
             },
             {
@@ -666,7 +686,7 @@ const EN_SECTIONS: DocSection[] = [
                     code: `# 1. Install dependencies
 pnpm install
 
-# 2. Fetch prebuilt native runtimes (FFmpeg, sherpa-onnx, llama.cpp, whisper.cpp)
+# 2. Fetch prebuilt media & offline ASR runtimes (FFmpeg, FFprobe, sherpa-onnx, whisper.cpp; llama.cpp installs on demand in-app)
 pnpm run download
 
 # 3. Launch desktop dev environment
@@ -683,18 +703,28 @@ pnpm run make`,
     },
     {
         id: 'player',
-        title: 'Player & Podcast Mode',
-        shortTitle: 'Player & Podcast',
-        subtitle: 'Sentence-accurate playback, dockable transcript flow, YouTube imports, and focused Podcast mode.',
+        title: 'Player, Active Listening & Podcast Mode',
+        shortTitle: 'Player & Listening',
+        subtitle: 'Daily study home, active listening trio, cinema dimming, audio-first YouTube imports, and focused Podcast mode.',
         icon: 'Play',
         blocks: [
             {
                 id: 'player-library',
-                heading: 'Media Library & YouTube Import Queue',
+                heading: 'Daily Study Home, Media Library & YouTube Queue',
                 bullets: [
-                    'Unified local media browser and watch history tracking playback position, practiced sentences, and subtitle source badges.',
-                    'Built-in YouTube link import queue powered by yt-dlp with managed binary installation, cancellation, and automatic library ingestion.',
-                    'Four subtitle display states: Bilingual, Original Only, Translation Only, and Hidden.',
+                    'Home daily study session with upfront i+1 readiness badges, zero-backlog celebration state, and a browsable folder list page for local media directories.',
+                    'Zero-wait built-in Demo Clip lets first-time users test word lookup, sentence loops, and shadowing immediately without downloading models.',
+                    'Enhanced YouTube import queue (yt-dlp): supports audio-first lightweight imports for podcast/shadowing study, automatic resume & retries, 7-day deterministic failure memory, and one-click proxy connectivity self-checks.',
+                ],
+            },
+            {
+                id: 'player-listening',
+                heading: 'Active Listening Trio, Cinema Dimming & End-of-Video Recap',
+                bullets: [
+                    'Four-state subtitle selector (Blind / EN / ZH / Bilingual) paired with Hold-to-Peek: hold \\ while blind listening to reveal original text and translation progressively, then release to hide.',
+                    'Instant slow replay: press Q to replay the current sentence at your preferred slow speed with a live rate status pill, returning to normal speed afterward.',
+                    'Cinema playback dimming reduces visual clutter during playback; implicit friction capture automatically tracks sentences you replay or look up repeatedly, surfacing a 10-second end-of-video recap.',
+                    'Local high-frequency lexical chunk highlighting and Shift-click multi-word chunk selection right on subtitles and transcripts.',
                 ],
             },
             {
@@ -712,13 +742,16 @@ pnpm run make`,
             },
             {
                 id: 'player-controls',
-                heading: 'Transport Controls & Shortcuts',
+                heading: 'Transport Controls & Global Shortcut Cheat Sheet',
                 paragraphs: [
-                    'Shortcuts are fully customizable in Settings with automatic reserved-key and duplicate-binding conflict detection.',
+                    'Shortcuts are fully customizable in Settings with automatic reserved-key and duplicate-binding conflict detection. Press ? anywhere in the app to open the global shortcut cheat sheet.',
                 ],
                 shortcuts: [
+                    { action: 'Global Shortcut Cheat Sheet', keys: '?', note: 'View all active playback, listening, practice, and navigation shortcuts' },
                     { action: 'Play / Pause', keys: 'space', note: 'Automatically isolated while typing in inline editors or notes' },
                     { action: 'Previous / Next Sentence', keys: 'left', note: 'Seek cleanly by subtitle sentence boundary' },
+                    { action: 'Slow Replay Sentence', keys: 'q', note: 'Replay the current sentence slowly with a rate pill, then restore speed' },
+                    { action: 'Hold to Peek Subtitles', keys: '\\', note: 'Progressively reveal English and translation while in blind mode' },
                     { action: 'Repeat / Loop Sentence', keys: 'r', note: 'Replay current line or lock single-sentence loop' },
                     { action: 'Fine-tune Boundaries', keys: 'alt+left', note: 'Nudge sentence start/end timestamps or reset' },
                 ],
@@ -729,7 +762,7 @@ pnpm run make`,
         id: 'subtitles',
         title: 'Subtitle Engine & Local ASR',
         shortTitle: 'Subtitle Engine',
-        subtitle: 'Content-level diagnostics, L3 > L2 > L1 non-destructive tracks, offline ASR reconciliation, and inline editing.',
+        subtitle: 'Content-level diagnostics, L3 > L2 > L1 non-destructive tracks, batch/progressive local ASR, and inline editing.',
         icon: 'AudioLines',
         badge: 'Core Engine',
         blocks: [
@@ -754,18 +787,67 @@ pnpm run make`,
                 },
             },
             {
+                id: 'subtitles-priority',
+                heading: '3. Default Track Auto-Selection Order',
+                paragraphs: [
+                    'Authoritative tracks generated inside CuminLang always rank ahead of downloaded external tracks — preventing a same-name .en.srt file from shadowing your refined .local.srt or .edited.srt track.',
+                    'Because YouTube sometimes exports identical auto-captions under both en and en-orig, CuminLang inspects subtitle content (overlap ratio, stage-noise ratio, timeline gaps) rather than trusting the .en.srt suffix alone.',
+                ],
+                table: {
+                    headers: ['Priority', 'Suffix', 'Source', 'Characteristics'],
+                    rows: [
+                        ['1 (Highest)', '.edited.srt', 'Inline user edits', 'Verbatim user edits; never overwritten by background tasks'],
+                        ['2', '.local.srt', 'Local ASR / reconciliation', 'Word-level acoustic timestamps; merges author proper nouns when available'],
+                        ['3', '.en.srt', 'Author-uploaded track', 'Clean punctuation and casing, sentence-level timing'],
+                        ['4', 'Matching stem', 'External sidecar', 'Treated as the default sidecar subtitle for the video'],
+                        ['5', '.zh.srt, etc.', 'Other languages', 'Lower priority for English learning sessions'],
+                        ['6 (Lowest)', '.en-orig.srt', 'YouTube auto-captions', 'Unpunctuated, overlapping rolling timestamps, [Music] noise'],
+                    ],
+                },
+            },
+            {
+                id: 'subtitles-choose',
+                heading: '4. Choosing the Right Track for Your Goal',
+                table: {
+                    headers: ['Your Goal', 'Recommended Track', 'Why'],
+                    rows: [
+                        ['Shadowing / word-level practice', '.local.srt (Local ASR)', 'Only local acoustic models provide word-level start/end times for accurate highlighting'],
+                        ['Fast intensive reading', 'Switch to clean .en.srt when available', 'Human punctuation and casing read most naturally'],
+                        ['Quick gist comprehension', 'Keep default without downloading models', 'Sidecar captions are cleaned and re-segmented by phrase automatically'],
+                        ['Best of both worlds', 'Enable background auto-refinement', 'Reconstructs acoustic timing while rescuing proper-noun spelling from author tracks'],
+                        ['Already edited lines by hand', 'Nothing to do', '.edited.srt always wins and is never overwritten'],
+                    ],
+                },
+            },
+            {
+                id: 'subtitles-hint',
+                heading: '5. When the Upgrade Banner Appears',
+                paragraphs: [
+                    'The banner appears only when the active track shows likely quality issues (auto-captions or large missing gaps) and stays silent for .local.srt, .edited.srt, and verified human-authored tracks.',
+                ],
+                table: {
+                    headers: ['State', 'Action Button', 'Effect'],
+                    rows: [
+                        ['No local track yet', 'Local Transcribe', 'Starts local ASR and writes .local.srt'],
+                        ['Local track already exists', 'Switch to Local', 'Switches immediately to .local.srt without re-running ASR'],
+                        ['Transcription running', 'Progress + Cancel', 'Cancel anytime while keeping completed chunks'],
+                        ['Do not remind again', 'Dismiss', 'Remembers your choice for this video'],
+                    ],
+                },
+            },
+            {
                 id: 'subtitles-asr',
-                heading: '3. Offline ASR & Bidirectional Audio-Text Reconciliation',
+                heading: '6. Offline ASR, Progressive Preview & VoxCeleb Diarization',
                 bullets: [
-                    'Dual offline engines: whisper.cpp with Vulkan (Linux/Windows x64) or Metal (macOS Apple Silicon), plus cross-platform sherpa-onnx (including Windows ARM64) and local speaker diarization.',
-                    'Pause-aware deduplication and dynamic-programming phrase segmentation keep clauses natural without stranding punctuation or splitting function words.',
-                    'Bidirectional reconciliation: keeps author spelling and proper nouns while realigning word-level acoustic timestamps, or rescues rare proper nouns when fixing broken auto-captions.',
-                    'Silent hot-swap: background upgrades refresh tracks in place without interrupting playback or resetting your timestamp.',
+                    'Dual offline engines with batch inference: Vulkan GPU-accelerated whisper.cpp (Parakeet-TDT-0.6B-v3) on Linux/Windows x64 runs single-process batch inference over shared WAV chunks to avoid repeated model reloads, complemented by cross-platform sherpa-onnx (including Windows ARM64).',
+                    'Progressive preview & audio-fingerprint caching: long videos stream read-only preview tracks as chunks finish, and identical audio hashes reuse cached ASR results.',
+                    'English VoxCeleb speaker diarization: upgraded speaker embedding model improves multi-speaker separation on English movies, interviews, and podcasts.',
+                    'Bidirectional reconciliation & silent hot-swap: preserves author spelling while fixing timestamps, or rescues rare proper nouns when repairing auto-captions, swapping tracks without interrupting playback.',
                 ],
             },
             {
                 id: 'subtitles-inline-edit',
-                heading: '4. Inline Editing & Atomic Study Asset Migration',
+                heading: '7. Inline Editing & Atomic Study Asset Migration',
                 paragraphs: [
                     'Double-click any English sentence in the transcript panel to fix typos inline, replay the line, split at the cursor by syllable weight, merge with the next sentence, or undo with Cmd/Ctrl+Z.',
                     'Whenever subtitle tracks upgrade or change hash (fileHash), a single SQLite transaction anchors old and new lines via word + time overlap so favorites, notes, and practice scores migrate intact.',
@@ -775,17 +857,17 @@ pnpm run make`,
     },
     {
         id: 'practice',
-        title: 'Practice Dock & Script Reader',
+        title: 'Practice Dock, Phoneme Coach & Script Reader',
         shortTitle: 'Practice & Reader',
         subtitle: 'Turn passive comprehension into active speaking, listening, and structured reading retention.',
         icon: 'Mic',
         blocks: [
             {
                 id: 'practice-dock',
-                heading: 'Three-in-One Practice Dock',
+                heading: 'Three-in-One Practice Dock & GOP Articulatory Coach',
                 bullets: [
                     'Shadowing & Dictation: type what you hear with instant word-level feedback.',
-                    'Voice Recording A/B Comparison: record your voice and toggle between original audio and your recording.',
+                    'Voice Recording A/B Comparison + GOP Phoneme Coach: record your voice, compare A/B against original audio, and receive local ONNX GOP articulatory coaching (tongue/lip placement) plus connected-speech and weak-form hints executed in an isolated utilityProcess.',
                     'Beat / Rhythm Flow: practice stress, linking, and natural cadence sentence by sentence.',
                     'Eyes-free keyboard workflow: R (original), S (0.75x), Space (push-to-talk), V (A/B compare), P (my recording), F (focus mode).',
                 ],
@@ -797,10 +879,10 @@ pnpm run make`,
             },
             {
                 id: 'practice-reader',
-                heading: 'Book-Style Script Reader & Study Copilot',
+                heading: 'Book-Style Script Reader, OEWN/MDict & Study Copilot',
                 bullets: [
-                    'Vocabulary frequency chips and inline difficulty highlights across the entire video transcript.',
-                    'Instant built-in and imported dictionary popups with phonetics, audio playback, star ratings, and learning state.',
+                    'Vocabulary frequency chips, inline difficulty highlights, and local high-frequency lexical chunk highlighting with Shift-click chunk selection.',
+                    'Built-in ECDICT + OEWN 2025+ English dictionary and pure-local MDict (.mdx), StarDict, CSV, and SQLite dictionary import with phonetics, audio playback, and learning state.',
                     'Streaming AI Study Copilot sidebar with built-in prompt templates for nuance, core expressions, example drills, and surrounding context.',
                     'Export bilingual study notes and vocabulary highlights cleanly to Markdown.',
                 ],
@@ -814,26 +896,30 @@ pnpm run make`,
     },
     {
         id: 'studio',
-        title: 'Context Studio, Local AI & Mobile Companion',
+        title: 'Context Studio, FSRS/Anki & Local AI',
         shortTitle: 'Studio & AI',
-        subtitle: 'Capture real-audio context cards, run local or cloud LLMs, and review from mobile browsers on your LAN.',
+        subtitle: 'Review real video-clip flashcards with FSRS, export to Anki, run on-demand local or cloud LLMs, and access over LAN.',
         icon: 'Layers',
         blocks: [
             {
                 id: 'studio-cards',
-                heading: 'Context Studio & Spaced Review',
+                heading: 'Context Studio, Video-Clip Flashcards & Anki Export',
                 bullets: [
-                    'Save any sentence with its original video audio segment, timestamps, source context, and personal notes.',
-                    'Review saved context cards in a dedicated spaced review flow.',
+                    'Original video-clip flashcards: save any sentence or lexical chunk with its original video timestamps and replay the real clip inline during review.',
+                    'FSRS spaced review persistence: schedule due items with FSRS memory stability tracking in a clean, narrow-window-adaptive review canvas.',
+                    'Anki export: export saved sentences, notes, and context cleanly for Anki decks.',
                 ],
             },
             {
                 id: 'studio-ai',
-                heading: 'Local llama.cpp & Cloud AI Providers',
+                heading: 'On-Demand llama.cpp & Cloud AI Providers',
+                paragraphs: [
+                    'CuminLang routes AI tasks across local runtimes and cloud providers with a global cloud concurrency cap (2) and automatic HTTP 429 backoff:',
+                ],
                 table: {
                     headers: ['Capability', 'Supported Options', 'Best For'],
                     rows: [
-                        ['Local LLM Runtime', 'Bundled llama.cpp (Vulkan / Metal / CPU)', '100% offline study chat & zero API cost'],
+                        ['Local LLM / Embedding Runtime', 'On-demand llama.cpp (llama-server, Vulkan / CPU)', 'Keeps base installers lean; install on demand for offline vectors or local chat'],
                         ['Local Embeddings', 'EmbeddingGemma local vector index', 'Fast semantic search across long transcripts'],
                         ['Cloud Presets', 'DeepSeek, OpenAI (Responses API), Anthropic, Gemini', 'High-accuracy subtitle translation & deep explanations'],
                         ['Custom Endpoints', 'Any OpenAI-compatible HTTPS or local/LAN HTTP server', 'Ollama, LM Studio, vLLM, or private gateways'],
@@ -844,23 +930,23 @@ pnpm run make`,
                 id: 'studio-mobile',
                 heading: 'LAN Mobile Companion',
                 paragraphs: [
-                    'Enable the built-in LAN server in Settings -> Mobile Access to browse your library, watch progress, and review vocabulary from any phone or tablet browser on the same Wi-Fi network.',
+                    'Enable the built-in LAN server in Settings -> Mobile Access to browse your library, watch progress, and play subtitled content from any phone or tablet browser on the same Wi-Fi network.',
                 ],
             },
         ],
     },
     {
         id: 'themes',
-        title: 'Themes, Proxy & System Settings',
+        title: 'Themes, Learning Settings & Security',
         shortTitle: 'Themes & Settings',
-        subtitle: 'Seven curated Astryx theme families with consistent layout geometry, proxy controls, and storage insights.',
+        subtitle: 'Seven scale-locked Astryx 0.7.36 theme families, 3×3 Settings navigation, dedicated Learning & Playback Settings, and proxy diagnostics.',
         icon: 'Palette',
         blocks: [
             {
                 id: 'themes-interactive',
                 heading: '7 Theme Families (Click any card below to preview live on this docs site)',
                 paragraphs: [
-                    'Themes transform colors, font families, border radii, and elevation without ever altering font sizes, line heights, or control dimensions.',
+                    'Themes transform colors, font families, border radii, and elevation without ever altering font sizes, line heights, or control dimensions. Scale tokens are baked into each compiled theme and synced with Astryx InternationalizationProvider.',
                 ],
                 screenshot: {
                     src: settingsImg,
@@ -870,11 +956,12 @@ pnpm run make`,
             },
             {
                 id: 'themes-system',
-                heading: 'Proxy, Storage & Security Boundaries',
+                heading: 'Learning Settings, Proxy Diagnostics & Security Boundaries',
                 bullets: [
-                    'Network Proxy: System, Direct, or custom HTTP / SOCKS5 proxy applied uniformly across yt-dlp imports, model downloads, and cloud AI requests.',
-                    'Storage Breakdown: Inspect disk usage across media, subtitles, offline models, and dictionaries; relocate library directories or clear caches safely.',
-                    'Security Guardrails: Production builds enforce desktop Content Security Policy (CSP), strict external navigation allowlists, and credential redaction in logs.',
+                    '3×3 Settings Navigation & Learning/Playback Page: centralizes 8 runtime learning contracts (slow-replay speed, shadowing gaps, lexical chunks, auto-refinement, etc.) while keeping in-player popovers slim.',
+                    'Network Proxy & Connectivity Self-Check: System, Direct, or custom HTTP / SOCKS5 proxy with one-click connectivity test applied uniformly across yt-dlp imports, model downloads, and cloud AI requests.',
+                    'Storage Breakdown: inspect disk usage across media, subtitles, offline models, and dictionaries; relocate library directories or clear caches safely.',
+                    'Security Guardrails: hardened IPC boundaries, MediaProtocol, LAN MobileWebServer, safe archive extraction, desktop CSP, and credential redaction in logs.',
                 ],
             },
         ],
@@ -883,16 +970,17 @@ pnpm run make`,
         id: 'faq',
         title: 'FAQ & Acknowledgments',
         shortTitle: 'FAQ & License',
-        subtitle: 'Answers to common questions, open-source lineage, and AGPL-3.0 license details.',
+        subtitle: 'Answers to common questions, platform support policy, open-source lineage, and AGPL-3.0 license details.',
         icon: 'HelpCircle',
         blocks: [
             {
                 id: 'faq-items',
                 heading: 'Frequently Asked Questions',
                 bullets: [
-                    'Do I have to download offline speech or LLM models? — No. Even without any downloaded models, external and YouTube subtitles are cleaned, segmented, and ready for playback, dictionary lookups, practice drills, and Context Studio immediately.',
+                    'Do I have to download offline speech or LLM models? — No. Even without downloading any models, the built-in Demo Clip, external subtitles, and YouTube subtitles work immediately for playback, dictionary lookups, lexical chunks, practice drills, and Context Studio. llama.cpp also installs on demand.',
+                    'Can I import my own MDict (.mdx) dictionaries? — Yes. Settings supports pure-local parsing and import of MDict (.mdx), StarDict, CSV, and SQLite dictionaries without uploading any files.',
                     'How do I revert an inline subtitle edit? — Use Cmd/Ctrl+Z while editing, or switch back to the read-only L1 original or L2 local track in the subtitle track menu at any time.',
-                    'Why is there no macOS Intel (x64) installer? — Starting with v1.0.0, macOS releases target Apple Silicon (arm64) with Metal acceleration exclusively.',
+                    'Why is there no official macOS (.dmg) installer in Releases? — Because the maintainer has no Mac hardware for real-device testing (microphone TCC, Metal, playback) and no Apple Developer signing/notarization setup, official Releases focus on verified Windows and Linux builds starting with v1.1.0. macOS users can still clone the repository and build locally with pnpm run make.',
                 ],
             },
             {

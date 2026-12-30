@@ -35,6 +35,7 @@ import {
 import { themes, type ThemeSlug } from '../../src/astryx-themes';
 import brandIconUrl from '../../assets/icons/icon.svg';
 import {
+    APP_RELEASE_TAG,
     DOCS_CONTENT,
     THEME_SHOWCASE_LIST,
     type DocLang,
@@ -166,7 +167,7 @@ export default function App() {
                                 <img src={brandIconUrl} alt="CuminLang" className="h-7 w-7 rounded-md" />
                                 <span className="text-lg font-semibold tracking-tight">CuminLang</span>
                             </a>
-                            <Badge variant="neutral" label="v1.0.0" />
+                            <Badge variant="neutral" label={APP_RELEASE_TAG} />
                             <span className="hidden md:inline text-sm text-secondary truncate">
                                 {lang === 'zh-CN' ? '产品文档' : 'Documentation'}
                             </span>
@@ -220,13 +221,13 @@ export default function App() {
                             />
 
                             <a
-                                href="https://github.com/kylesean/CuminLang/releases/tag/v1.0.0"
+                                href="https://github.com/kylesean/CuminLang/releases/latest"
                                 target="_blank"
                                 rel="noreferrer"
                                 className="hidden md:inline-flex items-center gap-1.5 rounded-md bg-accent-bg px-3 py-1.5 text-sm font-medium text-on-accent no-underline transition-opacity hover:opacity-90"
                             >
                                 <Download className="h-3.5 w-3.5" />
-                                <span>{lang === 'zh-CN' ? '下载 v1.0.0' : 'Download'}</span>
+                                <span>{lang === 'zh-CN' ? `下载 ${APP_RELEASE_TAG}` : `Download ${APP_RELEASE_TAG}`}</span>
                             </a>
                         </div>
                     </div>

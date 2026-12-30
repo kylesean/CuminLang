@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'package.json'
       - 'docs-site/**'
       - 'docs/screenshots/**'
       - 'src/astryx-themes.ts'
