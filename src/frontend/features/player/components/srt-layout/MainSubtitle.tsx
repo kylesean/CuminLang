@@ -505,31 +505,35 @@ export default function MainSubtitle({ variant = 'panel' }: { variant?: 'panel' 
                                 />
                             )}
                             {!isOverlay && <SubtitleLearningHints sentence={sentence} />}
-                            {!isOverlay && (
-                                <ContextualHintStrip
-                                    hintId={PLAYER_LISTENING_SHORTCUTS_HINT_ID}
-                                    data-testid="player-listening-shortcuts-hint"
-                                    dismissLabel={t('subtitle.dismissListeningShortcutsHint')}
-                                    items={[
-                                        {
-                                            keys: slowReplayDisplayKey,
-                                            label: t('subtitle.listeningHintSlowReplay'),
-                                        },
-                                        {
-                                            prefix: t('subtitle.listeningHintHoldPrefix'),
-                                            keys: peekDisplayKey,
-                                            label: t('subtitle.listeningHintPeekSubtitle'),
-                                        },
-                                        {
-                                            keys: 'shift',
-                                            label: t('subtitle.listeningHintShiftChunk'),
-                                        },
-                                    ]}
-                                />
-                            )}
                         </div>
                     </div>
                 </div>
+                {/* 一次性快捷键轻提示悬浮在面板底缘（与顶部 SceneCue 对称），不参与字幕内容高度测量，避免挤压 --sub-scale 或在关闭时造成字幕跳动。 */}
+                {!isOverlay && (
+                    <div className="pointer-events-none absolute inset-x-4 bottom-1.5 z-10 flex justify-center">
+                        <ContextualHintStrip
+                            hintId={PLAYER_LISTENING_SHORTCUTS_HINT_ID}
+                            data-testid="player-listening-shortcuts-hint"
+                            dismissLabel={t('subtitle.dismissListeningShortcutsHint')}
+                            className="pointer-events-auto bg-surface/90 shadow-xs backdrop-blur-xs"
+                            items={[
+                                {
+                                    keys: slowReplayDisplayKey,
+                                    label: t('subtitle.listeningHintSlowReplay'),
+                                },
+                                {
+                                    prefix: t('subtitle.listeningHintHoldPrefix'),
+                                    keys: peekDisplayKey,
+                                    label: t('subtitle.listeningHintPeekSubtitle'),
+                                },
+                                {
+                                    keys: 'shift',
+                                    label: t('subtitle.listeningHintShiftChunk'),
+                                },
+                            ]}
+                        />
+                    </div>
+                )}
             </div>
         );
     };

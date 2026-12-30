@@ -173,9 +173,13 @@ describe('MainSubtitle 听觉训练交互（Hold-to-Peek 与跟读留白倒计�
         const { unmount } = render(<MainSubtitle />);
 
         const linesWrapper = screen.getByTestId('main-subtitle-lines');
+        const contentWrapper = screen.getByTestId('main-subtitle-content');
+        const hintStrip = screen.getByTestId('player-listening-shortcuts-hint');
         expect(linesWrapper).toHaveClass('transition-opacity', 'duration-150', 'motion-reduce:transition-none');
         expect(linesWrapper).toHaveAttribute('data-peeking', 'false');
-        expect(screen.getByTestId('player-listening-shortcuts-hint')).toBeInTheDocument();
+        expect(hintStrip).toBeInTheDocument();
+        // 轻提示必须位于字幕测量容器之外，避免挤压主字幕 --sub-scale。
+        expect(contentWrapper).not.toContainElement(hintStrip);
 
         act(() => {
             usePlayerUi.getState().setPeekLevel(1);
