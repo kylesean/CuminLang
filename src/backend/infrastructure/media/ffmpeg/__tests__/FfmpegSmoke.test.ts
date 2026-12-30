@@ -19,8 +19,8 @@ vi.mock('@/backend/utils/runtimeEnv', () => ({
     getRuntimeResourcePath: (...segments: string[]) => path.resolve(...segments),
 }));
 
-const ffmpegPath = path.resolve('lib', 'ffmpeg');
-const ffprobePath = path.resolve('lib', 'ffprobe');
+const ffmpegPath = path.resolve('lib', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+const ffprobePath = path.resolve('lib', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
 const binariesReady = fs.existsSync(ffmpegPath) && fs.existsSync(ffprobePath);
 
 /** 用真实子进程执行一次命令；fixture 生成与产物探测共用。 */

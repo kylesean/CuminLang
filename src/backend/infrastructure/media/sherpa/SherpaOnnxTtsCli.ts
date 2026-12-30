@@ -69,6 +69,7 @@ export class SherpaOnnxTtsCli {
             const child = spawn(executablePath, args, {
                 cwd: path.dirname(executablePath),
                 stdio: ['ignore', 'ignore', 'pipe'],
+                windowsHide: true,
             });
             trackActiveChildProcess(child);
             this.logger.info('spawned sherpa-onnx tts', {

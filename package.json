@@ -173,8 +173,6 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "@bitdisaster/exe-icon-extractor",
-      "better-sqlite3",
       "electron-winstaller",
       "esbuild",
       "fs-xattr",

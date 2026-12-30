@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -220,18 +221,24 @@ describe('registerRoute IPC 边界语义', () => {
     });
 
     it('启用调用源守卫后，仅放行来自应用主帧的 IPC 调用，拒绝外部页面与子帧', async () => {
-        configureIpcOriginGuard({ rendererDirectory: '/app/renderer/main_window' });
+        const rendererDir = process.platform === 'win32'
+            ? 'C:\\app\\renderer\\main_window'
+            : '/app/renderer/main_window';
+        const appIndexUrl = pathToFileURL(`${rendererDir}${process.platform === 'win32' ? '\\' : '/'}index.html`).href;
+        const outsideFileUrl = pathToFileURL(process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/passwd').href;
+
+        configureIpcOriginGuard({ rendererDirectory: rendererDir });
         const handler = vi.fn(async () => 'ok');
         registerRoute('system/app-version', handler);
         const invoke = captured.get('system/app-version')!;
 
-        const mainFrame = { url: 'file:///app/renderer/main_window/index.html#/settings' };
+        const mainFrame = { url: `${appIndexUrl}#/settings` };
         await expect(invoke({ senderFrame: mainFrame, sender: { mainFrame } }, undefined)).resolves.toBe('ok');
         expect(handler).toHaveBeenCalledTimes(1);
 
-        const subframe = { url: 'file:///app/renderer/main_window/index.html#/embed' };
+        const subframe = { url: `${appIndexUrl}#/embed` };
         const evilFrame = { url: 'https://evil.example/xss.html' };
-        const localFileFrame = { url: 'file:///etc/passwd' };
+        const localFileFrame = { url: outsideFileUrl };
 
         await expect(invoke({ senderFrame: subframe, sender: { mainFrame } }, undefined)).rejects.toThrow('不可信');
         await expect(invoke({ senderFrame: evilFrame, sender: { mainFrame: evilFrame } }, undefined)).rejects.toThrow('不可信');

@@ -29,6 +29,13 @@ export default class MediaPathRegistry {
     private static readonly MAX_DIRECTORIES = 256;
 
     /**
+     * 规范化路径查找键：Windows 文件系统默认大小写不敏感，统一小写以避免盘符或路径大小写差异导致误拒。
+     */
+    private static canonicalKey(targetPath: string): string {
+        return process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
+    }
+
+    /**
      * 登记一个文件路径。
      *
      * 同时登记字面路径与它的真实路径：用户挑中的视频本身可能是软链接，
@@ -42,10 +49,10 @@ export default class MediaPathRegistry {
             return;
         }
         const resolved = path.resolve(filePath);
-        this.add(this.files, resolved, MediaPathRegistry.MAX_FILES);
+        this.add(this.files, MediaPathRegistry.canonicalKey(resolved), MediaPathRegistry.MAX_FILES);
         const real = MediaPathRegistry.realPath(resolved);
         if (real !== resolved) {
-            this.add(this.files, real, MediaPathRegistry.MAX_FILES);
+            this.add(this.files, MediaPathRegistry.canonicalKey(real), MediaPathRegistry.MAX_FILES);
         }
     }
 
@@ -59,10 +66,10 @@ export default class MediaPathRegistry {
             return;
         }
         const resolved = path.resolve(directoryPath);
-        this.add(this.directories, resolved, MediaPathRegistry.MAX_DIRECTORIES);
+        this.add(this.directories, MediaPathRegistry.canonicalKey(resolved), MediaPathRegistry.MAX_DIRECTORIES);
         const real = MediaPathRegistry.realPath(resolved);
         if (real !== resolved) {
-            this.add(this.directories, real, MediaPathRegistry.MAX_DIRECTORIES);
+            this.add(this.directories, MediaPathRegistry.canonicalKey(real), MediaPathRegistry.MAX_DIRECTORIES);
         }
     }
 
@@ -104,7 +111,7 @@ export default class MediaPathRegistry {
             return false;
         }
         const resolved = path.resolve(filePath);
-        if (this.files.has(resolved)) {
+        if (this.files.has(MediaPathRegistry.canonicalKey(resolved))) {
             return true;
         }
         for (const directory of this.directories.keys()) {

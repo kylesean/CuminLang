@@ -456,6 +456,7 @@ export class WhisperCppCli {
                 const child = spawn(executablePath, options.args, {
                     cwd: path.dirname(executablePath),
                     stdio: ['ignore', 'pipe', 'pipe'],
+                    windowsHide: true,
                     // GPU 崩溃后的 CPU 重试路径：禁用 Vulkan 后二进制走"枚举不到设备 → 静默回退 CPU"既有路径
                     ...(options.disableGpu ? { env: { ...process.env, GGML_VK_DISABLE: '1' } } : {}),
                 });

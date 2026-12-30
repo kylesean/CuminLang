@@ -243,7 +243,8 @@ describe('YouTube 导入服务', () => {
             ['youtubeImport.cookiesFilePath', ''],
         ]);
         // 预置已就绪的 yt-dlp 二进制，避免测试触发真实网络下载。
-        fsGateway.files.set(path.normalize('/storage/bin/yt-dlp/yt-dlp_linux'), 'binary');
+        const ytDlpBinaryName = process.platform === 'win32' ? 'yt-dlp.exe' : process.platform === 'darwin' ? 'yt-dlp_macos' : 'yt-dlp_linux';
+        fsGateway.files.set(path.normalize(`/storage/bin/yt-dlp/${ytDlpBinaryName}`), 'binary');
 
         const settingsStore = {
             get: (key: string) => settingsValues.get(key),
@@ -319,8 +320,8 @@ describe('YouTube 导入服务', () => {
 
             expect(task.status).toBe(DpTaskState.DONE);
             expect(watchHistoryService.attached[0]).toEqual({
-                videoPath: `/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`,
-                srtPath: `/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`,
+                videoPath: path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`),
+                srtPath: path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`),
             });
         });
 
@@ -334,11 +335,11 @@ describe('YouTube 导入服务', () => {
             expect(result.attachedSrtFileName).toBe(`${VIDEO_BASE_NAME}.en.srt`);
 
             // 入库的是移动后的目标路径
-            const targetPath = `/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`;
+            const targetPath = path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`);
             expect(watchHistoryService.createdPaths[0]).toEqual([targetPath]);
             expect(watchHistoryService.attached[0]).toEqual({
                 videoPath: targetPath,
-                srtPath: `/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`,
+                srtPath: path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`),
             });
             // 文件真实移动：临时目录不再有产物，目标目录已有
             expect(fsGateway.files.has(path.normalize(targetPath))).toBe(true);
@@ -398,8 +399,8 @@ describe('YouTube 导入服务', () => {
         });
 
         it('库内已有同视频产物时直接复用，不重复下载', async () => {
-            const targetPath = `/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`;
-            fsGateway.files.set(path.normalize(targetPath), 'video');
+            const targetPath = path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.mp4`);
+            fsGateway.files.set(targetPath, 'video');
 
             const { taskId } = await service.start(VIDEO_URL);
             const task = await waitForTerminalTask(dpTaskService, taskId);
@@ -458,11 +459,11 @@ describe('YouTube 导入服务', () => {
 
             expect(task.status).toBe(DpTaskState.DONE);
             expect(ytDlpGateway.downloads[0].mode).toBe('audio');
-            const targetPath = `/storage/videos/YouTube/${VIDEO_BASE_NAME}.m4a`;
+            const targetPath = path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.m4a`);
             expect(watchHistoryService.createdPaths[0]).toEqual([targetPath]);
             expect(watchHistoryService.attached[0]).toEqual({
                 videoPath: targetPath,
-                srtPath: `/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`,
+                srtPath: path.normalize(`/storage/videos/YouTube/${VIDEO_BASE_NAME}.en.srt`),
             });
             expect(JSON.parse(task.result ?? '{}')).toMatchObject({
                 fileName: `${VIDEO_BASE_NAME}.m4a`,
@@ -493,7 +494,7 @@ describe('YouTube 导入服务', () => {
             expect(videoTask.status).toBe(DpTaskState.DONE);
             expect(ytDlpGateway.downloads).toHaveLength(1);
             expect(ytDlpGateway.downloads[0].mode).toBe('video');
-            expect(watchHistoryService.createdPaths[1]).toEqual([`${base}.mp4`]);
+            expect(watchHistoryService.createdPaths[1]).toEqual([path.normalize(`${base}.mp4`)]);
         });
 
         it('拿到英语字幕时写入 comprehensionPreview；估算异常静默降级不阻塞导入完成', async () => {

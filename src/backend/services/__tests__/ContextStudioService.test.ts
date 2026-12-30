@@ -122,7 +122,7 @@ describe('ContextStudioService & SavedSentenceRepository', () => {
         const contexts = await service.getWordContexts('Serendipity');
         expect(contexts).toHaveLength(1);
         expect(contexts[0].videoTitle).toBe('serendipity-talk');
-        expect(contexts[0].videoPath).toBe('/media/talks/serendipity-talk.mkv');
+        expect(contexts[0].videoPath).toBe(path.join('/media/talks', 'serendipity-talk.mkv'));
         expect(contexts[0].context).toBe('It was pure serendipity.');
         expect(contexts[0].contextZh).toBe('这纯粹是机缘巧合。');
 
@@ -383,8 +383,8 @@ describe('ContextStudioService & SavedSentenceRepository', () => {
             endTime: 14,
             text: 'And you have earned the right to talk about this.',
         });
-        expect(saved.videoPath).toBe('/media/youtube/harvard-talk.mp4');
-        expect(registry.isAllowed('/media/youtube/harvard-talk.mp4')).toBe(true);
+        expect(saved.videoPath).toBe(path.join('/media/youtube', 'harvard-talk.mp4'));
+        expect(registry.isAllowed(path.join('/media/youtube', 'harvard-talk.mp4'))).toBe(true);
 
         const updated = await service.updateSavedSentence({
             sentenceKey: 'h-save:1',
@@ -392,7 +392,7 @@ describe('ContextStudioService & SavedSentenceRepository', () => {
             note: '好表达',
         });
         expect(updated?.tag).toBe('expression');
-        expect(updated?.videoPath).toBe('/media/youtube/harvard-talk.mp4');
+        expect(updated?.videoPath).toBe(path.join('/media/youtube', 'harvard-talk.mp4'));
     });
 
     it('listReaderDocuments 纳入媒体库子目录视频（project_type=2）且 srt_file 为空时自动发现旁挂英文字幕', async () => {

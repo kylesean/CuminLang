@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { StorageServiceImpl } from '@/backend/services/StorageService';
@@ -12,10 +13,15 @@ import type { SettingsStore } from '@/backend/services/gateways/SettingsStore';
  * @param sizes 目录绝对路径 → 字节数。
  * @returns 只实现用量查询所需方法的网关。
  */
-const createGateway = (sizes: Record<string, number>): FileSystemGateway => ({
-    getDirectorySize: vi.fn(async (dir: string) => sizes[dir] ?? 0),
-    getDirectorySizeIfExists: vi.fn(async (dir: string) => sizes[dir] ?? 0),
-} as unknown as FileSystemGateway);
+const createGateway = (sizes: Record<string, number>): FileSystemGateway => {
+    const normalizedSizes = new Map(
+        Object.entries(sizes).map(([dir, size]) => [path.normalize(dir), size]),
+    );
+    return {
+        getDirectorySize: vi.fn(async (dir: string) => normalizedSizes.get(path.normalize(dir)) ?? 0),
+        getDirectorySizeIfExists: vi.fn(async (dir: string) => normalizedSizes.get(path.normalize(dir)) ?? 0),
+    } as unknown as FileSystemGateway;
+};
 
 /** 构造只返回固定根目录的存储目录提供器。 */
 const createProvider = (root: string): StorageDirectoryProvider => ({
@@ -104,12 +110,12 @@ describe('StorageService 目录目标解析', () => {
 
         const queried = (gateway.getDirectorySizeIfExists as unknown as { mock: { calls: string[][] } }).mock.calls
             .map((call) => call[0]);
-        expect(queried).toContain('/library/videos');
-        expect(queried).toContain('/library/favorite_clips');
-        expect(queried).toContain('/library/favorite_clips/word_video');
-        expect(queried).toContain('/library/temp');
-        expect(queried).toContain('/library/temp_oss');
-        expect(queried).toContain('/library/models');
+        expect(queried).toContain(path.join('/library', 'videos'));
+        expect(queried).toContain(path.join('/library', 'favorite_clips'));
+        expect(queried).toContain(path.join('/library', 'favorite_clips', 'word_video'));
+        expect(queried).toContain(path.join('/library', 'temp'));
+        expect(queried).toContain(path.join('/library', 'temp_oss'));
+        expect(queried).toContain(path.join('/library', 'models'));
         // LIBRARY_ROOT 由 getDirectorySize 单独统计，不进子目录列表
         expect(queried).not.toContain('/library');
         expect(StorageDirectoryTarget.LIBRARY_ROOT).toBe('library_root');

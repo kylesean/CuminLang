@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CancelByUserError } from '@/backend/utils/errors/errors';
 
@@ -192,7 +193,7 @@ describe('YtDlpProcessGatewayImpl 取消与强杀状态机', () => {
 
         await expect(task.result).resolves.toEqual({
             videoPath: '/tmp/out/Podcast [abc].m4a',
-            srtPaths: ['/tmp/out/Podcast [abc].en.srt'],
+            srtPaths: [path.join('/tmp/out', 'Podcast [abc].en.srt')],
         });
     });
 
@@ -217,7 +218,7 @@ describe('YtDlpProcessGatewayImpl 取消与强杀状态机', () => {
             child.emit('close', 1);
 
             await expect(task.result).resolves.toEqual({
-                videoPath: `/tmp/out/${fileName}`,
+                videoPath: path.join('/tmp/out', fileName),
                 srtPaths: [],
             });
         },

@@ -18,7 +18,7 @@ import { ObjUtil } from '@/backend/utils/ObjUtil';
 
 function createHarness(initialFiles: Record<string, string>, options?: { withRendererGateway?: boolean }) {
     const files = new Map<string, string>(
-        Object.entries(initialFiles).map(([k, v]) => [path.normalize(k), v]),
+        Object.entries(initialFiles).map(([k, v]) => [path.resolve(k), v]),
     );
     const cache = new Map<string, unknown>();
 
@@ -44,19 +44,19 @@ function createHarness(initialFiles: Record<string, string>, options?: { withRen
     } as unknown as StorageDirectoryProvider;
 
     const fileSystemGateway = {
-        fileExists: vi.fn(async (target: string) => files.has(path.normalize(target))),
+        fileExists: vi.fn(async (target: string) => files.has(path.resolve(target))),
         readTextFile: vi.fn(async (target: string) => {
-            const content = files.get(path.normalize(target));
+            const content = files.get(path.resolve(target));
             if (content === undefined) {
                 throw new Error(`Missing file: ${target}`);
             }
             return content;
         }),
         writeTextFile: vi.fn(async (target: string, content: string) => {
-            files.set(path.normalize(target), content);
+            files.set(path.resolve(target), content);
         }),
         removeFileIfExists: vi.fn(async (target: string) => {
-            files.delete(path.normalize(target));
+            files.delete(path.resolve(target));
         }),
     } as unknown as FileSystemGateway;
 
@@ -121,7 +121,7 @@ describe('SubtitleService.saveEditedTrack', () => {
         expect(saved.sentences.map((s) => s.text)).toEqual(['Hello', 'world today.']);
         expect(saved.sentences[0].struct.blocks.length).toBeGreaterThan(0);
 
-        const persistedContent = harness.files.get(path.normalize(editedPath))!;
+        const persistedContent = harness.files.get(path.resolve(editedPath))!;
         expect(persistedContent).toContain('Hello');
         expect(persistedContent).toContain('world today.');
 
@@ -245,11 +245,11 @@ describe('SubtitleService.discardEditedTrack', () => {
             currentFileHash: ObjUtil.hash(editedL3),
         });
 
-        expect(restored.filePath).toBe(path.normalize(localPath));
+        expect(restored.filePath).toBe(path.resolve(localPath));
         expect(restored.fileHash).toBe(ObjUtil.hash(localL2));
         expect(restored.sentences.map((s) => s.text)).toEqual(['Local recognized line.']);
-        expect(harness.files.has(path.normalize(editedPath))).toBe(false);
-        expect(harness.files.has(path.normalize(localPath))).toBe(true);
+        expect(harness.files.has(path.resolve(editedPath))).toBe(false);
+        expect(harness.files.has(path.resolve(localPath))).toBe(true);
         expect(harness.migrateTrackAssets).toHaveBeenCalledWith(expect.objectContaining({
             oldFileHash: ObjUtil.hash(editedL3),
             newFileHash: ObjUtil.hash(localL2),
@@ -274,7 +274,7 @@ describe('SubtitleService.discardEditedTrack', () => {
             targetSubtitlePath: editedPath,
         })).rejects.toThrow();
 
-        expect(harness.files.has(path.normalize(editedPath))).toBe(true);
+        expect(harness.files.has(path.resolve(editedPath))).toBe(true);
         expect(harness.migrateTrackAssets).not.toHaveBeenCalled();
     });
 
@@ -294,7 +294,7 @@ describe('SubtitleService.discardEditedTrack', () => {
             targetSubtitlePath: localPath,
             currentFileHash: ObjUtil.hash(editedL3),
         })).rejects.toThrow('db busy');
-        expect(harness.files.has(path.normalize(editedPath))).toBe(true);
+        expect(harness.files.has(path.resolve(editedPath))).toBe(true);
 
         await expect(harness.service.discardEditedTrack({
             videoPath,

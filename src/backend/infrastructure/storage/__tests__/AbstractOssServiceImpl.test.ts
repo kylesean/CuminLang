@@ -50,7 +50,7 @@ class TestOssServiceImpl extends AbstractOssServiceImpl<TestClipMeta> {
 }
 
 describe('片段本地存储抽象类', () => {
-    const basePath = path.join('/', 'storage', 'clips');
+    const basePath = path.resolve('/', 'storage', 'clips');
     let gateway: MemoryFileSystemGateway;
     let storage: TestOssServiceImpl;
 

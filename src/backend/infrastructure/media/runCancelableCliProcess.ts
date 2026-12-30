@@ -56,6 +56,7 @@ export function startCancelableCliProcess<TResult>(
         const child = spawn(options.executablePath, options.args, {
             cwd: options.cwd,
             stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true,
             ...(options.env ? { env: options.env } : {}),
         });
         processRef = child;

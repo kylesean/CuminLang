@@ -275,7 +275,12 @@ const config: ForgeConfig = {
         executableName: 'cuminlang',
         name: 'CuminLang',
     },
-    rebuildConfig: {},
+    // better-sqlite3@13 已迁移到 N-API 10 且随包自带全平台 prebuilds/<platform>-<arch>.node（gypfile: false），
+    // onnxruntime-node 同样为 N-API 6 预编译包；跳过 better-sqlite3 的无效 node-gyp 重建，
+    // 避免在无 VS C++ Build Tools 的 Windows 上打包失败，同时保留未来非 N-API 原生依赖的自动重建。
+    rebuildConfig: {
+        ignoreModules: ['better-sqlite3'],
+    },
     makers: [
         new MakerSquirrel({
             name: 'CuminLang',
@@ -371,7 +376,10 @@ const config: ForgeConfig = {
             [FuseV1Options.EnableCookieEncryption]: true,
             [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
             [FuseV1Options.EnableNodeCliInspectArguments]: false,
-            [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+            // 主窗口与桌面歌词窗口通过 loadFile() 从 app.asar 加载 file:// 页面；
+            // 在 Windows（Electron 45）下置 false 会导致主窗口加载 app.asar/.../index.html 直接报 ERR_FILE_NOT_FOUND（白屏）。
+            // 若未来改为自定义 app:// 协议加载渲染层，再切回 false。
+            [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
             // 刻意**不**启用 EnableEmbeddedAsarIntegrityValidation：
             // 1) 该 fuse 依赖有效的代码签名——macOS 需要 Developer ID 签名、Windows 需要
             //    Authenticode 签名。Electron 的 asar 完整性元数据（resources 里的
@@ -402,8 +410,7 @@ const config: ForgeConfig = {
         generateAssets: async () => {
             await fs.rm(path.resolve(__dirname, '.vite'), { recursive: true, force: true });
         },
-        // 在 @electron/rebuild 完成原生重建之后、写入 asar 之前：裁掉异平台/异架构原生库与编译期源码
-        // （若放在 packageAfterCopy 会早于 rebuild 执行，导致 node-gyp 因缺 deps/common.gypi 失败）
+        // 裁掉异平台/异架构原生库与编译期源码（保留 better-sqlite3/prebuilds 目标架构产物与 onnxruntime-node 目标目录）
         packageAfterPrune: async (_forgeConfig, buildPath, _electronVersion, platform, arch) => {
             await pruneForeignNativeVariants(buildPath, platform, arch);
         },

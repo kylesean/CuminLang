@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/backend/infrastructure/logger', () => ({
@@ -56,10 +57,16 @@ function createServiceHarness(files: Record<string, string>, dirListings: Record
     const storageDirectoryProvider = {
         ensurePathAccessPermissionIfExists: vi.fn().mockResolvedValue(undefined),
     } as unknown as StorageDirectoryProvider;
+    const normalizedFiles = new Map(
+        Object.entries(files).map(([targetPath, content]) => [path.normalize(targetPath), content]),
+    );
+    const normalizedDirListings = new Map(
+        Object.entries(dirListings).map(([dirPath, names]) => [path.normalize(dirPath), names]),
+    );
     const fileSystemGateway = {
-        fileExists: vi.fn(async (targetPath: string) => targetPath in files),
-        readTextFile: vi.fn(async (targetPath: string) => files[targetPath]),
-        listFileNames: vi.fn(async (dirPath: string) => dirListings[dirPath] ?? []),
+        fileExists: vi.fn(async (targetPath: string) => normalizedFiles.has(path.normalize(targetPath))),
+        readTextFile: vi.fn(async (targetPath: string) => normalizedFiles.get(path.normalize(targetPath)) ?? ''),
+        listFileNames: vi.fn(async (dirPath: string) => normalizedDirListings.get(path.normalize(dirPath)) ?? []),
     } as unknown as FileSystemGateway;
     const mediaPathRegistry = {
         allowFile: vi.fn(),
@@ -134,7 +141,7 @@ describe('SubtitleServiceImpl', () => {
         expect(await harness.service.parseSrtForPlayback('/media/ep1/missing.srt', 'video-1', 'sess-2')).toBeNull();
 
         const loaded = await harness.service.parseSrtForPlayback(asrPath, 'video-1', 'sess-3');
-        expect(loaded?.filePath).toBe(authorPath);
+        expect(loaded?.filePath).toBe(path.normalize(authorPath));
     });
 
     it('matchVocabulary 在活跃会话返回命中 lemma，并在切换视频或取消时安全返回 cancelled=true', async () => {

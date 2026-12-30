@@ -151,14 +151,12 @@ describe('Linux 系统环境变量代理快照', () => {
     it('忽略模块加载之后对 process.env 的覆盖写入', async () => {
         const origPlatform = process.platform;
         Object.defineProperty(process, 'platform', { configurable: true, value: 'linux' });
+        // Windows 环境变量大小写不敏感，先清空所有候选键再写入目标值，避免后写的空串覆盖前者。
+        for (const key of ['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY']) {
+            vi.stubEnv(key, '');
+        }
         vi.stubEnv('https_proxy', 'http://127.0.0.1:7890');
-        vi.stubEnv('HTTPS_PROXY', '');
-        vi.stubEnv('http_proxy', '');
-        vi.stubEnv('HTTP_PROXY', '');
-        vi.stubEnv('all_proxy', '');
-        vi.stubEnv('ALL_PROXY', '');
         vi.stubEnv('no_proxy', 'localhost,127.0.0.1');
-        vi.stubEnv('NO_PROXY', '');
 
         try {
             vi.resetModules();

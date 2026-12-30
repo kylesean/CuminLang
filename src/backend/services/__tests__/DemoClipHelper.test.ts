@@ -147,7 +147,7 @@ describe('demoClip & DemoClipHelper', () => {
 
     it('WatchHistoryServiceImpl.openDemoClip 幂等落盘、授权路径、入库并挂载 SRT', async () => {
         const { gateway, binaryFiles, textFiles } = createMemoryFsGateway();
-        const mediaRoot = path.join('/virtual-library', 'cuminlang');
+        const mediaRoot = path.resolve('/virtual-library', 'cuminlang');
         const records: WatchHistoryRecord[] = [];
         const allowedFiles = new Set<string>();
 

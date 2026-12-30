@@ -106,6 +106,7 @@ export class SherpaSpeakerDiarizationGateway implements SpeakerDiarizationGatewa
                 ], {
                     cwd: path.dirname(executablePath),
                     stdio: ['ignore', 'pipe', 'pipe'],
+                    windowsHide: true,
                 });
                 runningChild = child;
                 trackActiveChildProcess(child);

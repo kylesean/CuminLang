@@ -26,6 +26,28 @@ const projectDir = fileURLToPath(new URL('../../', import.meta.url));
 /** 夹具输出目录（会被用例直接引用；产物在 `qa/.gitignore` 里排除，由本脚本按需生成）。 */
 const outputDir = path.join(projectDir, 'qa', 'fixtures', 'media');
 
+/**
+ * 解析 ffmpeg / ffprobe 可执行文件：优先使用 PATH 中的命令，找不到时兜底复用 `pnpm run download` 下载到 `lib/` 的二进制。
+ *
+ * @param name 工具名（`ffmpeg` 或 `ffprobe`）。
+ * @returns 可执行命令名或绝对路径。
+ */
+async function resolveMediaTool(name) {
+    try {
+        await execFileAsync(name, ['-version']);
+        return name;
+    } catch {
+        const exeName = process.platform === 'win32' ? `${name}.exe` : name;
+        const bundledPath = path.join(projectDir, 'lib', exeName);
+        try {
+            await fs.access(bundledPath);
+            return bundledPath;
+        } catch {
+            return name;
+        }
+    }
+}
+
 /** 句子数量：足够撑出可滚动列表（约 30+ 行）。 */
 const SENTENCE_COUNT = 36;
 
@@ -145,7 +167,8 @@ async function renderFixtureVideo(videoPath) {
         '-movflags', '+faststart',
         videoPath,
     ];
-    await execFileAsync('ffmpeg', args);
+    const ffmpegBin = await resolveMediaTool('ffmpeg');
+    await execFileAsync(ffmpegBin, args);
 }
 
 /**
@@ -163,7 +186,8 @@ async function main() {
     await renderFixtureVideo(videoPath);
 
     // 体积与时长都实测后打印：夹具入库前先确认没有失控
-    const { stdout } = await execFileAsync('ffprobe', [
+    const ffprobeBin = await resolveMediaTool('ffprobe');
+    const { stdout } = await execFileAsync(ffprobeBin, [
         '-v', 'error',
         '-show_entries', 'format=duration',
         '-of', 'default=noprint_wrappers=1:nokey=1',

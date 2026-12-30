@@ -23,6 +23,7 @@ import { BuiltinDictionaryStoreImpl } from '@/backend/infrastructure/translate/B
 import { createBuiltinDictionaryFixture } from '@/test/builtinDictionaryFixture';
 
 describe('单词查询的预置词典优先链路', () => {
+    let activeStore: BuiltinDictionaryStoreImpl | null = null;
     let closeFixture: (() => void) | null = null;
 
     beforeEach(() => {
@@ -30,6 +31,8 @@ describe('单词查询的预置词典优先链路', () => {
     });
 
     afterEach(() => {
+        activeStore?.close();
+        activeStore = null;
         closeFixture?.();
         closeFixture = null;
     });
@@ -61,6 +64,7 @@ describe('单词查询的预置词典优先链路', () => {
             upsert: vi.fn().mockResolvedValue(undefined),
         } as unknown as WordTranslatesRepository;
         const builtinDictionaryStore = new BuiltinDictionaryStoreImpl(fixture.dbPath);
+        activeStore = builtinDictionaryStore;
         const importedDictionaryService = {
             lookup: vi.fn().mockReturnValue(null),
         } as unknown as ImportedDictionaryService;

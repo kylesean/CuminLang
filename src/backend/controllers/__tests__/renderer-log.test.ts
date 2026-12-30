@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { writeEventMock, ipcLoggerMock, onListeners } = vi.hoisted(() => ({
@@ -30,7 +31,11 @@ import {
     resetRendererLogRateLimit,
 } from '@/backend/controllers/ipc/renderer-log';
 
-const TRUSTED_FRAME = { url: 'file:///app/renderer/main_window/index.html#/player' };
+const TEST_RENDERER_DIR = process.platform === 'win32'
+    ? 'C:\\app\\renderer\\main_window'
+    : '/app/renderer/main_window';
+const TEST_INDEX_URL = pathToFileURL(`${TEST_RENDERER_DIR}${process.platform === 'win32' ? '\\' : '/'}index.html`).href;
+const TRUSTED_FRAME = { url: `${TEST_INDEX_URL}#/player` };
 const TRUSTED_EVENT = { senderFrame: TRUSTED_FRAME, sender: { mainFrame: TRUSTED_FRAME } };
 
 describe('renderer-log 单向日志通道边界', () => {
@@ -39,7 +44,7 @@ describe('renderer-log 单向日志通道边界', () => {
         vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
         vi.clearAllMocks();
         resetRendererLogRateLimit();
-        configureIpcOriginGuard({ rendererDirectory: '/app/renderer/main_window' });
+        configureIpcOriginGuard({ rendererDirectory: TEST_RENDERER_DIR });
     });
 
     afterEach(() => {

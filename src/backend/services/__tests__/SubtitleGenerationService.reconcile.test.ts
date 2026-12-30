@@ -167,15 +167,17 @@ function createHarness(options?: {
             files.delete(path.normalize(target));
         }),
         listFileNames: vi.fn(async (dir: string) => {
-            const prefix = `${path.normalize(dir)}/`;
+            const normalizedDir = path.normalize(dir);
+            const prefix = normalizedDir.endsWith(path.sep) ? normalizedDir : `${normalizedDir}${path.sep}`;
             return Array.from(files.keys())
-                .filter((filePath) => filePath.startsWith(prefix) && !filePath.slice(prefix.length).includes('/'))
+                .filter((filePath) => filePath.startsWith(prefix) && !filePath.slice(prefix.length).includes(path.sep))
                 .map((filePath) => filePath.slice(prefix.length));
         }),
         removeDirectoryIfExists: vi.fn(async (dir: string) => {
-            const prefix = `${path.normalize(dir)}/`;
+            const normalizedDir = path.normalize(dir);
+            const prefix = normalizedDir.endsWith(path.sep) ? normalizedDir : `${normalizedDir}${path.sep}`;
             for (const key of [...files.keys()]) {
-                if (key === path.normalize(dir) || key.startsWith(prefix)) {
+                if (key === normalizedDir || key.startsWith(prefix)) {
                     files.delete(key);
                 }
             }
@@ -255,7 +257,7 @@ describe('SubtitleGenerationService reconciliation & auto-refine', () => {
         await harness.onAllFinished;
 
         expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
-        const writtenLocalSrt = harness.files.get(LOCAL_SRT_PATH);
+        const writtenLocalSrt = harness.files.get(path.normalize(LOCAL_SRT_PATH));
         expect(writtenLocalSrt).toBeDefined();
         expect(writtenLocalSrt).toContain('Jahanian');
         expect(harness.migrateTrackAssets).toHaveBeenCalledWith(expect.objectContaining({
@@ -266,7 +268,7 @@ describe('SubtitleGenerationService reconciliation & auto-refine', () => {
                 expect.objectContaining({ contentEn: expect.stringContaining('Jahanian') }),
             ]),
         }));
-        expect(harness.watchHistoryService.attachSrt).toHaveBeenCalledWith(VIDEO_PATH, LOCAL_SRT_PATH);
+        expect(harness.watchHistoryService.attachSrt).toHaveBeenCalledWith(VIDEO_PATH, path.normalize(LOCAL_SRT_PATH));
         expect(harness.fireAndForget).not.toHaveBeenCalled();
     });
 
@@ -345,10 +347,10 @@ describe('SubtitleGenerationService reconciliation & auto-refine', () => {
 
         expect(harness.dpTaskService.fail).not.toHaveBeenCalled();
         expect(harness.dpTaskService.create).toHaveBeenCalledTimes(1);
-        expect(harness.files.has(LOCAL_SRT_PATH)).toBe(true);
+        expect(harness.files.has(path.normalize(LOCAL_SRT_PATH))).toBe(true);
         expect(harness.fireAndForget).toHaveBeenCalledWith('subtitle/track-refined', {
             videoId: 'video-1',
-            subtitlePath: LOCAL_SRT_PATH,
+            subtitlePath: path.normalize(LOCAL_SRT_PATH),
         });
     });
 
@@ -386,7 +388,7 @@ describe('SubtitleGenerationService reconciliation & auto-refine', () => {
             origin: 'auto_asr',
         });
         await vi.waitFor(() => {
-            expect(harness.files.has(LOCAL_SRT_PATH)).toBe(true);
+            expect(harness.files.has(path.normalize(LOCAL_SRT_PATH))).toBe(true);
         });
         expect(harness.dpTaskService.create).toHaveBeenCalledTimes(2);
     });
@@ -658,7 +660,7 @@ describe('SubtitleGenerationService cache, progressive preview, checkpoint & saf
         await harness.onAllFinished;
 
         // 取消后必须保留 checkpoint.json 与 .local.srt.partial。
-        const checkpointKey = Array.from(harness.files.keys()).find((key) => key.endsWith('/checkpoint.json'));
+        const checkpointKey = Array.from(harness.files.keys()).find((key) => key.endsWith(`${path.sep}checkpoint.json`));
         expect(checkpointKey).toBeDefined();
         expect(harness.files.get(partialSrtPath)).toContain('First chunk done.');
         expect(harness.dpTaskService.update).toHaveBeenCalledWith(expect.objectContaining({
@@ -735,7 +737,7 @@ describe('SubtitleGenerationService cache, progressive preview, checkpoint & saf
                 batchSizes.push(request.audioPaths.length);
                 if (batchSizes.length === 2) {
                     observedPartialBeforeBatch2 = harness.files.get(partialSrtPath);
-                    const cpKey = Array.from(harness.files.keys()).find((k) => k.endsWith('/checkpoint.json'));
+                    const cpKey = Array.from(harness.files.keys()).find((k) => k.endsWith(`${path.sep}checkpoint.json`));
                     observedCheckpointBeforeBatch2 = cpKey ? harness.files.get(cpKey) : undefined;
                 }
                 const results: SpeechRecognitionResult[] = [];
@@ -833,7 +835,7 @@ describe('SubtitleGenerationService cache, progressive preview, checkpoint & saf
         await harness.onAllFinished;
 
         // 批 1 完成后在第 9 片取消：保留 8 片的 checkpoint 与 .partial
-        const checkpointKey = Array.from(harness.files.keys()).find((k) => k.endsWith('/checkpoint.json'));
+        const checkpointKey = Array.from(harness.files.keys()).find((k) => k.endsWith(`${path.sep}checkpoint.json`));
         expect(checkpointKey).toBeDefined();
         expect(harness.files.get(partialSrtPath)).toContain('BatchOne 7.');
         expect(harness.dpTaskService.update).toHaveBeenCalledWith(expect.objectContaining({

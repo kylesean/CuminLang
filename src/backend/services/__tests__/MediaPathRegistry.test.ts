@@ -99,4 +99,14 @@ describe('媒体路径登记表', () => {
         expect(registry.size()).toBe(0);
         expect(registry.isAllowed('')).toBe(false);
     });
+
+    it.skipIf(process.platform !== 'win32')('Windows 下忽略路径与盘符大小写差异', () => {
+        const registry = new MediaPathRegistry();
+        const target = path.join(tempRoot, 'Lesson.mp4');
+
+        registry.allowFile(target);
+
+        expect(registry.isAllowed(target.toLowerCase())).toBe(true);
+        expect(registry.isAllowed(target.toUpperCase())).toBe(true);
+    });
 });

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MemoryMapServiceImpl } from '@/backend/services/MemoryMapService';
@@ -241,6 +242,6 @@ describe('MemoryMapService', () => {
 
         expect(map.topics[0].label).toBe('Course Lesson 1');
         expect(map.topics[0].videoId).toBe('dir-video-1');
-        expect(map.topics[0].videoPath).toBe('/videos/course/Course Lesson 1.mp4');
+        expect(map.topics[0].videoPath).toBe(path.join('/videos/course', 'Course Lesson 1.mp4'));
     });
 });

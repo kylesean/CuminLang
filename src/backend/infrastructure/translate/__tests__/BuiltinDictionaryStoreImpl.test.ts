@@ -21,9 +21,12 @@ import {
 import { createBuiltinDictionaryFixture } from '@/test/builtinDictionaryFixture';
 
 describe('预置词典查询', () => {
+    let activeStore: BuiltinDictionaryStoreImpl | null = null;
     let closeFixture: (() => void) | null = null;
 
     afterEach(() => {
+        activeStore?.close();
+        activeStore = null;
         closeFixture?.();
         closeFixture = null;
     });
@@ -31,7 +34,8 @@ describe('预置词典查询', () => {
     const buildStore = (words: Parameters<typeof createBuiltinDictionaryFixture>[0], metaOverrides?: Record<string, string>) => {
         const fixture = createBuiltinDictionaryFixture(words, metaOverrides);
         closeFixture = fixture.close;
-        return new BuiltinDictionaryStoreImpl(fixture.dbPath);
+        activeStore = new BuiltinDictionaryStoreImpl(fixture.dbPath);
+        return activeStore;
     };
 
     it('meta() 返回词条数与数据源版本，供设置页展示「装了几本」', () => {

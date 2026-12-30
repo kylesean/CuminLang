@@ -1,6 +1,8 @@
 #!/usr/bin/env zx
 
 import fs from 'fs';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import progress from "progress";
 import {createHash} from "crypto";
 import os from "os";
@@ -12,8 +14,9 @@ import unbzip2Stream from 'unbzip2-stream';
 import chalk from 'chalk';
 import {EnvHttpProxyAgent, setGlobalDispatcher} from 'undici';
 import {socksDispatcher} from 'fetch-socks';
-import { $ } from 'zx';
 import { withNetworkRetry } from './network-retry.mjs';
+
+const execFileAsync = promisify(execFile);
 import {
     WHISPER_CPP_REF,
     WHISPER_RUNTIME_CHECKSUMS_FILE,
@@ -79,14 +82,12 @@ const extractZip = async (zipPath, destDir) => {
                 '',
             ].join('\n')
         );
-        // Avoid `\e` escape sequences when zx renders arguments through a bash-like layer on Windows.
-        const psFileArg = String(psFile).replaceAll('\\', '/');
-        const zipArg = String(zipPath).replaceAll('\\', '/');
-        const destArg = String(destDir).replaceAll('\\', '/');
+        // Use execFile instead of zx shell templates: zx v8 fails with "No quote function is defined"
+        // on Windows when no POSIX shell is active.
         try {
-            await $`pwsh -NoProfile -ExecutionPolicy Bypass -File ${psFileArg} ${zipArg} ${destArg}`;
+            await execFileAsync('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psFile, zipPath, destDir], { windowsHide: true });
         } catch {
-            await $`powershell -NoProfile -ExecutionPolicy Bypass -File ${psFileArg} ${zipArg} ${destArg}`;
+            await execFileAsync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psFile, zipPath, destDir], { windowsHide: true });
         } finally {
             try {
                 fs.rmSync(psTmpDir, { recursive: true, force: true });
@@ -96,12 +97,12 @@ const extractZip = async (zipPath, destDir) => {
         }
         return;
     }
-    await $`unzip -o ${zipPath} -d ${destDir}`;
+    await execFileAsync('unzip', ['-o', zipPath, '-d', destDir]);
 };
 
 const extractTarGz = async (tarPath, destDir) => {
     mkdirp(destDir);
-    await $`tar -xzf ${tarPath} -C ${destDir}`;
+    await execFileAsync('tar', ['-xzf', tarPath, '-C', destDir]);
 };
 
 /**

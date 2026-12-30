@@ -80,6 +80,7 @@ export class SherpaOnnxCli {
                 const child = spawn(executablePath, request.args, {
                     cwd: path.dirname(executablePath),
                     stdio: ['ignore', 'pipe', 'pipe'],
+                    windowsHide: true,
                 });
                 runningChild = child;
                 trackActiveChildProcess(child);

@@ -19,6 +19,13 @@ export const MEDIA_URL_PREFIX = `${MEDIA_SCHEME}://local/media?p=`;
 
 export default class UrlUtil {
     public static toUrl(...paths: string[]) {
+        const firstNonEmpty = paths.find((segment) => segment.length > 0);
+        if (!firstNonEmpty) {
+            return '';
+        }
+        if (/^https?:\/\//i.test(firstNonEmpty)) {
+            return UrlUtil.joinWebUrl(...paths);
+        }
         const url = PathUtil.join(...paths);
         if (!url) {
             return '';
@@ -62,7 +69,9 @@ export default class UrlUtil {
             return rawPath;
         }
         const withoutScheme = rawPath.slice('file://'.length);
-        const pathPart = withoutScheme.startsWith('/') ? withoutScheme : `/${withoutScheme}`;
+        const rawPathPart = withoutScheme.startsWith('/') ? withoutScheme : `/${withoutScheme}`;
+        // Strip the URI leading slash before Windows drive letters (e.g. file:///C:/a.mp4 -> C:/a.mp4).
+        const pathPart = /^\/[a-zA-Z]:(?:[\\/]|$)/.test(rawPathPart) ? rawPathPart.slice(1) : rawPathPart;
         try {
             return decodeURIComponent(pathPart);
         } catch {

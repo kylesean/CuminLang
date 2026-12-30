@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import PathUtil from '@/common/utils/PathUtil';
 import UrlUtil, { MEDIA_URL_PREFIX } from '@/common/utils/UrlUtil';
 
 /**
@@ -56,9 +57,27 @@ describe('URL 工具', () => {
             expect(url.startsWith(MEDIA_URL_PREFIX)).toBe(true);
             expect(readEncodedPath(url)).toBe('/data/DashPlayer/videos/lesson 01.mp4');
         });
+
+        it('Windows file:/// 盘符路径去除前导斜杠后再转换成 media://', () => {
+            const url = UrlUtil.toUrl('file:///C:/Users/demo/lesson%2001.mp4');
+
+            expect(url.startsWith(MEDIA_URL_PREFIX)).toBe(true);
+            expect(readEncodedPath(url)).toBe('C:/Users/demo/lesson 01.mp4');
+        });
     });
 
     describe('远程地址与空值透传', () => {
+        it('多段 http/https 地址在 Windows 分隔符下仍按 / 拼接', () => {
+            const prevSeparator = PathUtil.SEPARATOR;
+            PathUtil.SEPARATOR = '\\';
+            try {
+                expect(UrlUtil.toUrl('https://example.com', 'videos/lesson.mp4'))
+                    .toBe('https://example.com/videos/lesson.mp4');
+            } finally {
+                PathUtil.SEPARATOR = prevSeparator;
+            }
+        });
+
         it('http:// 地址原样返回', () => {
             expect(UrlUtil.toUrl('http://example.com/video.mp4')).toBe('http://example.com/video.mp4');
         });
