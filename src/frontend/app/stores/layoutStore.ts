@@ -26,6 +26,8 @@ export type UseLayoutState = {
     chatting: boolean;
     /** 主侧边栏是否处于收起为紧凑图标轨的状态。 */
     sidebarCollapsed: boolean;
+    /** 记录用户在当前设置子路由主动展开主侧栏的路径；离开该设置页后自然回落紧凑图标轨。 */
+    settingsSidebarExpandedPath: string | null;
     /** 播放页字幕文稿流面板是否显示。 */
     showTranscript: boolean;
     /** 播放页字幕文稿流显示模式：'sentence'（单句精析）或 'article'（连贯讲稿）。 */
@@ -62,6 +64,8 @@ export type UseLayoutActions = {
     setSidebarCollapsed: (collapsed: boolean) => void;
     /** 切换主侧边栏紧凑状态。 */
     toggleSidebarCollapsed: () => void;
+    /** 切换指定设置路由下的主侧栏临时展开态。 */
+    toggleSettingsSidebarExpanded: (pathname: string) => void;
 };
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'cuminlang.sidebar_collapsed';
@@ -110,6 +114,7 @@ const useLayout = create<UseLayoutState & UseLayoutActions>()(
     subscribeWithSelector((set) => ({
         showSideBar: true,
         sidebarCollapsed: readStorageBoolean(SIDEBAR_COLLAPSED_STORAGE_KEY, false),
+        settingsSidebarExpandedPath: null,
         showTranscript: readStorageBoolean(TRANSCRIPT_VISIBLE_STORAGE_KEY, true),
         podcastTranscriptVisible: readStorageBoolean(PODCAST_TRANSCRIPT_VISIBLE_STORAGE_KEY, false),
         transcriptViewMode: readInitialTranscriptViewMode(),
@@ -163,6 +168,11 @@ const useLayout = create<UseLayoutState & UseLayoutActions>()(
                 writeStorageValue(SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
                 return { sidebarCollapsed: next };
             });
+        },
+        toggleSettingsSidebarExpanded: (pathname: string) => {
+            set((state) => ({
+                settingsSidebarExpandedPath: state.settingsSidebarExpandedPath === pathname ? null : pathname,
+            }));
         },
         changeFullScreen: (full: boolean) => {
             // 重复设置同一个值不碰窗口：播客模式等流程会顺手调用 changeFullScreen(false)
@@ -237,6 +247,35 @@ export const cpW = (screen: ScreenSize, condition: ScreenSize): boolean => {
  */
 export const cpH = (screen: ScreenSize, condition: ScreenSize): boolean => {
     return SCREEN_SIZES.indexOf(condition) <= SCREEN_SIZES.indexOf(screen);
+};
+
+/**
+ * 统一计算非播放页（首页/文件夹/工作区/设置中心）主侧栏的紧凑态与禁用态，
+ * 供标题栏统一侧栏开关与 AppShellLayout 共享同一份判定逻辑。
+ */
+export const resolveWorkspaceSidebarState = (params: {
+    pathname: string;
+    width: ScreenSize;
+    sidebarCollapsed: boolean;
+    settingsSidebarExpandedPath: string | null;
+}): { compact: boolean; collapseDisabled: boolean; isSettings: boolean } => {
+    const { pathname, width, sidebarCollapsed, settingsSidebarExpandedPath } = params;
+    const isHomeOrFolder = pathname === '/' || pathname === '/home' || pathname.startsWith('/folder/');
+    const isSettings = pathname.startsWith('/settings');
+    if (isHomeOrFolder) {
+        return {
+            compact: sidebarCollapsed,
+            collapseDisabled: false,
+            isSettings: false,
+        };
+    }
+    const isWide = cpW(width, 'xl');
+    const settingsRailExpanded = isSettings && settingsSidebarExpandedPath === pathname;
+    return {
+        compact: !isWide || (isSettings ? !settingsRailExpanded : sidebarCollapsed),
+        collapseDisabled: !isWide,
+        isSettings,
+    };
 };
 
 updateSize();

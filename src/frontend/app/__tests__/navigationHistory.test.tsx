@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import i18n from '@/frontend/i18n';
 import {
@@ -11,6 +11,7 @@ import { TitleBarNavigation } from '@/frontend/components/layout/TitleBar/TitleB
 import PageHeader from '@/frontend/components/shared/common/PageHeader';
 import SettingsPageShell from '@/frontend/features/settings/components/form/SettingsPageShell';
 import usePracticePanel from '@/frontend/features/practice/practiceStore';
+import useLayout from '@/frontend/app/stores/layoutStore';
 import { fileBrowserApi } from '@/frontend/features/file-browser/fileBrowserApi';
 
 vi.mock('@/frontend/features/file-browser/fileBrowserApi', () => ({
@@ -134,6 +135,12 @@ describe('Cross-module navigation history', () => {
         vi.clearAllMocks();
         useNavigationHistoryStore.getState().reset();
         usePracticePanel.setState({ recorderPhase: 'idle' });
+        useLayout.setState({
+            width: '2xl',
+            showSideBar: false,
+            sidebarCollapsed: false,
+            settingsSidebarExpandedPath: null,
+        });
     });
 
     it.each([
@@ -149,18 +156,27 @@ describe('Cross-module navigation history', () => {
         expect(getRouteModuleId(pathname)).toBe(expected);
     });
 
-    it('supports Reader -> Player -> Back to Reader and Forward back to Player', () => {
+    it('supports Reader -> Player -> Back to Reader and Forward back to Player with stable paired buttons', () => {
         render(
             <MemoryRouter initialEntries={['/reader/vid-1']}>
                 <TestRoutesHarness />
             </MemoryRouter>,
         );
 
-        expect(screen.queryByTestId('title-bar-back')).toBeNull();
+        // 侧栏开关与后退/前进按钮始终按固定顺序占位，空历史栈时置灰禁用避免横向跳动
+        const sidebarBtn = screen.getByTestId('title-bar-sidebar-toggle');
+        const initialBackBtn = screen.getByTestId('title-bar-back');
+        const initialForwardBtn = screen.getByTestId('title-bar-forward');
+        expect(sidebarBtn.compareDocumentPosition(initialBackBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(initialBackBtn.compareDocumentPosition(initialForwardBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(initialBackBtn).toBeDisabled();
+        expect(initialForwardBtn).toBeDisabled();
+
         fireEvent.click(screen.getByRole('button', { name: 'open-player-from-reader' }));
         expect(screen.getByTestId('current-location').textContent).toBe('/player/vid-1?t=30');
 
         const backBtn = screen.getByTestId('title-bar-back');
+        expect(backBtn).not.toBeDisabled();
         expect(backBtn.getAttribute('aria-label')).toBe('返回精读文稿');
         fireEvent.click(backBtn);
 
@@ -168,10 +184,61 @@ describe('Cross-module navigation history', () => {
         expect(fileBrowserApi.changeWindowSize).not.toHaveBeenCalledWith('home');
 
         const forwardBtn = screen.getByTestId('title-bar-forward');
+        expect(forwardBtn).not.toBeDisabled();
         expect(forwardBtn.getAttribute('aria-label')).toBe('前进到沉浸式播放');
         fireEvent.click(forwardBtn);
 
         expect(screen.getByTestId('current-location').textContent).toBe('/player/vid-1?t=30');
+    });
+
+    it('unifies top-left sidebar toggle across workspace, settings, narrow viewport and player routes', async () => {
+        const { unmount } = render(
+            <MemoryRouter initialEntries={['/']}>
+                <TestRoutesHarness />
+            </MemoryRouter>,
+        );
+
+        // 首页：切换全局 sidebarCollapsed，并同步 aria-pressed
+        const homeToggle = screen.getByTestId('title-bar-sidebar-toggle');
+        expect(homeToggle).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.click(homeToggle);
+        expect(useLayout.getState().sidebarCollapsed).toBe(true);
+        expect(homeToggle).toHaveAttribute('aria-pressed', 'false');
+        unmount();
+
+        // 设置页：默认紧凑图标轨，点击仅临时展开当前设置页主侧栏；窄屏下禁用
+        const settingsRender = render(
+            <MemoryRouter initialEntries={['/settings/appearance']}>
+                <TestRoutesHarness />
+            </MemoryRouter>,
+        );
+        const settingsToggle = screen.getByTestId('title-bar-sidebar-toggle');
+        expect(settingsToggle).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(settingsToggle);
+        expect(useLayout.getState().settingsSidebarExpandedPath).toBe('/settings/appearance');
+        expect(settingsToggle).toHaveAttribute('aria-pressed', 'true');
+
+        act(() => {
+            useLayout.setState({ width: 'lg' });
+        });
+        expect(screen.getByTestId('title-bar-sidebar-toggle')).toBeDisabled();
+        settingsRender.unmount();
+
+        // 播放页：控制 showSideBar 显隐（即使窄屏也可切换）
+        useLayout.setState({ width: 'lg', showSideBar: false });
+        render(
+            <MemoryRouter initialEntries={['/player/vid-1']}>
+                <TestRoutesHarness />
+            </MemoryRouter>,
+        );
+        const playerToggle = screen.getByTestId('title-bar-sidebar-toggle');
+        expect(playerToggle).not.toBeDisabled();
+        expect(playerToggle).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(playerToggle);
+        await waitFor(() => {
+            expect(useLayout.getState().showSideBar).toBe(true);
+            expect(playerToggle).toHaveAttribute('aria-pressed', 'true');
+        });
     });
 
     it('falls back to media library on cold Player launch and back to player on cold /learn deep link', () => {

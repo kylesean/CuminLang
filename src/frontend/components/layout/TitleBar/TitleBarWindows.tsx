@@ -69,8 +69,8 @@ const TitleBarWindows = ({ maximizable = true, useNativeOverlay = false, classNa
 
     return (
         <div className={cn('w-full h-full flex items-center justify-between select-none', className)}>
-            {/* 左侧导航控制（仅在播放器等需要导航时渲染） */}
-            <div className="flex items-center h-full pl-[8px] shrink-0">
+            {/* 左侧导航控制（统一侧栏开关 + 历史前后导航） */}
+            <div className="flex items-center h-full pl-[12px] shrink-0">
                 <TitleBarNavigation />
             </div>
 

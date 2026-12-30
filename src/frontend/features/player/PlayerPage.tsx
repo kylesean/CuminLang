@@ -321,7 +321,7 @@ const PlayerWithControlsPage = () => {
                         'w-52',
                     )}
                 >
-                    <SideBar compact={false} inPlayer />
+                    <SideBar compact={false} />
                 </div>
             )}
             <div className="flex-1 h-full w-full relative overflow-hidden">

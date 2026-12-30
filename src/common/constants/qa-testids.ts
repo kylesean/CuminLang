@@ -21,6 +21,7 @@ export const APP_SHELL_TESTIDS = {
     onboardingView: 'onboarding-view',
     titleBarHeader: 'title-bar-header',
     titleBarMinimizeIcon: 'title-bar-minimize-icon',
+    titleBarSidebarToggle: 'title-bar-sidebar-toggle',
     titleBarBack: 'title-bar-back',
     titleBarForward: 'title-bar-forward',
 } as const;

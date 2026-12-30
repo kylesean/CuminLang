@@ -173,6 +173,16 @@ test.describe('外观设置', () => {
             const headerBox = await header.boundingBox();
             expect(headerBox?.height).toBeGreaterThanOrEqual(31);
             expect(headerBox?.height).toBeLessThanOrEqual(33);
+
+            // 左上角统一侧栏开关与历史导航按钮同样锁定像素尺寸，高间距主题下不得被放大裁切
+            const sidebarToggleBox = await page.getByTestId(APP_SHELL_TESTIDS.titleBarSidebarToggle).boundingBox();
+            const backBtnBox = await page.getByTestId(APP_SHELL_TESTIDS.titleBarBack).boundingBox();
+            expect(sidebarToggleBox?.height).toBeGreaterThanOrEqual(23);
+            expect(sidebarToggleBox?.height).toBeLessThanOrEqual(25);
+            expect(backBtnBox?.height).toBeGreaterThanOrEqual(23);
+            expect(backBtnBox?.height).toBeLessThanOrEqual(25);
+            expect((sidebarToggleBox?.x ?? 0)).toBeLessThan(backBtnBox?.x ?? 0);
+
             if (hasCustomWindowControls) {
                 const controlBox = await minimize.boundingBox();
                 const iconBox = await minimizeIcon.boundingBox();

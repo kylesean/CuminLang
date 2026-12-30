@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { AppShell } from '@astryxdesign/core/AppShell';
-import useLayout, { cpW } from '@/frontend/app/stores/layoutStore';
+import useLayout, { resolveWorkspaceSidebarState } from '@/frontend/app/stores/layoutStore';
 import SideBar from '@/frontend/components/layout/SideBar';
 import { WorkspaceContentSkeleton } from '@/frontend/components/shared/LoadingStates';
 
@@ -17,7 +17,7 @@ import { WorkspaceContentSkeleton } from '@/frontend/components/shared/LoadingSt
  * - 桌面 Electron 窗口始终内联展示侧栏，用 `mobileNav={{breakpoint:'none'}}`
  *   关掉移动抽屉，避免窄窗口时导航整个消失。
  * - 设置页默认把主侧栏收成图标轨（避免 56px 主轨 + 240px 设置轨之外再叠一条宽轨），
- *   但折叠按钮仍然可用来展开；离开设置页后恢复全局偏好。
+ *   可通过左上角标题栏的统一侧栏开关展开；离开设置页后恢复全局偏好。
  *
  * @returns 工作区外壳 JSX 元素。
  */
@@ -26,19 +26,14 @@ const AppShellLayout: React.FC = () => {
     const screenWidth = useLayout((s) => s.width);
     const changeSideBar = useLayout((s) => s.changeSideBar);
     const sidebarCollapsed = useLayout((s) => s.sidebarCollapsed);
-    const isWide = cpW(screenWidth, 'xl');
-    const isSettings = location.pathname.startsWith('/settings');
+    const settingsSidebarExpandedPath = useLayout((s) => s.settingsSidebarExpandedPath);
 
-    /** 记录用户在哪一个设置页主动展开过主侧栏；离开设置页后自然失效。 */
-    const [expandedSettingsPath, setExpandedSettingsPath] = React.useState<string | null>(null);
-    const settingsRailExpanded = isSettings && expandedSettingsPath === location.pathname;
-
-    const compact = !isWide || (isSettings ? !settingsRailExpanded : sidebarCollapsed);
-    const onToggleCollapse = isSettings
-        ? () => setExpandedSettingsPath((current) => (
-            current === location.pathname ? null : location.pathname
-        ))
-        : undefined;
+    const { compact } = resolveWorkspaceSidebarState({
+        pathname: location.pathname,
+        width: screenWidth,
+        sidebarCollapsed,
+        settingsSidebarExpandedPath,
+    });
 
     // 工作区视图始终显示侧栏
     useEffect(() => {
@@ -51,13 +46,7 @@ const AppShellLayout: React.FC = () => {
             contentPadding={0}
             mobileNav={{ breakpoint: 'none' }}
             style={{ height: '100%', minHeight: 0, width: '100%' }}
-            sideNav={(
-                <SideBar
-                    compact={compact}
-                    onToggleCollapse={onToggleCollapse}
-                    collapseDisabled={!isWide}
-                />
-            )}
+            sideNav={<SideBar compact={compact} />}
         >
             <Suspense fallback={<WorkspaceContentSkeleton />}>
                 <Outlet />
