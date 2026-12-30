@@ -81,6 +81,16 @@ const PlaybackLayout = () => {
     const [sizeOb, setSizeOb] = useLocalStorage<number>('split-size-ob', DEFAULT_OUTER_TRANSCRIPT_SIZE);
     const [sizeIa, setSizeIa] = useLocalStorage<number>('split-size-ia', DEFAULT_INNER_STAGE_SIZE);
     const [sizeIb, setSizeIb] = useLocalStorage<number>('split-size-ib', DEFAULT_INNER_SUBTITLE_SIZE);
+    // Keep defaultSize stable during active drags: react-resizable-panels re-registers a Panel
+    // inside useLayoutEffect whenever its defaultSize prop changes, aborting the drag mid-move.
+    const [initialOuterSizes, setInitialOuterSizes] = useState(() => ({
+        video: sizeOa,
+        transcript: sizeOb,
+    }));
+    const [initialInnerSizes, setInitialInnerSizes] = useState(() => ({
+        stage: sizeIa,
+        subtitle: sizeIb,
+    }));
     const [toolbarPinned, setToolbarPinned] = useLocalStorage<boolean>('cuminlang.learning_toolbar_pinned', true);
     const outerGroupRef = useRef<GroupImperativeHandle>(null);
     const innerGroupRef = useRef<GroupImperativeHandle>(null);
@@ -273,6 +283,10 @@ const PlaybackLayout = () => {
         });
         setSizeOa(DEFAULT_OUTER_VIDEO_SIZE);
         setSizeOb(DEFAULT_OUTER_TRANSCRIPT_SIZE);
+        setInitialOuterSizes({
+            video: DEFAULT_OUTER_VIDEO_SIZE,
+            transcript: DEFAULT_OUTER_TRANSCRIPT_SIZE,
+        });
     };
 
     /**
@@ -290,6 +304,7 @@ const PlaybackLayout = () => {
         group.setLayout({ 'inner-stage': stageSize, 'inner-subtitle': subtitleSize });
         setSizeIa(stageSize);
         setSizeIb(subtitleSize);
+        setInitialInnerSizes({ stage: stageSize, subtitle: subtitleSize });
     };
 
     /**
@@ -307,22 +322,25 @@ const PlaybackLayout = () => {
         <SplitPane
             id="video-stage"
             key="video-stage-panel"
-            defaultSize={`${sizeOa}%`}
-            onResize={(size) => {
-                // 全屏不记忆；文稿收起时视频面板会被拉到 100%，这是临时形态，
-                // 不能覆盖用户拖出来的比例，否则收起态退出后下次会以 100% 启动。
-                if (fullScreen || !effectiveShowTranscript) {
-                    return;
-                }
-                logger.debug('Outer panel resized', { size: size.asPercentage });
-                setSizeOa(size.asPercentage);
-            }}
+            defaultSize={`${initialOuterSizes.video}%`}
         >
             <div className="relative w-full h-full overflow-hidden">
                 {/* 视频与主字幕：学习页打开时隐藏底层界面但抬高层级让唯一微画中画舞台越过 LearningPage (z-20) 显现 */}
                 <SplitLayout
                     groupRef={innerGroupRef}
                     orientation="vertical"
+                    onLayoutChanged={(layout) => {
+                        if (fullScreen || practiceVisible) {
+                            return;
+                        }
+                        const stage = layout['inner-stage'];
+                        const subtitle = layout['inner-subtitle'];
+                        if (typeof stage === 'number' && typeof subtitle === 'number') {
+                            setSizeIa(stage);
+                            setSizeIb(subtitle);
+                            setInitialInnerSizes({ stage, subtitle });
+                        }
+                    }}
                     className={cn(
                         'relative',
                         learningVisible ? 'z-30 invisible pointer-events-none' : 'z-10',
@@ -331,13 +349,7 @@ const PlaybackLayout = () => {
                     <SplitPane
                         id="inner-stage"
                         minSize="10%"
-                        defaultSize={`${sizeIa}%`}
-                        onResize={(size) => {
-                            if (fullScreen || practiceVisible) {
-                                return;
-                            }
-                            setSizeIa(size.asPercentage);
-                        }}
+                        defaultSize={`${initialInnerSizes.stage}%`}
                     >
                         <div className="group/stage relative w-full h-full" style={stageFloatingStyle}>
                             <PlaybackStage
@@ -387,13 +399,7 @@ const PlaybackLayout = () => {
                                 id="inner-subtitle"
                                 className="overflow-hidden bg-surface"
                                 minSize="0%"
-                                defaultSize={`${sizeIb}%`}
-                                onResize={(size) => {
-                                    if (fullScreen || practiceVisible) {
-                                        return;
-                                    }
-                                    setSizeIb(size.asPercentage);
-                                }}
+                                defaultSize={`${initialInnerSizes.subtitle}%`}
                             >
                                 {practiceVisible ? (
                                     <Suspense fallback={null}>
@@ -469,13 +475,7 @@ const PlaybackLayout = () => {
                 isLeftTranscript ? 'border-r border-border/40' : 'border-l border-border/40',
                 learningVisible ? 'bg-surface' : 'bg-body'
             )}
-            defaultSize={`${sizeOb}%`}
-            onResize={(size) => {
-                if (fullScreen) {
-                    return;
-                }
-                setSizeOb(size.asPercentage);
-            }}
+            defaultSize={`${initialOuterSizes.transcript}%`}
         >
             <div className="group/subtitlepanel relative h-full w-full">
                 <Subtitle />
@@ -524,6 +524,20 @@ const PlaybackLayout = () => {
             <SplitLayout
                 groupRef={outerGroupRef}
                 key={`layout-group-${transcriptPosition}`}
+                onLayoutChanged={(layout) => {
+                    // 全屏不记忆；文稿收起时视频面板会被拉到 100%，不能覆盖用户拖出来的比例。
+                    if (fullScreen || !effectiveShowTranscript) {
+                        return;
+                    }
+                    const video = layout['video-stage'];
+                    const transcript = layout['subtitle-script'];
+                    if (typeof video === 'number' && typeof transcript === 'number') {
+                        logger.debug('Outer panel resized', { video, transcript });
+                        setSizeOa(video);
+                        setSizeOb(transcript);
+                        setInitialOuterSizes({ video, transcript });
+                    }
+                }}
                 className={cn(
                     'relative z-10 bg-transparent'
                 )}

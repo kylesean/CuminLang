@@ -85,8 +85,11 @@ async function dragHandle(page: Page, testId: string, dx: number, dy: number): P
     await expect
         .poll(async () => {
             const after = await readSplitSizes(page);
-            return Math.abs(after.video - before.video) > 0.1
-                || Math.abs(after.subtitle - before.subtitle) > 0.1;
+            const changed = (prev: number, next: number) => (
+                Number.isFinite(next) && (!Number.isFinite(prev) || Math.abs(next - prev) > 0.1)
+            );
+            return changed(before.video, after.video)
+                || changed(before.subtitle, after.subtitle);
         })
         .toBe(true);
 }
