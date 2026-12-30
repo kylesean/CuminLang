@@ -29,7 +29,7 @@ export const BTBN_REPOSITORY = 'BtbN/FFmpeg-Builds';
  * `latest` 是**移动 tag**：它的资产会被后续构建直接覆盖，拿它当下载源等于仍在用浮动地址。
  * 资产名带构建号（ffmpeg-N-128718-gb2b543c079-...），同一个 tag 下不会同名易容。
  */
-export const BTBN_RELEASE_TAG = 'autobuild-2026-11-09-12-42';
+export const BTBN_RELEASE_TAG = 'autobuild-2026-12-29-12-42';
 
 /**
  * Windows 上 ffmpeg 与 ffprobe 打包在**同一个** zip 里（zip 内含 bin/ffmpeg.exe 与
@@ -37,12 +37,12 @@ export const BTBN_RELEASE_TAG = 'autobuild-2026-11-09-12-42';
  */
 const BTBN_WINDOWS_ARCHIVES = {
     x64: {
-        url: `https://github.com/${BTBN_REPOSITORY}/releases/download/${BTBN_RELEASE_TAG}/ffmpeg-N-128718-gb2b543c079-win64-gpl.zip`,
-        sha256: '9a89dd61219d9acf3179c0a9958503f6fbc04325bb8aab256760fc5383e479d2',
+        url: `https://github.com/${BTBN_REPOSITORY}/releases/download/${BTBN_RELEASE_TAG}/ffmpeg-N-131092-gd54a7f7220-win64-gpl.zip`,
+        sha256: '99a79bd29b4d06eae56e630cac3f12c4674ec9130723bd8b6ecb80a90e93ae6b',
     },
     arm64: {
-        url: `https://github.com/${BTBN_REPOSITORY}/releases/download/${BTBN_RELEASE_TAG}/ffmpeg-N-128718-gb2b543c079-winarm64-gpl.zip`,
-        sha256: '3284267e1fb053c1036a2a3f3894b241137c6a1ee0f7def6bd69dc11e72c2998',
+        url: `https://github.com/${BTBN_REPOSITORY}/releases/download/${BTBN_RELEASE_TAG}/ffmpeg-N-131092-gd54a7f7220-winarm64-gpl.zip`,
+        sha256: 'f7315c5afea4c7039fdf0347f8613ac4d92542522abd0ed98626e2b749445090',
     },
 };
 
