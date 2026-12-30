@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@astryxdesign/core/Badge';
@@ -489,6 +489,37 @@ export function ReviewSessionCanvas({
         [currentReviewSentence, submitting, onSentenceRated, t],
     );
 
+    // 在提交阶段同步最新状态到 ref：避免切卡后 DOM 已渲染新卡但异步 useEffect 尚未重绑
+    // keydown 监听器时，快手按 1-4 -> Space 命中旧闭包里的 revealed=true 而漏翻面。
+    const keydownStateRef = useRef({
+        reviewMode,
+        currentReviewSentence,
+        isSentenceCompleted,
+        sentenceRevealed,
+        handleRateSentence,
+        triggerSentenceReplay,
+        currentCard,
+        isCompleted,
+        revealed,
+        handleRate,
+        triggerWordReplay,
+    });
+    useLayoutEffect(() => {
+        keydownStateRef.current = {
+            reviewMode,
+            currentReviewSentence,
+            isSentenceCompleted,
+            sentenceRevealed,
+            handleRateSentence,
+            triggerSentenceReplay,
+            currentCard,
+            isCompleted,
+            revealed,
+            handleRate,
+            triggerWordReplay,
+        };
+    });
+
     // 统一纯键盘秒刷：Space（揭示/重播）、R（1×重播）、S（0.8×慢速重播）、1-4（四档评分切卡）
     useEffect(() => {
         const isTypingOrSwitchTarget = (target: EventTarget | null): boolean => {
@@ -501,108 +532,92 @@ export function ReviewSessionCanvas({
             );
         };
 
-        if (reviewMode === 'sentences') {
-            if (!currentReviewSentence || isSentenceCompleted) return;
-            const onSentenceKeyDown = (event: KeyboardEvent) => {
-                if (event.ctrlKey || event.metaKey || event.altKey) return;
-                if (isTypingOrSwitchTarget(event.target)) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            if (isTypingOrSwitchTarget(event.target)) return;
 
+            const state = keydownStateRef.current;
+            const lower = event.key.toLowerCase();
+
+            if (state.reviewMode === 'sentences') {
+                if (!state.currentReviewSentence || state.isSentenceCompleted) return;
                 if (event.code === 'Space') {
                     event.preventDefault();
-                    if (!sentenceRevealed) {
+                    if (!state.sentenceRevealed) {
                         setSentenceRevealed(true);
                     } else {
-                        triggerSentenceReplay(1);
+                        state.triggerSentenceReplay(1);
                     }
                     return;
                 }
-                const lower = event.key.toLowerCase();
                 if (lower === 'r') {
                     event.preventDefault();
-                    triggerSentenceReplay(1);
+                    state.triggerSentenceReplay(1);
                     return;
                 }
                 if (lower === 's') {
                     event.preventDefault();
-                    triggerSentenceReplay(0.8);
+                    state.triggerSentenceReplay(0.8);
                     return;
                 }
-                if (sentenceRevealed) {
+                if (state.sentenceRevealed) {
                     if (event.key === '1') {
                         event.preventDefault();
-                        void handleRateSentence('again');
+                        void state.handleRateSentence('again');
                     } else if (event.key === '2') {
                         event.preventDefault();
-                        void handleRateSentence('hard');
+                        void state.handleRateSentence('hard');
                     } else if (event.key === '3') {
                         event.preventDefault();
-                        void handleRateSentence('good');
+                        void state.handleRateSentence('good');
                     } else if (event.key === '4') {
                         event.preventDefault();
-                        void handleRateSentence('easy');
+                        void state.handleRateSentence('easy');
                     }
-                }
-            };
-            window.addEventListener('keydown', onSentenceKeyDown);
-            return () => window.removeEventListener('keydown', onSentenceKeyDown);
-        }
-
-        if (!currentCard || isCompleted) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.ctrlKey || event.metaKey || event.altKey) return;
-            if (isTypingOrSwitchTarget(event.target as HTMLElement | null)) return;
-
-            if (event.code === 'Space') {
-                event.preventDefault();
-                if (!revealed) {
-                    setRevealed(true);
-                } else {
-                    triggerWordReplay(1);
                 }
                 return;
             }
-            const lower = event.key.toLowerCase();
+
+            if (!state.currentCard || state.isCompleted) return;
+            if (event.code === 'Space') {
+                event.preventDefault();
+                if (!state.revealed) {
+                    setRevealed(true);
+                } else {
+                    state.triggerWordReplay(1);
+                }
+                return;
+            }
             if (lower === 'r') {
                 event.preventDefault();
-                triggerWordReplay(1);
+                state.triggerWordReplay(1);
                 return;
             }
             if (lower === 's') {
                 event.preventDefault();
-                triggerWordReplay(0.8);
+                state.triggerWordReplay(0.8);
                 return;
             }
-            if (revealed) {
+            if (state.revealed) {
                 if (event.key === '1') {
                     event.preventDefault();
-                    void handleRate('again');
+                    void state.handleRate('again');
                 } else if (event.key === '2') {
                     event.preventDefault();
-                    void handleRate('hard');
+                    void state.handleRate('hard');
                 } else if (event.key === '3') {
                     event.preventDefault();
-                    void handleRate('good');
+                    void state.handleRate('good');
                 } else if (event.key === '4') {
                     event.preventDefault();
-                    void handleRate('easy');
+                    void state.handleRate('easy');
                 }
             }
         };
+
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [
-        reviewMode,
-        currentReviewSentence,
-        isSentenceCompleted,
-        sentenceRevealed,
-        handleRateSentence,
-        triggerSentenceReplay,
-        currentCard,
-        isCompleted,
-        revealed,
-        handleRate,
-        triggerWordReplay,
-    ]);
+    }, []);
 
     const autoPlayToggle = (
         <div className="shrink-0">
